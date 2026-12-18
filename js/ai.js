@@ -175,7 +175,7 @@ const RECIPE_SCHEMA = {
     difficulty: { type: 'string', enum: ['leicht', 'mittel', 'anspruchsvoll', ''] },
     ingredients: { type: 'array', items: INGREDIENT },
     steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Wartezeit oder Garzeit dieses Schritts in Minuten, sonst 0' } }, required: ['text', 'minutes'] } },
-    tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, z. B. „vegetarisch“, „Pasta“, „schnell“' },
+    tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Land/Küche, z. B. „italienisch“, „asiatisch“, „vegetarisch“, „Pasta“, „schnell“' },
     language: { type: 'string', description: 'Sprache der Vorlage als Kürzel' },
     dishPhoto: {
       type: 'object',

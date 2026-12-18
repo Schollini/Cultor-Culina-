@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -112,22 +112,45 @@ document.addEventListener('error', (e) => {
 // ---------- Startseite: alle Rezepte
 let query = '';
 let catFilter = 'all';
+let cuisineFilter = 'all';
 let sortBy = 'newest';
 
 function card(r) {
   const img = imageUrl(r);
   const cat = Catalog.categoryById(Catalog.primaryCategory(r));
+  const cui = Catalog.cuisineById(Catalog.primaryCuisine(r));
+  const badge = cat?.label || cui?.label || '';
   const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
-  const meta = [r.servings ? plural(r.servings, 'Portion', 'Portionen') : '', r.difficulty ? r.difficulty[0].toUpperCase() + r.difficulty.slice(1) : ''].filter(Boolean).join(' · ');
+  const metaParts = [cat && cui ? cui.label : '', r.servings ? plural(r.servings, 'Portion', 'Portionen') : '', r.difficulty ? r.difficulty[0].toUpperCase() + r.difficulty.slice(1) : ''].filter(Boolean);
   return `<a class="rcard" href="#/r/${esc(r.id)}">
     <span class="rc-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
-      ${cat || time ? `<span class="rc-badges">${cat ? `<span class="rc-cat">${esc(cat.label)}</span>` : '<span></span>'}${time ? `<span class="rc-time">${esc(time)}</span>` : ''}</span>` : ''}
+      ${badge || time ? `<span class="rc-badges">${badge ? `<span class="rc-cat">${esc(badge)}</span>` : '<span></span>'}${time ? `<span class="rc-time">${esc(time)}</span>` : ''}</span>` : ''}
     </span>
     <span class="rc-body">
       <span class="rc-title">${esc(r.title)}</span>
-      <span class="rc-meta">${esc(meta || (r.tags || []).slice(0, 2).join(' · ') || 'Rezept')}</span>
+      <span class="rc-meta">${esc(metaParts.join(' · ') || (r.tags || []).slice(0, 2).join(' · ') || 'Rezept')}</span>
     </span>
   </a>`;
+}
+
+function filterBarHtml({ cat = 'all', cuisine = 'all', sort = 'newest', count = 0, actOpen = 'open-filter', actClear = 'clear-one', bookId = '' } = {}) {
+  const catLbl = cat !== 'all' ? (Catalog.categoryById(cat)?.label || cat) : 'Zutat';
+  const cuiLbl = cuisine !== 'all' ? (Catalog.cuisineById(cuisine)?.label || cuisine) : 'Land';
+  const sortLbl = Catalog.SORTS.find((s) => s.id === sort)?.label || 'Sortierung';
+  const idAttr = bookId ? ` data-id="${esc(bookId)}"` : '';
+  const active = [];
+  if (cat !== 'all') active.push(['cat', catLbl]);
+  if (cuisine !== 'all') active.push(['cuisine', cuiLbl]);
+  if (sort !== 'newest') active.push(['sort', sortLbl]);
+  return `<div class="filter-bar" role="group" aria-label="Filter und Sortierung">
+      <button class="fbtn${cat !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}"${idAttr}>${icon.filter}<span>${esc(catLbl)}</span></button>
+      <button class="fbtn${cuisine !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}"${idAttr}>${icon.globe}<span>${esc(cuiLbl)}</span></button>
+      <button class="fbtn${sort !== 'newest' ? ' is-on' : ''}" type="button" data-act="${actOpen}"${idAttr}>${icon.sort}<span>${esc(sortLbl)}</span></button>
+    </div>
+    ${active.length ? `<div class="active-filters">
+      <span class="af-count">${plural(count, 'Treffer', 'Treffer')}</span>
+      ${active.map(([k, lbl]) => `<button class="af-chip" type="button" data-act="${actClear}" data-k="${k}"${idAttr}>${esc(lbl)} ×</button>`).join('')}
+    </div>` : ''}`;
 }
 
 function viewHome() {
@@ -144,34 +167,28 @@ function viewHome() {
         </div>
       </div>`;
   }
-  const counts = Catalog.categoryCounts(recipes);
-  const list = Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, sort: sortBy });
-  const catPills = `<div class="cat-strip" role="group" aria-label="Nach Zutat oder Ernährung filtern">
-    <button class="cat-pill" type="button" data-act="cat-filter" data-c="all" aria-pressed="${catFilter === 'all'}">Alle <span>${recipes.length}</span></button>
-    ${Catalog.CATEGORIES.map((c) => {
-      const n = counts[c.id] || 0;
-      return `<button class="cat-pill${n === 0 ? ' is-zero' : ''}" type="button" data-act="cat-filter" data-c="${c.id}" aria-pressed="${catFilter === c.id}">${esc(c.label)}${n > 0 ? ` <span>${n}</span>` : ''}</button>`;
-    }).join('')}
-  </div>`;
+  const list = Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, cuisine: cuisineFilter, sort: sortBy });
   return `<header class="page-hero"><h1 class="display">Rezepte</h1><p class="hero-sub">${plural(recipes.length, 'Rezept', 'Rezepte')} in deinem Kochbuch</p></header>
-    <div class="search-row">
-      <label class="search">${icon.search}<span class="visually-hidden">Rezepte durchsuchen</span><input type="search" id="q" placeholder="Rezept oder Zutat suchen" value="${esc(query)}" autocomplete="off"></label>
-      <label class="sort-wrap"><span class="visually-hidden">Sortieren nach</span>
-        <select class="sort-select" data-act="home-sort" aria-label="Sortierung">${Catalog.SORTS.map((s) => `<option value="${s.id}" ${s.id === sortBy ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
-      </label>
-    </div>
-    ${catPills}
+    <label class="search search-top">${icon.search}<span class="visually-hidden">Rezepte durchsuchen</span><input type="search" id="q" placeholder="Rezept oder Zutat suchen" value="${esc(query)}" autocomplete="off"></label>
+    ${filterBarHtml({ cat: catFilter, cuisine: cuisineFilter, sort: sortBy, count: list.length })}
     ${list.length
       ? `<div class="rgrid">${list.map(card).join('')}</div>`
-      : `<div class="empty-filter"><p class="muted">Keine Rezepte gefunden${catFilter !== 'all' ? ` für „${esc(Catalog.categoryById(catFilter)?.label || catFilter)}“` : ''}.</p>
-          ${catFilter !== 'all' || query ? '<button class="btn outline sm" type="button" data-act="reset-filters">Alle Rezepte zeigen</button>' : ''}</div>`}
+      : `<div class="empty-filter"><p class="muted">Keine Rezepte gefunden.</p>
+          <button class="btn outline sm" type="button" data-act="reset-filters">Alle Rezepte zeigen</button></div>`}
     <button class="fab" type="button" data-act="add" aria-label="Rezept hinzufügen">${icon.plus}</button>`;
 }
 
 // ---------- Bücherregal (eigene & automatische Kochbücher)
 let shelfMode = ls.get('culina.shelfMode', 'spines') || 'spines';
 let pulledBookId = '';
-const bookState = new Map(); // bookId -> { page, filter, sort, anim }
+const bookState = new Map(); // bookId -> { page, filter, cuisine, sort, anim }
+
+const bookTopic = (book) => {
+  if (book?.mode !== 'auto') return null;
+  if (book.cuisine) return Catalog.cuisineById(book.cuisine);
+  if (book.category) return Catalog.categoryById(book.category);
+  return null;
+};
 
 function bookCollageHtml(list) {
   const imgs = list.map((r) => imageUrl(r)).filter(Boolean).slice(0, 4);
@@ -182,15 +199,15 @@ function bookCollageHtml(list) {
 
 function pulledBookPreviewHtml(book, list) {
   const t = Books.themeById(book.theme);
-  const cat = book.mode === 'auto' && book.category ? Catalog.categoryById(book.category) : null;
-  const sub = book.subtitle || (cat ? `Automatisch nach ${cat.label}` : 'Eigenes Kochbuch');
+  const topic = bookTopic(book);
+  const sub = book.subtitle || (topic ? `Automatisch (${topic.label})` : 'Eigenes Kochbuch');
   return `<div class="book-pull-preview" style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim}">
     <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(book.title)} aufschlagen">
       <span class="bc-spine"></span>
       <span class="bpp-media">${bookCollageHtml(list)}</span>
     </a>
     <div class="bpp-info">
-      ${cat ? `<span class="bpp-tag">${esc(cat.label)}</span>` : ''}
+      ${topic ? `<span class="bpp-tag">${esc(topic.label)}</span>` : ''}
       <b>${esc(book.title)}</b>
       <p>${esc(sub)} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
       <div class="bpp-actions">
@@ -205,7 +222,7 @@ function pulledBookPreviewHtml(book, list) {
 function spineHtml(book, list, idx) {
   const t = Books.themeById(book.theme);
   const pulled = pulledBookId === book.id;
-  const w = Math.max(44, Math.min(62, 44 + list.length * 2));
+  const w = Math.max(44, Math.min(54, 42 + list.length * 2));
   const h = 166 + ((idx * 17) % 24);
   return `<button class="book-spine${pulled ? ' pulled' : ''}" type="button" data-act="spine-tap" data-id="${esc(book.id)}"
     style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim};--b-w:${w}px;--b-h:${h}px"
@@ -220,13 +237,13 @@ function spineHtml(book, list, idx) {
 
 function coverCardHtml(book, list) {
   const t = Books.themeById(book.theme);
-  const cat = book.mode === 'auto' && book.category ? Catalog.categoryById(book.category) : null;
+  const topic = bookTopic(book);
   return `<div class="book-cover-wrap">
     <a class="book-cover-card" href="#/buch/${esc(book.id)}" style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim}">
       <span class="bc-spine"></span>
       <span class="bc-photo">${bookCollageHtml(list)}</span>
       <span class="bc-plate">
-        ${cat ? `<small>${esc(cat.label)}</small>` : ''}
+        ${topic ? `<small>${esc(topic.label)}</small>` : ''}
         <b>${esc(book.title)}</b>
         <span>${plural(list.length, 'Rezept', 'Rezepte')}</span>
       </span>
@@ -245,7 +262,7 @@ function viewShelf() {
 
   const bar = `<div class="shelf-bar">
     <div class="shelf-bar-btns">
-      <button class="btn primary sm" type="button" data-act="books-auto">${icon.sparkle}Nach Zutaten erstellen${pendingAuto.length ? ` (${pendingAuto.length})` : ''}</button>
+      <button class="btn primary sm" type="button" data-act="books-auto">${icon.sparkle}Nach Zutaten &amp; Land${pendingAuto.length ? ` (${pendingAuto.length})` : ''}</button>
       <button class="btn outline sm" type="button" data-act="book-new">${icon.plus}Eigenes Buch</button>
     </div>
     <div class="seg" role="group" aria-label="Regal-Ansicht">
@@ -265,7 +282,7 @@ function viewShelf() {
               ? `Noch steht kein Buch im Regal. Aus deinen ${plural(recipes.length, 'Rezept', 'Rezepten')} lassen sich ${pendingAuto.length ? `${plural(pendingAuto.length, 'Themen-Kochbuch', 'Themen-Kochbücher')} automatisch zusammenstellen` : 'direkt Kochbücher erstellen'}.`
               : 'Füge zuerst ein paar Rezepte hinzu. Danach sortiert sie das Regal automatisch in passende Kochbücher.'}</p>
             <div class="btn-col">
-              ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}Automatisch nach Zutaten füllen</button>
+              ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}Automatisch füllen</button>
                 <button class="btn outline block" type="button" data-act="book-new">${icon.plus}Eigenes Kochbuch anlegen</button>`
                 : `<button class="btn primary block" type="button" data-act="add-photo">${icon.camera}Erstes Rezept scannen</button>`}
             </div>
@@ -297,11 +314,11 @@ function viewShelf() {
     <div class="bookshelf">${shelfHtml}</div>`;
 }
 
-// ---------- Aufgeschlagenes Kochbuch (Umblättern + Sortieren nach Zutaten)
+// ---------- Aufgeschlagenes Kochbuch (Umblättern + Sortieren nach Zutaten/Land)
 function getBookState(id) {
   let st = bookState.get(id);
   if (!st) {
-    st = { page: 0, filter: 'all', sort: 'newest', anim: '' };
+    st = { page: 0, filter: 'all', cuisine: 'all', sort: 'newest', anim: '' };
     bookState.set(id, st);
   }
   return st;
@@ -317,25 +334,18 @@ function viewBook(id) {
   const st = getBookState(book.id);
   const rawList = Books.recipesForBook(book, recipes);
   const counts = Catalog.categoryCounts(rawList);
-  const activeCats = Catalog.CATEGORIES.filter((c) => counts[c.id] > 0 && c.id !== book.category);
+  const cuiCounts = Catalog.cuisineCounts(rawList);
   if (st.filter !== 'all' && !(counts[st.filter] > 0)) st.filter = 'all';
+  if (st.cuisine !== 'all' && !(cuiCounts[st.cuisine] > 0)) st.cuisine = 'all';
 
-  const list = Catalog.filterAndSortRecipes(rawList, { category: st.filter, sort: st.sort });
+  const list = Catalog.filterAndSortRecipes(rawList, { category: st.filter, cuisine: st.cuisine, sort: st.sort });
   const totalPages = list.length;
   st.page = Math.max(0, Math.min(totalPages, st.page));
   const theme = Books.themeById(book.theme);
-  const cat = book.mode === 'auto' && book.category ? Catalog.categoryById(book.category) : null;
+  const topic = bookTopic(book);
 
   const controls = rawList.length ? `<div class="book-controls">
-    ${activeCats.length ? `<div class="cat-strip compact" role="group" aria-label="Im Buch filtern">
-      <button class="cat-pill" type="button" data-act="book-filter" data-id="${esc(book.id)}" data-c="all" aria-pressed="${st.filter === 'all'}">Alle <span>${rawList.length}</span></button>
-      ${activeCats.map((c) => `<button class="cat-pill" type="button" data-act="book-filter" data-id="${esc(book.id)}" data-c="${c.id}" aria-pressed="${st.filter === c.id}">${esc(c.label)} <span>${counts[c.id]}</span></button>`).join('')}
-    </div>` : ''}
-    <label class="book-sort-row"><span>Sortieren</span>
-      <select class="sort-select" data-act="book-sort" data-id="${esc(book.id)}" aria-label="Im Kochbuch sortieren">
-        ${Catalog.SORTS.map((s) => `<option value="${s.id}" ${s.id === st.sort ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
-      </select>
-    </label>
+    ${filterBarHtml({ cat: st.filter, cuisine: st.cuisine, sort: st.sort, count: list.length, actOpen: 'book-open-filter', actClear: 'book-clear-one', bookId: book.id })}
   </div>` : '';
 
   let pageHtml = '';
@@ -345,16 +355,16 @@ function viewBook(id) {
         <span class="bc-spine"></span>
         <div class="bch-photo">${bookCollageHtml(rawList)}</div>
         <div class="bch-title">
-          ${cat ? `<span class="bch-eyebrow">${esc(cat.label)}</span>` : ''}
+          ${topic ? `<span class="bch-eyebrow">${esc(topic.label)}</span>` : ''}
           <h1>${esc(book.title)}</h1>
-          <p>${esc(book.subtitle || (cat ? `Automatisch nach ${cat.label}` : 'Persönliche Rezeptsammlung'))} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
+          <p>${esc(book.subtitle || (topic ? `Automatisch (${topic.label})` : 'Persönliche Rezeptsammlung'))} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
         </div>
       </div>
       ${list.length ? `<div class="book-toc">
         <h2>Inhaltsverzeichnis</h2>
         <div class="toc-list">${list.map((r, idx) => {
           const im = imageUrl(r);
-          const rc = Catalog.categoryById(Catalog.primaryCategory(r));
+          const rc = Catalog.categoryById(Catalog.primaryCategory(r)) || Catalog.cuisineById(Catalog.primaryCuisine(r));
           return `<button class="toc-row" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="${idx + 1}">
             <span class="toc-num">${idx + 1}.</span>
             <span class="toc-thumb">${im ? `<img src="${esc(im)}" alt="">` : icon.pot}</span>
@@ -363,13 +373,14 @@ function viewBook(id) {
           </button>`;
         }).join('')}</div>
         <button class="btn primary block" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="1">${icon.bookOpen}Erstes Rezept aufschlagen</button>
-      </div>` : `<div class="empty"><p>Dieses Kochbuch enthält noch keine Rezepte.</p>
-        <button class="btn outline sm" type="button" data-act="book-edit" data-id="${esc(book.id)}">Rezepte hinzufügen</button></div>`}
+      </div>` : `<div class="empty"><p>${rawList.length ? 'Keine Rezepte in diesem Filter.' : 'Dieses Kochbuch enthält noch keine Rezepte.'}</p>
+        <button class="btn outline sm" type="button" data-act="${rawList.length ? 'book-clear-all' : 'book-edit'}" data-id="${esc(book.id)}">${rawList.length ? 'Filter zurücksetzen' : 'Rezepte hinzufügen'}</button></div>`}
     </div>`;
   } else {
     const r = list[st.page - 1];
     const im = imageUrl(r);
-    const cats = Catalog.classifyRecipe(r).slice(0, 3).map((cid) => Catalog.categoryById(cid)).filter(Boolean);
+    const cats = Catalog.classifyRecipe(r).slice(0, 2).map((cid) => Catalog.categoryById(cid)).filter(Boolean);
+    const cuis = Catalog.classifyCuisine(r).slice(0, 2).map((cid) => Catalog.cuisineById(cid)).filter(Boolean);
     const ingrList = (r.ingredients || []).slice(0, 12);
     const stepList = (r.steps || []).slice(0, 5);
     pageHtml = `<div class="book-page is-sheet ${st.anim}">
@@ -377,7 +388,7 @@ function viewBook(id) {
       <a class="bp-hero" href="#/r/${esc(r.id)}">
         ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
       </a>
-      ${cats.length || r.totalMinutes || r.servings ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${plural(r.servings, 'Portion', 'Portionen')}</span>` : ''}${cats.map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
+      ${cats.length || cuis.length || r.totalMinutes || r.servings ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${plural(r.servings, 'Portion', 'Portionen')}</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
       ${ingrList.length ? `<div class="bp-sec"><h3>Zutaten</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">+ ${r.ingredients.length - ingrList.length} weitere</li>` : ''}</ul></div>` : ''}
@@ -777,6 +788,72 @@ function openPagesSheet(r) {
   });
 }
 
+function openFilterSheet({ title = 'Filtern & Sortieren', list = recipes, qText = '', cat = 'all', cuisine = 'all', sort = 'newest', onApply }) {
+  let c = cat;
+  let cui = cuisine;
+  let s = sort;
+  const catCounts = Catalog.categoryCounts(list);
+  const cuiCounts = Catalog.cuisineCounts(list);
+  const chipHtml = (group, id, label, n, active) => `<button class="fchip${n === 0 ? ' is-zero' : ''}" type="button" data-fg="${group}" data-fv="${esc(id)}" aria-pressed="${active}">${esc(label)}${n != null ? ` <small>${n}</small>` : ''}</button>`;
+  openSheet(`
+    <h2 class="sheet-title">${esc(title)}</h2>
+    <div class="fsec">
+      <h3>Zutat &amp; Ernährung</h3>
+      <div class="chip-wrap">
+        ${chipHtml('cat', 'all', 'Alle', list.length, c === 'all')}
+        ${Catalog.CATEGORIES.map((x) => chipHtml('cat', x.id, x.label, catCounts[x.id] || 0, c === x.id)).join('')}
+      </div>
+    </div>
+    <div class="fsec">
+      <h3>Land &amp; Küche</h3>
+      <div class="chip-wrap">
+        ${chipHtml('cuisine', 'all', 'Alle Länder', list.length, cui === 'all')}
+        ${Catalog.CUISINES.map((x) => chipHtml('cuisine', x.id, x.label, cuiCounts[x.id] || 0, cui === x.id)).join('')}
+      </div>
+    </div>
+    <div class="fsec">
+      <h3>Sortierung</h3>
+      <div class="chip-wrap">
+        ${Catalog.SORTS.map((x) => chipHtml('sort', x.id, x.label, null, s === x.id)).join('')}
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn outline" type="button" data-freset>Zurücksetzen</button>
+      <button class="btn primary" type="submit" data-fapply></button>
+    </div>`, (f) => {
+    const applyBtn = f.querySelector('[data-fapply]');
+    const refreshCount = () => {
+      const n = Catalog.filterAndSortRecipes(list, { query: qText, category: c, cuisine: cui, sort: s }).length;
+      applyBtn.textContent = n ? `${plural(n, 'Rezept', 'Rezepte')} anzeigen` : 'Keine Treffer';
+    };
+    const syncPressed = () => {
+      f.querySelectorAll('[data-fg="cat"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fv === c)));
+      f.querySelectorAll('[data-fg="cuisine"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fv === cui)));
+      f.querySelectorAll('[data-fg="sort"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fv === s)));
+      refreshCount();
+    };
+    syncPressed();
+    f.addEventListener('click', (e) => {
+      if (e.target.closest('[data-freset]')) {
+        c = 'all'; cui = 'all'; s = 'newest';
+        syncPressed();
+        return;
+      }
+      const b = e.target.closest('[data-fg]');
+      if (!b) return;
+      if (b.dataset.fg === 'cat') c = b.dataset.fv;
+      else if (b.dataset.fg === 'cuisine') cui = b.dataset.fv;
+      else if (b.dataset.fg === 'sort') s = b.dataset.fv;
+      syncPressed();
+    });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      closeSheet();
+      onApply({ cat: c, cuisine: cui, sort: s });
+    });
+  });
+}
+
 function openAutoBooksSheet() {
   const books = Books.getBooks();
   const suggestions = Books.suggestAutoBooks(recipes, books);
@@ -785,17 +862,21 @@ function openAutoBooksSheet() {
     return;
   }
   const hasNew = suggestions.some((s) => !s.exists);
-  openSheet(`<h2 class="sheet-title">Kochbücher nach Zutaten</h2>
-    <p class="sheet-sub">Die App erkennt automatisch deine Hauptzutaten und stellt passende Kochbücher ins Regal – neue Rezepte landen später von selbst darin.</p>
+  const byCat = suggestions.filter((s) => s.kind === 'category');
+  const byCui = suggestions.filter((s) => s.kind === 'cuisine');
+  const row = (s) => {
+    const t = Books.themeById(s.theme);
+    return `<label class="pick-row${s.exists ? ' is-done' : ''}">
+      <input type="checkbox" name="key" value="${esc(s.key)}" ${s.exists ? 'disabled' : 'checked'}>
+      <span class="pick-dot" style="background:${t.bg}"></span>
+      <span class="pick-txt"><b>${esc(s.title)}</b><span>${plural(s.count, 'Rezept', 'Rezepte')}${s.exists ? ' · Schon im Regal' : ''}</span></span>
+    </label>`;
+  };
+  openSheet(`<h2 class="sheet-title">Kochbücher nach Zutaten &amp; Land</h2>
+    <p class="sheet-sub">Die App erkennt Hauptzutaten und Küchen automatisch und stellt passende Kochbücher ins Regal.</p>
     <div class="pick-list">
-      ${suggestions.map((s) => {
-        const t = Books.themeById(s.theme);
-        return `<label class="pick-row${s.exists ? ' is-done' : ''}">
-          <input type="checkbox" name="cat" value="${esc(s.category)}" ${s.exists ? 'disabled' : 'checked'}>
-          <span class="pick-dot" style="background:${t.bg}"></span>
-          <span class="pick-txt"><b>${esc(s.title)}</b><span>${plural(s.count, 'Rezept', 'Rezepte')}${s.exists ? ' · Schon im Regal' : ''}</span></span>
-        </label>`;
-      }).join('')}
+      ${byCat.length ? `<span class="pick-grp">Nach Hauptzutat &amp; Ernährung</span>${byCat.map(row).join('')}` : ''}
+      ${byCui.length ? `<span class="pick-grp">Nach Land &amp; Küche</span>${byCui.map(row).join('')}` : ''}
     </div>
     <div class="sheet-actions">
       <button class="btn outline" type="button" data-close>Abbrechen</button>
@@ -803,7 +884,7 @@ function openAutoBooksSheet() {
     </div>`, (f) => {
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const chosen = [...f.querySelectorAll('input[name="cat"]:checked')].map((i) => i.value);
+      const chosen = [...f.querySelectorAll('input[name="key"]:checked')].map((i) => i.value);
       const res = Books.createAutoBooks(chosen, recipes, uuid);
       closeSheet();
       if (res.added.length) {
@@ -816,8 +897,9 @@ function openAutoBooksSheet() {
 }
 
 function openBookFormSheet(existing = null) {
-  let mode = existing?.mode || 'manual';
-  let cat = existing?.category || Catalog.CATEGORIES[0].id;
+  let bmode = existing?.mode === 'auto' ? (existing.cuisine ? 'cuisine' : 'cat') : 'manual';
+  const cat = existing?.category || Catalog.CATEGORIES[0].id;
+  const cui = existing?.cuisine || Catalog.CUISINES[0].id;
   let themeId = existing?.theme || Books.BOOK_THEMES[0].id;
   const chosenIds = new Set(existing?.recipeIds || []);
   openSheet(`<h2 class="sheet-title">${existing ? 'Kochbuch bearbeiten' : 'Neues Kochbuch'}</h2>
@@ -827,18 +909,24 @@ function openBookFormSheet(existing = null) {
       <div class="swatch-row">${Books.BOOK_THEMES.map((t) => `<button class="swatch" type="button" data-sw="${t.id}" style="background:${t.bg}" aria-pressed="${t.id === themeId}" aria-label="${esc(t.label)}"></button>`).join('')}</div>
     </div>
     <div class="field"><span>Zusammenstellung</span>
-      <div class="seg full"><button type="button" data-bmode="manual" aria-pressed="${mode === 'manual'}">Selbst wählen</button>
-        <button type="button" data-bmode="auto" aria-pressed="${mode === 'auto'}">Automatisch nach Zutat</button></div>
+      <div class="seg tri">
+        <button type="button" data-bmode="manual" aria-pressed="${bmode === 'manual'}">Selbst</button>
+        <button type="button" data-bmode="cat" aria-pressed="${bmode === 'cat'}">Nach Zutat</button>
+        <button type="button" data-bmode="cuisine" aria-pressed="${bmode === 'cuisine'}">Nach Land</button>
+      </div>
     </div>
-    <div data-bauto ${mode === 'auto' ? '' : 'hidden'}>
+    <div data-bcat ${bmode === 'cat' ? '' : 'hidden'}>
       <label class="field"><span>Hauptzutat / Ernährung</span><select name="category">${Catalog.CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === cat ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
     </div>
-    <div data-bmanual ${mode === 'manual' ? '' : 'hidden'}>
+    <div data-bcui ${bmode === 'cuisine' ? '' : 'hidden'}>
+      <label class="field"><span>Land &amp; Küche</span><select name="cuisine">${Catalog.CUISINES.map((c) => `<option value="${c.id}" ${c.id === cui ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+    </div>
+    <div data-bmanual ${bmode === 'manual' ? '' : 'hidden'}>
       <p class="sheet-sub" style="margin-bottom:8px">Rezepte für dieses Buch:</p>
       <div class="pick-list compact">
         ${recipes.length ? recipes.map((r) => `<label class="pick-row">
           <input type="checkbox" name="rid" value="${esc(r.id)}" ${chosenIds.has(r.id) ? 'checked' : ''}>
-          <span class="pick-txt"><b>${esc(r.title)}</b><span>${esc(Catalog.categoryById(Catalog.primaryCategory(r))?.label || 'Rezept')}</span></span>
+          <span class="pick-txt"><b>${esc(r.title)}</b><span>${esc(Catalog.categoryById(Catalog.primaryCategory(r))?.label || Catalog.cuisineById(Catalog.primaryCuisine(r))?.label || 'Rezept')}</span></span>
         </label>`).join('') : '<p class="muted small">Noch keine Rezepte gespeichert.</p>'}
       </div>
     </div>
@@ -856,10 +944,11 @@ function openBookFormSheet(existing = null) {
       }
       const bm = e.target.closest('[data-bmode]');
       if (bm) {
-        mode = bm.dataset.bmode;
+        bmode = bm.dataset.bmode;
         f.querySelectorAll('[data-bmode]').forEach((b) => b.setAttribute('aria-pressed', String(b === bm)));
-        f.querySelector('[data-bauto]').hidden = mode !== 'auto';
-        f.querySelector('[data-bmanual]').hidden = mode !== 'manual';
+        f.querySelector('[data-bcat]').hidden = bmode !== 'cat';
+        f.querySelector('[data-bcui]').hidden = bmode !== 'cuisine';
+        f.querySelector('[data-bmanual]').hidden = bmode !== 'manual';
       }
     });
     f.querySelector('[data-bdel]')?.addEventListener('click', () => {
@@ -882,8 +971,9 @@ function openBookFormSheet(existing = null) {
         title,
         subtitle: f.subtitle.value.trim(),
         theme: themeId,
-        mode,
-        category: mode === 'auto' ? f.category.value : '',
+        mode: bmode === 'manual' ? 'manual' : 'auto',
+        category: bmode === 'cat' ? f.category.value : '',
+        cuisine: bmode === 'cuisine' ? f.cuisine.value : '',
         recipeIds: rids,
         createdAt: existing?.createdAt,
       });
@@ -924,7 +1014,7 @@ function flipBook(id, delta) {
   const book = Books.bookById(id);
   if (!book) return;
   const st = getBookState(id);
-  const list = Catalog.filterAndSortRecipes(Books.recipesForBook(book, recipes), { category: st.filter, sort: st.sort });
+  const list = Catalog.filterAndSortRecipes(Books.recipesForBook(book, recipes), { category: st.filter, cuisine: st.cuisine, sort: st.sort });
   const next = Math.max(0, Math.min(list.length, st.page + delta));
   if (next === st.page) return;
   st.anim = delta > 0 ? 'flip-next' : 'flip-prev';
@@ -989,8 +1079,26 @@ document.addEventListener('click', async (e) => {
   const r = byId(arg);
   switch (act) {
     case 'add': openAddSheet(); break;
-    case 'cat-filter': catFilter = el.dataset.c || 'all'; render(); break;
-    case 'reset-filters': query = ''; catFilter = 'all'; sortBy = 'newest'; render(); break;
+    case 'open-filter':
+      openFilterSheet({
+        title: 'Rezepte filtern',
+        list: recipes,
+        qText: query,
+        cat: catFilter,
+        cuisine: cuisineFilter,
+        sort: sortBy,
+        onApply: (res) => { catFilter = res.cat; cuisineFilter = res.cuisine; sortBy = res.sort; render(); },
+      });
+      break;
+    case 'clear-one': {
+      const k = el.dataset.k;
+      if (k === 'cat') catFilter = 'all';
+      else if (k === 'cuisine') cuisineFilter = 'all';
+      else if (k === 'sort') sortBy = 'newest';
+      render();
+      break;
+    }
+    case 'reset-filters': query = ''; catFilter = 'all'; cuisineFilter = 'all'; sortBy = 'newest'; render(); break;
     case 'shelf-mode':
       shelfMode = el.dataset.m || 'spines';
       ls.set('culina.shelfMode', shelfMode);
@@ -1011,10 +1119,33 @@ document.addEventListener('click', async (e) => {
       if (b) openBookFormSheet(b);
       break;
     }
-    case 'book-filter': {
+    case 'book-open-filter': {
+      const b = Books.bookById(el.dataset.id);
+      if (!b) break;
+      const st = getBookState(b.id);
+      openFilterSheet({
+        title: `${b.title} filtern`,
+        list: Books.recipesForBook(b, recipes),
+        cat: st.filter,
+        cuisine: st.cuisine,
+        sort: st.sort,
+        onApply: (res) => { st.filter = res.cat; st.cuisine = res.cuisine; st.sort = res.sort; st.page = 0; render(); },
+      });
+      break;
+    }
+    case 'book-clear-one': {
       const st = getBookState(el.dataset.id);
-      st.filter = el.dataset.c || 'all';
+      const k = el.dataset.k;
+      if (k === 'cat') st.filter = 'all';
+      else if (k === 'cuisine') st.cuisine = 'all';
+      else if (k === 'sort') st.sort = 'newest';
       st.page = 0;
+      render();
+      break;
+    }
+    case 'book-clear-all': {
+      const st = getBookState(el.dataset.id);
+      st.filter = 'all'; st.cuisine = 'all'; st.sort = 'newest'; st.page = 0;
       render();
       break;
     }

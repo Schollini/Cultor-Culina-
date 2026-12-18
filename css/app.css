@@ -74,19 +74,36 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
 .fab { position: fixed; right: max(20px, calc(50% - 320px)); bottom: calc(86px + var(--safe-b)); width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 26px rgba(181, 71, 42, .35); display: grid; place-items: center; cursor: pointer; z-index: 5; }
 .fab svg { width: 28px; height: 28px; }
 
-/* Suche & Filter */
-.search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: stretch; margin-bottom: 12px; }
+/* Suche & kompaktes Filter-Menü (ohne Endlos-Scrollen) */
+.search-top { margin-bottom: 10px; }
 .search { display: flex; align-items: center; gap: 10px; background: var(--surface); border-radius: 14px; padding: 0 14px; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink-2); min-width: 0; }
 .search input { flex: 1; min-width: 0; border: 0; background: none; font: 16px var(--font); color: var(--ink); padding: 12px 0; outline: none; }
-.sort-wrap { display: flex; }
-.sort-select { min-height: 46px; padding: 0 12px; border-radius: 14px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font: 600 14px var(--font); cursor: pointer; }
-.cat-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 20px 14px; margin: 0 -20px 6px; scroll-snap-type: x proximity; -ms-overflow-style: none; scrollbar-width: none; }
-.cat-strip::-webkit-scrollbar { display: none; }
-.cat-strip.compact { margin: 0 -20px 4px; padding-bottom: 8px; }
-.cat-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 7px 13px; border-radius: 999px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font: 600 13.5px var(--font); cursor: pointer; white-space: nowrap; scroll-snap-align: start; transition: background .15s, color .15s; }
-.cat-pill span { font-size: 12px; opacity: .75; }
-.cat-pill.is-zero { opacity: .58; }
-.cat-pill[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; opacity: 1; }
+.filter-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.fbtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 10px;
+  border-radius: 999px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line);
+  color: var(--ink); font: 600 13.5px var(--font); cursor: pointer; min-width: 0;
+}
+.fbtn svg { width: 16px; height: 16px; color: var(--ink-2); flex: none; }
+.fbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbtn.is-on { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.fbtn.is-on svg { color: var(--accent-ink); }
+.active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -6px 0 14px; }
+.af-count { font-size: 13px; color: var(--ink-2); font-weight: 600; margin-right: 4px; }
+.af-chip {
+  border: 0; border-radius: 999px; padding: 4px 10px; font: 600 12.5px var(--font); cursor: pointer;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent);
+}
+.fsec { margin-bottom: 16px; }
+.fsec h3 { margin: 0 0 8px; font-size: 13.5px; color: var(--ink-2); font-weight: 650; }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 7px; }
+.fchip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 999px; border: 0;
+  background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font: 600 13.5px var(--font); cursor: pointer;
+}
+.fchip small { font-size: 11.5px; opacity: .75; }
+.fchip.is-zero { opacity: .55; }
+.fchip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; opacity: 1; }
 .empty-filter { text-align: center; padding: 34px 12px; display: grid; justify-items: center; gap: 12px; }
 
 /* Rezept-Kacheln */
@@ -212,6 +229,9 @@ textarea { width: 100%; border-radius: 14px; border: 0; padding: 12px 14px; back
 .shelf-bar-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); align-self: flex-start; }
 .seg.full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.seg.tri { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+.seg.tri button { padding: 7px 8px; font-size: 13px; }
+.pick-grp { font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin-top: 6px; text-transform: uppercase; letter-spacing: .04em; }
 .seg button { border: 0; background: none; color: var(--ink-2); font: 600 13.5px var(--font); padding: 7px 14px; border-radius: 999px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 

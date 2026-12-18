@@ -1,5 +1,5 @@
-// Kochbücher fürs Bücherregal: eigene Sammlungen, Einband-Farben & automatische Erstellung nach Zutaten.
-import { CATEGORIES, categoryById, classifyRecipe } from './catalog.js';
+// Kochbücher fürs Bücherregal: eigene Sammlungen, Einband-Farben & automatische Erstellung nach Zutaten/Ländern.
+import { CATEGORIES, CUISINES, categoryById, cuisineById, classifyRecipe, classifyCuisine } from './catalog.js';
 
 const STORAGE_KEY = 'culina.books';
 
@@ -35,13 +35,15 @@ export const bookById = (id) => getBooks().find((b) => b.id === id) || null;
 
 export function upsertBook(book) {
   const list = getBooks();
+  const isAuto = book.mode === 'auto' && !!(book.category || book.cuisine);
   const next = {
     id: book.id,
     title: String(book.title || 'Mein Kochbuch').trim(),
     subtitle: String(book.subtitle || '').trim(),
     theme: themeById(book.theme).id,
-    mode: book.mode === 'auto' && book.category ? 'auto' : 'manual',
-    category: book.mode === 'auto' ? (book.category || '') : '',
+    mode: isAuto ? 'auto' : 'manual',
+    category: isAuto && !book.cuisine ? (book.category || '') : '',
+    cuisine: isAuto && book.cuisine ? book.cuisine : '',
     recipeIds: Array.isArray(book.recipeIds) ? [...new Set(book.recipeIds)] : [],
     createdAt: book.createdAt || new Date().toISOString(),
   };
@@ -60,9 +62,10 @@ export function recipesForBook(book, allRecipes = []) {
   const byId = new Map(allRecipes.map((r) => [r.id, r]));
   const out = [];
   const seen = new Set();
-  if (book.mode === 'auto' && book.category) {
+  if (book.mode === 'auto' && (book.category || book.cuisine)) {
     for (const r of allRecipes) {
-      if (classifyRecipe(r).includes(book.category)) {
+      const ok = book.cuisine ? classifyCuisine(r).includes(book.cuisine) : classifyRecipe(r).includes(book.category);
+      if (ok) {
         out.push(r);
         seen.add(r.id);
       }
@@ -84,6 +87,8 @@ export function suggestAutoBooks(allRecipes = [], existingBooks = getBooks()) {
     if (!count) continue;
     const exists = existingBooks.some((b) => b.mode === 'auto' && b.category === cat.id);
     out.push({
+      key: `cat:${cat.id}`,
+      kind: 'category',
       category: cat.id,
       title: cat.bookTitle,
       subtitle: `Alle ${cat.label}-Rezepte`,
@@ -92,29 +97,67 @@ export function suggestAutoBooks(allRecipes = [], existingBooks = getBooks()) {
       exists,
     });
   }
+  for (const cui of CUISINES) {
+    const count = allRecipes.filter((r) => classifyCuisine(r).includes(cui.id)).length;
+    if (!count) continue;
+    const exists = existingBooks.some((b) => b.mode === 'auto' && b.cuisine === cui.id);
+    out.push({
+      key: `cui:${cui.id}`,
+      kind: 'cuisine',
+      cuisine: cui.id,
+      title: cui.bookTitle,
+      subtitle: `Alle ${cui.label}-Rezepte`,
+      theme: cui.theme,
+      count,
+      exists,
+    });
+  }
   return out.sort((a, b) => b.count - a.count);
 }
 
-export function createAutoBooks(categoryIds, allRecipes = [], makeId) {
+export function createAutoBooks(keys, allRecipes = [], makeId) {
   const list = getBooks();
   const added = [];
-  for (const catId of categoryIds || []) {
-    const cat = categoryById(catId);
-    if (!cat) continue;
-    if (list.some((b) => b.mode === 'auto' && b.category === cat.id)) continue;
-    if (!allRecipes.some((r) => classifyRecipe(r).includes(cat.id))) continue;
-    const book = {
-      id: makeId(),
-      title: cat.bookTitle,
-      subtitle: `Automatisch nach ${cat.label}`,
-      theme: cat.theme,
-      mode: 'auto',
-      category: cat.id,
-      recipeIds: [],
-      createdAt: new Date().toISOString(),
-    };
-    list.push(book);
-    added.push(book);
+  for (const raw of keys || []) {
+    const isCuisine = String(raw).startsWith('cui:');
+    const id = String(raw).replace(/^(cat:|cui:)/, '');
+    if (isCuisine) {
+      const cui = cuisineById(id);
+      if (!cui) continue;
+      if (list.some((b) => b.mode === 'auto' && b.cuisine === cui.id)) continue;
+      if (!allRecipes.some((r) => classifyCuisine(r).includes(cui.id))) continue;
+      const book = {
+        id: makeId(),
+        title: cui.bookTitle,
+        subtitle: `Automatisch (${cui.label})`,
+        theme: cui.theme,
+        mode: 'auto',
+        category: '',
+        cuisine: cui.id,
+        recipeIds: [],
+        createdAt: new Date().toISOString(),
+      };
+      list.push(book);
+      added.push(book);
+    } else {
+      const cat = categoryById(id);
+      if (!cat) continue;
+      if (list.some((b) => b.mode === 'auto' && b.category === cat.id)) continue;
+      if (!allRecipes.some((r) => classifyRecipe(r).includes(cat.id))) continue;
+      const book = {
+        id: makeId(),
+        title: cat.bookTitle,
+        subtitle: `Automatisch nach ${cat.label}`,
+        theme: cat.theme,
+        mode: 'auto',
+        category: cat.id,
+        cuisine: '',
+        recipeIds: [],
+        createdAt: new Date().toISOString(),
+      };
+      list.push(book);
+      added.push(book);
+    }
   }
   if (added.length) saveBooks(list);
   return { added, books: list };
