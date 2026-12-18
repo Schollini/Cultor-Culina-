@@ -463,11 +463,28 @@ export function videoMime(file) {
   return 'video/mp4';
 }
 
+// Viele Koch-Videos schreiben das Rezept nicht in die Beschreibung, sondern verlinken es
+// („Recipe in the link below: https://…“). Liefert den ersten Link auf eine Rezept-Webseite.
+const SOCIAL_HOST = /(?:^|\.)(?:tiktok\.com|youtube\.com|youtu\.be|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|threads\.net|pinterest\.[a-z.]+|pin\.it|snapchat\.com|amazon\.[a-z.]+|amzn\.to|ltk\.app|liketk\.it|shopmy\.us|spotify\.com|apple\.com|patreon\.com|discord\.gg|t\.me|wa\.me)$/i;
+export function recipeSiteLink(text) {
+  for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"'）)\]]+/gi)) {
+    const raw = m[0].replace(/[.,;:!?)}\]]+$/, '');
+    let u;
+    try { u = new URL(raw); } catch { continue; }
+    if (!/^https?:$/.test(u.protocol) || SOCIAL_HOST.test(u.hostname)) continue;
+    return u.toString();
+  }
+  return '';
+}
+
 // Prüft schnell lokal, ob mitgesendeter Text wahrscheinlich bereits Zutaten/Mengen enthält
+const AMOUNT_RE = /(?:^|[^\p{L}\p{N}])\d+(?:[.,/½¼¾]\d*)?\s*(?:g|kg|ml|l|el|tl|prise|stück|stk|cup|cups|tbsp|tsp|oz|lb|г|кг|мл|л|ст\.?\s*л|ч\.?\s*л|шт\.?)(?=$|[^\p{L}\p{N}])/iu;
+// Enthält der Text echte Mengenangaben (200 g, 2 EL …)?
+export const hasAmounts = (text) => AMOUNT_RE.test(String(text || ''));
 export function looksLikeRecipeText(text) {
   const s = String(text || '').trim();
   if (s.length < 60) return false;
-  const hasUnits = /(?:^|[^\p{L}\p{N}])\d+(?:[.,/½¼¾]\d*)?\s*(?:g|kg|ml|l|el|tl|prise|stück|stk|cup|cups|tbsp|tsp|oz|lb|г|кг|мл|л|ст\.?\s*л|ч\.?\s*л|шт\.?)(?=$|[^\p{L}\p{N}])/iu.test(s);
+  const hasUnits = AMOUNT_RE.test(s);
   const hasKeywords = /(?:zutaten|zubereitung|backofen|ingredients|directions|instructions|recipe|ингредиенты|приготовление|рецепт|выпекать)/iu.test(s);
   return hasUnits || hasKeywords;
 }
@@ -597,6 +614,16 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
 // und schaut sich das Video nur bei Bedarf mit kompakter Auflösung (0,5 fps + LOW) an.
 export async function recipeFromLink(url, { meta = null, extraText = '', onStage = null, timeoutMs = 180000 } = {}) {
   const yt = youTubeId(url);
+  // Steht in der Beschreibung kein Rezept, aber ein Link zur Rezept-Webseite: dort lesen
+  const descText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
+  const siteLink = (isTikTokUrl(url) || yt) ? recipeSiteLink(descText) : '';
+  if (siteLink && !hasAmounts(descText)) {
+    onStage?.('recipe-site');
+    try {
+      const viaSite = await recipeFromLink(siteLink, { timeoutMs });
+      if (viaSite.recipe?.isRecipe && viaSite.recipe.ingredients?.length) return { ...viaSite, viaLink: siteLink };
+    } catch { /* weiter mit Beschreibung bzw. Video */ }
+  }
   if (yt) {
     const ytText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
     if (looksLikeRecipeText(ytText)) {
@@ -622,7 +649,9 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
     return {
       recipe: {
         isRecipe: false,
-        problem: 'In der Beschreibung dieses TikToks steht kein Rezept (vermutlich wird es nur im Video gesprochen). Tippe unten auf „Gespeichertes Video auswählen“ – dann liest die KI das Rezept direkt aus dem Video.',
+        problem: siteLink
+          ? `In der Beschreibung dieses TikToks steht kein Rezept, und die verlinkte Seite (${new URL(siteLink).hostname}) ließ sich nicht auslesen. Öffne die Seite und kopiere das Rezept als Text hierher, oder tippe unten auf „Gespeichertes Video auswählen“.`
+          : 'In der Beschreibung dieses TikToks steht kein Rezept (vermutlich wird es nur im Video gesprochen). Tippe unten auf „Gespeichertes Video auswählen“ – dann liest die KI das Rezept direkt aus dem Video.',
       },
       model: '',
     };
@@ -639,7 +668,10 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
     `Öffne diesen Link: ${url}`,
     ...metaLines,
     'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
-    'Wichtig: Erfinde KEIN fremdes Rezept, wenn die Seite und Beschreibung keine konkreten Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf ‚Gespeichertes Video auswählen‘ – dann liest die KI das Rezept direkt aus dem Video.“',
+    'Steht auf einer Rezeptseite ein Rezept-Block (Zutatenliste mit Mengen und Zubereitungsschritte, oft unten auf der Seite), übernimm genau dieses Rezept vollständig.',
+    isTikTokUrl(url)
+      ? 'Wichtig: Erfinde KEIN fremdes Rezept, wenn die Seite und Beschreibung keine konkreten Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf ‚Gespeichertes Video auswählen‘ – dann liest die KI das Rezept direkt aus dem Video.“'
+      : 'Wichtig: Erfinde KEIN Rezept. Steht auf der Seite kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
     ...rulesForLang(),
     'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,

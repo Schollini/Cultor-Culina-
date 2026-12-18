@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.8.3';
+export const APP_VERSION = '0.8.4';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -754,7 +754,15 @@ async function runJob(token) {
         if (!res) {
           j.stage = t('new_busy_tiktok_ai');
           render();
-          res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
+          res = await AI.recipeFromLink(j.link, {
+            meta,
+            extraText: j.extraText || '',
+            onStage: (st) => {
+              if (job?.token !== token || st !== 'recipe-site') return;
+              j.stage = t('new_busy_site');
+              render();
+            },
+          });
         }
       } else if (yt) {
         j.stage = t('new_busy_yt');
@@ -764,7 +772,7 @@ async function runJob(token) {
           extraText: j.extraText || '',
           onStage: (st) => {
             if (job?.token !== token) return;
-            j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : t('new_busy_yt');
+            j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : st === 'recipe-site' ? t('new_busy_site') : t('new_busy_yt');
             render();
           },
         });
