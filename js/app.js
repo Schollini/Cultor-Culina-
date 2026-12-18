@@ -6,12 +6,14 @@ import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 import * as I18n from './i18n.js';
+import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
 const ownInput = document.getElementById('own-input');
+const shareInput = document.getElementById('share-input');
 const importInput = document.getElementById('import-input');
 
 // ---------- Hilfen
@@ -176,6 +178,7 @@ function viewHome() {
           <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}${esc(t('btn_photo'))}</button>
           <button class="btn outline block" type="button" data-act="add-link">${icon.link}${esc(t('btn_link'))}</button>
           <button class="btn outline block" type="button" data-act="add-video">${icon.video}${esc(t('btn_video'))}</button>
+          <button class="btn outline block" type="button" data-act="add-shared">${icon.download}${esc(t('btn_shared'))}</button>
           <button class="link-btn" type="button" data-act="add-text">${icon.text}${esc(t('btn_text'))}</button>
         </div>
       </div>`;
@@ -213,18 +216,20 @@ function bookCollageHtml(list) {
 function pulledBookPreviewHtml(book, list) {
   const tTheme = Books.themeById(book.theme);
   const topic = bookTopic(book);
-  const sub = book.subtitle || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_manual_sub'));
+  const title = Books.displayTitle(book);
+  const sub = Books.displaySubtitle(book) || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_manual_sub'));
   return `<div class="book-pull-preview" style="--b-bg:${tTheme.bg};--b-dark:${tTheme.dark};--b-ink:${tTheme.ink};--b-trim:${tTheme.trim}">
-    <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(book.title)}">
+    <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(title)}">
       <span class="bc-spine"></span>
       <span class="bpp-media">${bookCollageHtml(list)}</span>
     </a>
     <div class="bpp-info">
       ${topic ? `<span class="bpp-tag">${esc(topic.label)}</span>` : ''}
-      <b>${esc(book.title)}</b>
+      <b>${esc(title)}</b>
       <p>${esc(sub)} · ${esc(pl(list.length, 'recipe'))}</p>
       <div class="bpp-actions">
         <a class="btn primary sm" href="#/buch/${esc(book.id)}">${icon.bookOpen}${esc(t('book_open'))}</a>
+        <button class="icon-btn" type="button" data-act="book-share" data-id="${esc(book.id)}" aria-label="${esc(t('book_share_btn'))}">${icon.share}</button>
         <button class="icon-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
         <button class="icon-btn" type="button" data-act="spine-close" aria-label="${esc(t('btn_close'))}">${icon.close}</button>
       </div>
@@ -233,16 +238,17 @@ function pulledBookPreviewHtml(book, list) {
 }
 
 function spineHtml(book, list, idx) {
-  const t = Books.themeById(book.theme);
+  const th = Books.themeById(book.theme);
   const pulled = pulledBookId === book.id;
+  const title = Books.displayTitle(book);
   const w = Math.max(44, Math.min(54, 42 + list.length * 2));
   const h = 166 + ((idx * 17) % 24);
   return `<button class="book-spine${pulled ? ' pulled' : ''}" type="button" data-act="spine-tap" data-id="${esc(book.id)}"
-    style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim};--b-w:${w}px;--b-h:${h}px"
-    aria-pressed="${pulled}" title="${esc(book.title)}">
+    style="--b-bg:${th.bg};--b-dark:${th.dark};--b-ink:${th.ink};--b-trim:${th.trim};--b-w:${w}px;--b-h:${h}px"
+    aria-pressed="${pulled}" title="${esc(title)}">
     <span class="sp-top"></span>
     <span class="sp-band"></span>
-    <span class="sp-title">${esc(book.title)}</span>
+    <span class="sp-title">${esc(title)}</span>
     <span class="sp-meta">${list.length}</span>
     <span class="sp-band"></span>
   </button>`;
@@ -251,18 +257,19 @@ function spineHtml(book, list, idx) {
 function coverCardHtml(book, list) {
   const th = Books.themeById(book.theme);
   const topic = bookTopic(book);
+  const title = Books.displayTitle(book);
   return `<div class="book-cover-wrap">
     <a class="book-cover-card" href="#/buch/${esc(book.id)}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-ink:${th.ink};--b-trim:${th.trim}">
       <span class="bc-spine"></span>
       <span class="bc-photo">${bookCollageHtml(list)}</span>
       <span class="bc-plate">
         ${topic ? `<small>${esc(topic.label)}</small>` : ''}
-        <b>${esc(book.title)}</b>
+        <b>${esc(title)}</b>
         <span>${esc(pl(list.length, 'recipe'))}</span>
       </span>
       <span class="bc-pages"></span>
     </a>
-    <button class="bc-edit" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(book.title)}">${icon.edit}</button>
+    <button class="bc-edit" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(title)}">${icon.edit}</button>
   </div>`;
 }
 
@@ -349,7 +356,7 @@ function viewBook(id) {
     return `<div class="top-bar"><a class="glass-btn" href="#/regal" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
       <div class="empty"><h2>${esc(t('book_not_found'))}</h2><p>${esc(t('book_deleted_hint'))}</p></div>`;
   }
-  document.title = `${book.title} · Cultor Culina`;
+  document.title = `${Books.displayTitle(book)} · Cultor Culina`;
   const st = getBookState(book.id);
   const rawList = Books.recipesForBook(book, recipes);
   const counts = Catalog.categoryCounts(rawList);
@@ -375,8 +382,8 @@ function viewBook(id) {
         <div class="bch-photo">${bookCollageHtml(rawList)}</div>
         <div class="bch-title">
           ${topic ? `<span class="bch-eyebrow">${esc(topic.label)}</span>` : ''}
-          <h1>${esc(book.title)}</h1>
-          <p>${esc(book.subtitle || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_personal_sub')))} · ${esc(pl(list.length, 'recipe'))}</p>
+          <h1>${esc(Books.displayTitle(book))}</h1>
+          <p>${esc(Books.displaySubtitle(book) || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_personal_sub')))} · ${esc(pl(list.length, 'recipe'))}</p>
         </div>
       </div>
       ${list.length ? `<div class="book-toc">
@@ -403,7 +410,7 @@ function viewBook(id) {
     const ingrList = (r.ingredients || []).slice(0, 12);
     const stepList = (r.steps || []).slice(0, 5);
     pageHtml = `<div class="book-page is-sheet ${st.anim}">
-      <div class="bp-folio"><span>${esc(book.title)}</span><span>${esc(t('book_page', { n: st.page, total: list.length }))}</span></div>
+      <div class="bp-folio"><span>${esc(Books.displayTitle(book))}</span><span>${esc(t('book_page', { n: st.page, total: list.length }))}</span></div>
       <a class="bp-hero" href="#/r/${esc(r.id)}">
         ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
       </a>
@@ -421,7 +428,10 @@ function viewBook(id) {
     <div class="top-bar book-topbar">
       <a class="glass-btn" href="#/regal" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
       <span class="book-pos">${esc(st.page === 0 ? t('book_titlepage') : t('book_pos', { n: st.page, total: list.length }))}</span>
-      <button class="glass-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
+      <span class="book-topbar-actions">
+        <button class="glass-btn" type="button" data-act="book-share" data-id="${esc(book.id)}" aria-label="${esc(t('book_share_btn'))}">${icon.share}</button>
+        <button class="glass-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
+      </span>
     </div>
     ${controls}
     <div class="book-stage" data-book-stage data-id="${esc(book.id)}">${pageHtml}</div>
@@ -439,20 +449,144 @@ function clearJobMedia(j) {
   if (j?.videoUrl) URL.revokeObjectURL(j.videoUrl);
 }
 function startJob(kind, payload) {
-  if (!AI.hasKey()) { openKeySheet(() => startJob(kind, payload)); return; }
+  if (kind !== 'import' && !AI.hasKey()) { openKeySheet(() => startJob(kind, payload)); return; }
   clearJobMedia(job);
   job = {
     kind,
     ...payload,
     status: 'busy',
-    stage: '',
+    stage: kind === 'import' ? t('share_import_busy') : '',
     error: '',
     token: uuid(),
     urls: (payload.files || []).map((f) => URL.createObjectURL(f)),
     videoUrl: payload.file ? URL.createObjectURL(payload.file) : '',
   };
   if (route().page === 'neu') render(); else location.hash = '#/neu';
-  runJob(job.token);
+  if (kind === 'import') runImportPackage(job.token, payload.pkg);
+  else runJob(job.token);
+}
+
+async function runImportPackage(token, pkg) {
+  const j = job;
+  const targetLang = I18n.getLang();
+  const targetName = t(`lang_name_${targetLang}`);
+  try {
+    if (pkg.kind === 'recipe') {
+      let rec = { ...pkg.recipe };
+      const srcLang = pkg.lang || AI.recipeLang(rec);
+      if (srcLang !== targetLang && AI.hasKey()) {
+        j.stage = t('share_import_translating', { lang: targetName });
+        render();
+        const res = await AI.translateRecipe(rec, targetLang);
+        rec = res.recipe;
+      } else if (!rec.textLang) {
+        rec.textLang = srcLang;
+      }
+      if (job?.token !== token) return;
+      const r = {
+        ...rec,
+        id: uuid(),
+        createdAt: new Date().toISOString(),
+        source: { kind: 'share', url: rec.source?.url || '', pageIds: [] },
+        isNew: true,
+      };
+      delete r.imageId;
+      if (pkg.photo) {
+        const blob = await Img.fromDataUrl(pkg.photo);
+        const small = await Img.shrink(blob, 1400);
+        r.imageId = `${r.id}-img`;
+        await DB.putPhoto(r.imageId, small);
+        photos.set(r.imageId, small);
+        delete r.imageUrl;
+      }
+      await DB.putRecipe(r);
+      await loadAll();
+      job = null;
+      location.hash = `#/r/${r.id}`;
+      toast(t('share_import_saved'));
+      return;
+    }
+
+    // Ganzes Kochbuch importieren & sprachübergreifend übersetzen
+    const newIds = [];
+    const total = pkg.recipes.length;
+    for (let i = 0; i < total; i += 1) {
+      if (job?.token !== token) return;
+      let rec = { ...pkg.recipes[i] };
+      const origIdx = rec._idx != null ? String(rec._idx) : String(i);
+      delete rec._idx;
+      const srcLang = rec.textLang || pkg.lang || AI.recipeLang(rec);
+      if (srcLang !== targetLang && AI.hasKey()) {
+        j.stage = t('share_import_book_progress', { n: i + 1, total });
+        render();
+        const res = await AI.translateRecipe(rec, targetLang);
+        rec = res.recipe;
+      } else if (!rec.textLang) {
+        rec.textLang = srcLang;
+      }
+      if (job?.token !== token) return;
+      const r = {
+        ...rec,
+        id: uuid(),
+        createdAt: new Date().toISOString(),
+        source: { kind: 'share', url: rec.source?.url || '', pageIds: [] },
+        isNew: false,
+      };
+      delete r.imageId;
+      const photoData = pkg.photos?.[origIdx];
+      if (typeof photoData === 'string' && photoData.startsWith('data:image/')) {
+        const blob = await Img.fromDataUrl(photoData);
+        const small = await Img.shrink(blob, 1400);
+        r.imageId = `${r.id}-img`;
+        await DB.putPhoto(r.imageId, small);
+        photos.set(r.imageId, small);
+        delete r.imageUrl;
+      }
+      await DB.putRecipe(r);
+      newIds.push(r.id);
+    }
+
+    let bookTitle = pkg.book.title || '';
+    let bookSub = pkg.book.subtitle || '';
+    const isAutoBook = pkg.book.mode === 'auto' && !!(pkg.book.category || pkg.book.cuisine);
+    if (isAutoBook) {
+      const topic = pkg.book.cuisine ? Catalog.cuisineById(pkg.book.cuisine) : Catalog.categoryById(pkg.book.category);
+      if (topic) {
+        bookTitle = topic.bookTitle;
+        bookSub = t('book_auto_sub', { topic: topic.label });
+      }
+    } else if (pkg.lang && pkg.lang !== targetLang && AI.hasKey() && bookTitle) {
+      j.stage = t('share_import_book_meta');
+      render();
+      try {
+        const meta = await AI.translateBookMeta(pkg.book, targetLang);
+        bookTitle = meta.title || bookTitle;
+        bookSub = meta.subtitle || bookSub;
+      } catch { /* Originaltitel behalten */ }
+    }
+    if (job?.token !== token) return;
+    const bookId = uuid();
+    Books.upsertBook({
+      id: bookId,
+      title: bookTitle || t('book_new_title'),
+      subtitle: bookSub,
+      customTitle: !isAutoBook,
+      theme: pkg.book.theme,
+      mode: isAutoBook ? 'auto' : 'manual',
+      category: isAutoBook ? pkg.book.category : '',
+      cuisine: isAutoBook ? pkg.book.cuisine : '',
+      recipeIds: isAutoBook ? [] : newIds,
+    });
+    await loadAll();
+    job = null;
+    location.hash = `#/buch/${bookId}`;
+    toast(t('share_import_book_saved', { title: bookTitle, count: pl(newIds.length, 'recipe') }));
+  } catch (ex) {
+    if (job?.token !== token) return;
+    j.status = 'error';
+    j.error = ex.message || 'Unbekannter Fehler';
+    render();
+  }
 }
 async function runJob(token) {
   const j = job;
@@ -692,7 +826,13 @@ function viewRecipe(id) {
     r.difficulty ? `${icon.chef}${esc(I18n.diffLabel(r.difficulty))}` : '',
   ].filter(Boolean);
   const src = r.source || {};
-  const srcName = src.kind === 'photo' ? t('src_photo') : src.kind === 'video' ? t('src_video') : src.kind === 'link' ? t('src_link') : t('src_text');
+  const srcName = src.kind === 'photo' ? t('src_photo') : src.kind === 'video' ? t('src_video') : src.kind === 'link' ? t('src_link') : src.kind === 'share' ? t('src_share') : t('src_text');
+  const rLang = AI.recipeLang(r);
+  const appLang = I18n.getLang();
+  const translateBanner = rLang !== appLang ? `<div class="translate-bar">
+      <span>${icon.globe}${esc(t('translate_banner', { from: t(`lang_name_${rLang}`) }))}</span>
+      <button class="btn outline sm" type="button" data-act="translate-recipe">${icon.sparkle}${esc(t('translate_btn', { to: t(`lang_name_${appLang}`) }))}</button>
+    </div>` : '';
   return `
     <div class="hero ${img ? '' : 'no-img'}">
       ${img ? `<img src="${esc(img)}" alt="">` : `<span class="hero-ph">${icon.pot}</span>`}
@@ -704,6 +844,7 @@ function viewRecipe(id) {
       <h1 class="r-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
+      ${translateBanner}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
       <section class="sec">
@@ -960,12 +1101,27 @@ function openAddSheet() {
       <button class="btn primary block" type="button" data-pick="photo">${icon.camera}${esc(t('btn_photo'))}</button>
       <button class="btn outline block" type="button" data-pick="video">${icon.video}${esc(t('btn_video'))}</button>
       <button class="btn outline block" type="button" data-pick="link">${icon.link}${esc(t('btn_link'))}</button>
+      <button class="btn outline block" type="button" data-pick="shared">${icon.download}${esc(t('btn_shared'))}</button>
       <button class="btn outline block" type="button" data-pick="text">${icon.text}${esc(t('btn_text'))}</button>
     </div>`, (f) => f.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
     closeSheet();
-    ({ photo: pickPhotos, video: pickVideo, link: openLinkSheet, text: openTextSheet })[b.dataset.pick]();
+    ({ photo: pickPhotos, video: pickVideo, link: openLinkSheet, shared: () => shareInput.click(), text: openTextSheet })[b.dataset.pick]();
+  }));
+}
+function openShareRecipeSheet(r) {
+  openSheet(`<h2 class="sheet-title">${esc(t('share_sheet_title'))}</h2>
+    <p class="sheet-sub">${esc(t('share_sheet_sub'))}</p>
+    <div class="btn-col">
+      <button class="btn primary block" type="button" data-sh="culina">${icon.share}${esc(t('share_culina_btn'))}</button>
+      <button class="btn outline block" type="button" data-sh="text">${icon.text}${esc(t('share_text_btn'))}</button>
+    </div>`, (f) => f.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sh]');
+    if (!b) return;
+    closeSheet();
+    if (b.dataset.sh === 'culina') await shareRecipePackage(r);
+    else share(r.title, recipeText(r));
   }));
 }
 function pickPhotos() {
@@ -1154,8 +1310,8 @@ function openBookFormSheet(existing = null) {
   let themeId = existing?.theme || Books.BOOK_THEMES[0].id;
   const chosenIds = new Set(existing?.recipeIds || []);
   openSheet(`<h2 class="sheet-title">${esc(existing ? t('book_edit_title') : t('book_new_title'))}</h2>
-    <label class="field"><span>${esc(t('book_field_title'))}</span><input name="title" value="${esc(existing?.title || '')}" placeholder="${esc(t('book_field_title_ph'))}" required></label>
-    <label class="field"><span>${esc(t('book_field_sub'))}</span><input name="subtitle" value="${esc(existing?.subtitle || '')}" placeholder="${esc(t('book_field_sub_ph'))}"></label>
+    <label class="field"><span>${esc(t('book_field_title'))}</span><input name="title" value="${esc(existing ? Books.displayTitle(existing) : '')}" placeholder="${esc(t('book_field_title_ph'))}" required></label>
+    <label class="field"><span>${esc(t('book_field_sub'))}</span><input name="subtitle" value="${esc(existing ? Books.displaySubtitle(existing) : '')}" placeholder="${esc(t('book_field_sub_ph'))}"></label>
     <div class="field"><span>${esc(t('book_field_color'))}</span>
       <div class="swatch-row">${Books.BOOK_THEMES.map((th) => `<button class="swatch" type="button" data-sw="${th.id}" style="background:${th.bg}" aria-pressed="${th.id === themeId}" aria-label="${esc(th.label)}"></button>`).join('')}</div>
     </div>
@@ -1217,10 +1373,12 @@ function openBookFormSheet(existing = null) {
       if (!title) return;
       const rids = [...f.querySelectorAll('input[name="rid"]:checked')].map((i) => i.value);
       const savedId = existing?.id || uuid();
+      const keptAutoTitle = existing && bmode !== 'manual' && !existing.customTitle && title === Books.displayTitle(existing);
       Books.upsertBook({
         id: savedId,
         title,
         subtitle: f.subtitle.value.trim(),
+        customTitle: bmode === 'manual' ? true : !keptAutoTitle,
         theme: themeId,
         mode: bmode === 'manual' ? 'manual' : 'auto',
         category: bmode === 'cat' ? f.category.value : '',
@@ -1375,6 +1533,11 @@ document.addEventListener('click', async (e) => {
       if (b) openBookFormSheet(b);
       break;
     }
+    case 'book-share': {
+      const b = Books.bookById(el.dataset.id || arg);
+      if (b) await shareBookPackage(b);
+      break;
+    }
     case 'book-open-filter': {
       const b = Books.bookById(el.dataset.id);
       if (!b) break;
@@ -1425,9 +1588,10 @@ document.addEventListener('click', async (e) => {
     case 'add-photo': pickPhotos(); break;
     case 'add-video': pickVideo(); break;
     case 'add-link': openLinkSheet(); break;
+    case 'add-shared': shareInput.click(); break;
     case 'add-text': openTextSheet(); break;
     case 'job-cancel': clearJobMedia(job); job = null; location.hash = '#/'; break;
-    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source }); break;
+    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg }); break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': if (r) { portions.set(r.id, Math.max(1, (portions.get(r.id) || r.servings) + Number(el.dataset.d))); render(); } break;
     case 'have': case 'step': {
@@ -1481,7 +1645,21 @@ document.addEventListener('click', async (e) => {
       render();
       break;
     }
-    case 'share-recipe': if (r) share(r.title, recipeText(r)); break;
+    case 'translate-recipe': {
+      if (!r) break;
+      if (!AI.hasKey()) { openKeySheet(); break; }
+      el.disabled = true;
+      el.innerHTML = `${icon.sparkle}${esc(t('translate_busy'))}`;
+      try {
+        const { recipe: tr } = await AI.translateRecipe(r, I18n.getLang());
+        Object.assign(r, tr);
+        await DB.putRecipe(r);
+        toast(t('translate_done'));
+      } catch (ex) { toast(ex.message || t('translate_err'), null, 6000); }
+      render();
+      break;
+    }
+    case 'share-recipe': if (r) openShareRecipeSheet(r); break;
     case 'delete': {
       if (!r || !confirm(t('delete_recipe_confirm', { title: r.title }))) break;
       await DB.deleteRecipe(r.id);
@@ -1521,6 +1699,44 @@ async function share(title, text) {
   } catch { /* abgebrochen */ }
 }
 
+async function shareJsonFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], filename, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: filename }); return; } catch { return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+async function shareRecipePackage(r) {
+  const blob = r.imageId ? photos.get(r.imageId) : null;
+  const pkg = await Exchange.buildRecipePackage(r, blob, AI.recipeLang(r), { shrink: Img.shrink, toDataUrl: Img.toDataUrl });
+  await shareJsonFile(Exchange.safeFilename(r.title, 'Culina-Rezept'), pkg);
+}
+
+async function shareBookPackage(book) {
+  const list = Books.recipesForBook(book, recipes);
+  if (!list.length) { toast(t('book_share_empty')); return; }
+  const cleanBook = { ...book, title: Books.displayTitle(book), subtitle: Books.displaySubtitle(book) };
+  const pkg = await Exchange.buildBookPackage(cleanBook, list, photos, I18n.getLang(), { shrink: Img.shrink, toDataUrl: Img.toDataUrl });
+  await shareJsonFile(Exchange.safeFilename(cleanBook.title, 'Culina-Kochbuch'), pkg);
+}
+
+async function handleShareFile(file) {
+  if (!file) return;
+  try {
+    const pkg = Exchange.parseSharePackage(await file.text());
+    if (!pkg) { toast(t('share_import_invalid'), null, 5000); return; }
+    startJob('import', { pkg });
+  } catch {
+    toast(t('share_import_invalid'), null, 5000);
+  }
+}
+
 async function setRecipeImage(r, blob) {
   const small = await Img.shrink(blob, 1400);
   if (r.imageId) Img.forget(r.imageId);
@@ -1549,6 +1765,11 @@ ownInput.addEventListener('change', async () => {
   await setRecipeImage(r, file);
   render();
 });
+shareInput.addEventListener('change', async () => {
+  const file = shareInput.files?.[0];
+  shareInput.value = '';
+  await handleShareFile(file);
+});
 
 // ---------- Sicherung
 async function exportBackup() {
@@ -1570,7 +1791,10 @@ importInput.addEventListener('change', async () => {
   importInput.value = '';
   if (!file) return;
   try {
-    const data = JSON.parse(await file.text());
+    const rawText = await file.text();
+    const shared = Exchange.parseSharePackage(rawText);
+    if (shared) { startJob('import', { pkg: shared }); return; }
+    const data = JSON.parse(rawText);
     if (data.app !== 'cultor-culina') throw new Error(t('backup_wrong_app'));
     for (const [id, d] of Object.entries(data.photos || {})) await DB.putPhoto(id, await Img.fromDataUrl(d));
     for (const r of data.recipes || []) await DB.putRecipe(r);

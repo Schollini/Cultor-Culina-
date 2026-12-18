@@ -449,3 +449,15 @@ textarea { width: 100%; border-radius: 14px; border: 0; padding: 12px 14px; back
 .tiktok-tip.compact { padding: 11px 13px; margin: 4px 0 12px; }
 .tiktok-tip.compact p { font-size: 12.5px; }
 .tiktok-tip .link-btn.sm { justify-self: start; padding: 2px 0; }
+
+/* ---------- Sprach-Brücke (Übersetzungs-Hinweis & Buch-Teilen) */
+.translate-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 11px 14px; margin: 12px 0; border-radius: 14px;
+  background: color-mix(in srgb, var(--herb) 12%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--herb) 28%, var(--line));
+  font-size: 14px;
+}
+.translate-bar span { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 500; }
+.translate-bar svg { width: 17px; height: 17px; color: var(--herb); flex: none; }
+.book-topbar-actions { display: inline-flex; gap: 8px; }

@@ -17,6 +17,25 @@ export const BOOK_THEMES = [
 
 export const themeById = (id) => BOOK_THEMES.find((t) => t.id === id) || BOOK_THEMES[0];
 
+// Automatische Kochbücher passen ihren Titel & Untertitel an die aktuelle App-Sprache an
+export function displayTitle(book) {
+  if (!book) return '';
+  if (book.mode === 'auto' && !book.customTitle) {
+    if (book.cuisine) return cuiBookTitle(book.cuisine);
+    if (book.category) return catBookTitle(book.category);
+  }
+  return book.title || '';
+}
+
+export function displaySubtitle(book) {
+  if (!book) return '';
+  if (book.mode === 'auto' && !book.customTitle) {
+    const topic = book.cuisine ? cuiLabel(book.cuisine) : book.category ? catLabel(book.category) : '';
+    if (topic) return t('book_auto_sub', { topic });
+  }
+  return book.subtitle || '';
+}
+
 export function getBooks() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
@@ -41,6 +60,7 @@ export function upsertBook(book) {
     id: book.id,
     title: String(book.title || 'Mein Kochbuch').trim(),
     subtitle: String(book.subtitle || '').trim(),
+    customTitle: book.customTitle !== undefined ? !!book.customTitle : !isAuto,
     theme: themeById(book.theme).id,
     mode: isAuto ? 'auto' : 'manual',
     category: isAuto && !book.cuisine ? (book.category || '') : '',
@@ -131,6 +151,7 @@ export function createAutoBooks(keys, allRecipes = [], makeId) {
         id: makeId(),
         title: cui.bookTitle,
         subtitle: t('book_auto_sub', { topic: cui.label }),
+        customTitle: false,
         theme: cui.theme,
         mode: 'auto',
         category: '',
@@ -149,6 +170,7 @@ export function createAutoBooks(keys, allRecipes = [], makeId) {
         id: makeId(),
         title: cat.bookTitle,
         subtitle: t('book_auto_sub', { topic: cat.label }),
+        customTitle: false,
         theme: cat.theme,
         mode: 'auto',
         category: cat.id,

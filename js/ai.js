@@ -289,6 +289,7 @@ function normRecipe(r) {
     steps,
     tags: (Array.isArray(r?.tags) ? r.tags : []).map(str).filter(Boolean).slice(0, 4),
     nutrition: normNutrition(r?.nutrition),
+    textLang: getLang(),
     language: str(r?.language).toLowerCase().slice(0, 2),
     dishPhoto: dp && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number) } : null,
     problem: str(r?.problem),
@@ -623,6 +624,162 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
     const nutrition = normNutrition(parseJson(textOf(data)));
     if (!nutrition) throw new AiError('Die KI konnte keine Nährwerte schätzen. Versuch es noch einmal.');
     return { nutrition, model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Erkennt die tatsächliche Sprache des gespeicherten Rezepttexts (de | en | ru)
+export function recipeLang(r) {
+  const explicit = String(r?.textLang || '').toLowerCase().trim();
+  if (explicit === 'de' || explicit === 'en' || explicit === 'ru') return explicit;
+  const sample = [
+    r?.title || '',
+    r?.description || '',
+    ...(r?.ingredients || []).slice(0, 8).map((i) => `${i.unit || ''} ${i.name || ''}`),
+    ...(r?.steps || []).slice(0, 2).map((s) => s.text || ''),
+  ].join(' ');
+  if (/[А-Яа-яЁё]/.test(sample)) return 'ru';
+  if (/[äöüßÄÖÜ]|\b(zutaten|zubereitung|mehl|zucker|salz|butter|prise|minuten|backofen|pfanne|mit|und|für|stück|zehen?)\b/i.test(sample)) return 'de';
+  if (/\b(ingredients|flour|sugar|salt|butter|bake|oven|minutes|tablespoon|teaspoon|tbsp|tsp|with|and|chopped)\b/i.test(sample)) return 'en';
+  return 'de';
+}
+
+const TRANSLATE_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    description: { type: 'string' },
+    ingredients: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          unit: { type: 'string' },
+          name: { type: 'string' },
+          note: { type: 'string' },
+          group: { type: 'string' },
+        },
+        required: ['unit', 'name', 'note', 'group'],
+      },
+    },
+    steps: { type: 'array', items: { type: 'string' } },
+    tags: { type: 'array', items: { type: 'string' } },
+    nutritionNote: { type: 'string' },
+    problem: { type: 'string' },
+  },
+  required: ['title', 'description', 'ingredients', 'steps', 'tags', 'nutritionNote', 'problem'],
+};
+
+const TARGET_LANG_NAME = {
+  de: 'Deutsch (natürliches, idiomatisches Küchendeutsch)',
+  en: 'English (natural culinary English)',
+  ru: 'Русский (естественный кулинарный русский язык)',
+};
+
+// Übersetzt ein bestehendes oder geteiltes Rezept sauber in die Zielsprache (behält Mengen, Zeiten, Nährwerte & Fotos)
+export async function translateRecipe(recipe, targetLang = getLang(), { timeoutMs = 90000 } = {}) {
+  const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
+  const payload = {
+    title: recipe?.title || '',
+    description: recipe?.description || '',
+    ingredients: (recipe?.ingredients || []).map((i) => ({
+      unit: i.unit || '',
+      name: i.name || '',
+      note: i.note || '',
+      group: i.group || '',
+    })),
+    steps: (recipe?.steps || []).map((s) => s.text || ''),
+    tags: recipe?.tags || [],
+    nutritionNote: recipe?.nutrition?.note || '',
+    problem: recipe?.problem || '',
+  };
+  const prompt = [
+    `Übersetze das folgende Kochrezept vollständig und natürlich in: ${TARGET_LANG_NAME[target]}.`,
+    'Wichtig:',
+    '- Behalte die EXAKTE Reihenfolge und Anzahl der ingredients-Einträge und steps-Einträge bei.',
+    '- Übersetze Einheiten passend (z. B. EL/TL ↔ tbsp/tsp ↔ ст. л./ч. л., Stück ↔ pcs ↔ шт., Prise ↔ pinch ↔ щепотка; g/kg/ml/l in Russisch г/кг/мл/л).',
+    '- Lass leere Felder leer.',
+    '',
+    JSON.stringify(payload),
+  ].join('\n');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = (model) => call({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: TRANSLATE_SCHEMA, temperature: 0.15 },
+  }, controller.signal, model);
+  try {
+    const { data, model } = await withFallback(run, controller.signal);
+    const tr = parseJson(textOf(data));
+    const str = (v) => String(v ?? '').trim();
+    const origIngr = recipe?.ingredients || [];
+    const trIngr = Array.isArray(tr?.ingredients) ? tr.ingredients : [];
+    const ingredients = origIngr.map((orig, idx) => {
+      const ti = trIngr[idx];
+      return {
+        amount: orig.amount || 0,
+        unit: ti ? str(ti.unit) : (orig.unit || ''),
+        name: ti && str(ti.name) ? str(ti.name) : (orig.name || ''),
+        note: ti ? str(ti.note) : (orig.note || ''),
+        group: ti ? str(ti.group) : (orig.group || ''),
+      };
+    });
+    const origSteps = recipe?.steps || [];
+    const trSteps = Array.isArray(tr?.steps) ? tr.steps : [];
+    const steps = origSteps.map((orig, idx) => ({
+      text: str(trSteps[idx]) || orig.text,
+      minutes: orig.minutes || 0,
+    }));
+    const nutrition = recipe?.nutrition
+      ? { ...recipe.nutrition, note: tr?.nutritionNote !== undefined ? str(tr.nutritionNote).slice(0, 180) : (recipe.nutrition.note || '') }
+      : null;
+    const translated = {
+      ...recipe,
+      title: str(tr?.title) || recipe.title,
+      description: tr?.description !== undefined ? str(tr.description) : (recipe.description || ''),
+      ingredients,
+      steps,
+      tags: Array.isArray(tr?.tags) && tr.tags.length ? tr.tags.map(str).filter(Boolean).slice(0, 4) : (recipe.tags || []),
+      nutrition,
+      problem: tr?.problem !== undefined ? str(tr.problem) : (recipe.problem || ''),
+      textLang: target,
+    };
+    return { recipe: translated, model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const BOOK_META_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    subtitle: { type: 'string' },
+  },
+  required: ['title', 'subtitle'],
+};
+
+export async function translateBookMeta(book, targetLang = getLang(), { timeoutMs = 45000 } = {}) {
+  const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
+  const prompt = [
+    `Übersetze Titel und Untertitel dieses Kochbuchs natürlich in: ${TARGET_LANG_NAME[target]}. Lass einen leeren Untertitel leer.`,
+    JSON.stringify({ title: book?.title || '', subtitle: book?.subtitle || '' }),
+  ].join('\n');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = (model) => call({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: BOOK_META_SCHEMA, temperature: 0.15 },
+  }, controller.signal, model);
+  try {
+    const { data } = await withFallback(run, controller.signal);
+    const tr = parseJson(textOf(data));
+    return {
+      title: String(tr?.title || '').trim() || book?.title || '',
+      subtitle: String(tr?.subtitle || '').trim(),
+    };
   } finally {
     clearTimeout(timer);
   }
