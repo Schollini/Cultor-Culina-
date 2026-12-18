@@ -1,5 +1,6 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
+import { getLang } from './i18n.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -208,7 +209,7 @@ const RECIPE_SCHEMA = {
     difficulty: { type: 'string', enum: ['leicht', 'mittel', 'anspruchsvoll', ''] },
     ingredients: { type: 'array', items: INGREDIENT },
     steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Wartezeit oder Garzeit dieses Schritts in Minuten, sonst 0' } }, required: ['text', 'minutes'] } },
-    tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Land/Küche, z. B. „italienisch“, „asiatisch“, „vegetarisch“, „Pasta“, „schnell“' },
+    tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Kategorie & Land/Küche, z. B. „italienisch“, „Dessert“, „Backen“, „Plätzchen“, „Pasta“, „vegetarisch“, „schnell“' },
     nutrition: NUTRITION_SCHEMA,
     language: { type: 'string', description: 'Sprache der Vorlage als Kürzel' },
     dishPhoto: {
@@ -222,13 +223,21 @@ const RECIPE_SCHEMA = {
   required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'language', 'dishPhoto', 'problem'],
 };
 
-const RULES = [
-  'Schreib alles auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze sie und rechne amerikanische Maße (cups, oz, °F) in Gramm, Milliliter und °C um.',
-  'Übernimm Mengen genau so wie angegeben, erfinde keine. Fehlen Mengen, lass amount 0.',
-  'Schritte kurz und klar, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne Temperaturen und Zeiten.',
-  'nutrition: Schätze realistische Nährwerte des fertigen Gerichts pro 100 g (per100g) und pro Portion inkl. Portionsgewicht in Gramm (perServing) anhand der Zutaten und Mengen. Fehlen Mengen, nutze typische Mengen und vermerke das kurz in nutrition.note.',
-  'Ist kein Rezept zu erkennen, setze isRecipe auf false und beschreib in problem, warum.',
-];
+const LANG_RULE = {
+  de: 'Schreib alle Texte (Titel, Beschreibung, Zutaten, Schritte, Stichworte, nutrition.note, problem) auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze sie natürlich ins Deutsche und rechne amerikanische Maße (cups, oz, °F) in Gramm, Milliliter und °C um. Lass difficulty immer bei einem der Enum-Werte leicht/mittel/anspruchsvoll.',
+  en: 'Write all text fields (title, description, ingredients, steps, tags, nutrition.note, problem) in natural English; if the source is in another language, translate it cleanly into English and convert US cups/oz/°F into metric grams (g), ml, and °C. Keep difficulty as one of the schema enum values leicht/mittel/anspruchsvoll.',
+  ru: 'Пиши все текстовые поля (title, description, ingredients, steps, tags, nutrition.note, problem) на естественном русском языке; если оригинал на другом языке, переведи его на русский и переведи американские меры (cups, oz, °F) в граммы (г), миллилитры (мл) и °C. Поле difficulty оставь одним из значений схемы leicht/mittel/anspruchsvoll.',
+};
+
+export function rulesForLang(lang = getLang()) {
+  return [
+    LANG_RULE[lang] || LANG_RULE.de,
+    'Übernimm Mengen genau so wie angegeben, erfinde keine. Fehlen Mengen, lass amount 0.',
+    'Schritte kurz und klar, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne Temperaturen und Zeiten.',
+    'nutrition: Schätze realistische Nährwerte des fertigen Gerichts pro 100 g (per100g) und pro Portion inkl. Portionsgewicht in Gramm (perServing) anhand der Zutaten und Mengen. Fehlen Mengen, nutze typische Mengen und vermerke das kurz in nutrition.note.',
+    'Ist kein Rezept zu erkennen, setze isRecipe auf false und beschreib in problem, warum.',
+  ];
+}
 
 export function normNutrition(n) {
   if (!n || typeof n !== 'object') return null;
@@ -307,7 +316,7 @@ export async function recipeFromPhotos(blobs) {
   for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(b) } });
   parts.push({ text: [
     `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten, die zusammen ein Rezept ergeben` : 'ein Foto einer Kochbuch- oder Rezeptseite'}. Lies das Rezept vollständig ab.`,
-    ...RULES,
+    ...rulesForLang(),
     'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Sonst page -1 und box leer.',
   ].join('\n') });
   return structured(parts);
@@ -317,7 +326,7 @@ export async function recipeFromPhotos(blobs) {
 export async function recipeFromText(text, source = '') {
   return structured([{ text: [
     `Hier ist ein Text${source ? ` (aus ${source})` : ''}, der ein Rezept enthält oder beschreibt. Mach daraus ein vollständiges Rezept.`,
-    ...RULES,
+    ...rulesForLang(),
     'Fehlen Mengen im Text, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
     '',
     String(text).slice(0, 20000),
@@ -463,7 +472,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
   const prompt = [
     'Das ist ein Koch-Video (z. B. TikTok oder Reel). Schau dir das gesamte Video aufmerksam an und hör zu.',
     'Lies alle eingeblendeten Texte/Untertitel, erfasste Zutaten im Bild und gesprochene Anweisungen aus, und mach daraus ein vollständiges Rezept zum Nachkochen.',
-    ...RULES,
+    ...rulesForLang(),
     'Fehlen genaue Mengen im Video, schätze realistische Mengen passend zum Gezeigten und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
   ].join('\n');
 
@@ -502,7 +511,7 @@ export async function recipeFromLink(url, { meta = null, extraText = '', timeout
   if (yt) {
     return structured([
       { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` } },
-      { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ...RULES, 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].join('\n') },
+      { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ...rulesForLang(), 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].join('\n') },
     ], { timeoutMs });
   }
   const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
@@ -532,7 +541,7 @@ export async function recipeFromLink(url, { meta = null, extraText = '', timeout
     ...metaLines,
     'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
     'Wichtig: Erfinde KEIN fremdes Rezept, wenn die Seite und Beschreibung keine konkreten Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf ‚Gespeichertes Video auswählen‘ – dann liest die KI das Rezept direkt aus dem Video.“',
-    ...RULES,
+    ...rulesForLang(),
     'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
   ].join('\n');
@@ -601,6 +610,7 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
     ingrLines ? `Zutaten:\n${ingrLines}` : 'Zutatenliste leer – schätze typische Werte für dieses Gericht.',
     'Berechne per100g (Werte pro 100 g des fertigen Gerichts) und perServing (Werte pro 1 Portion inkl. ungefährem Portionsgewicht grams in g).',
     'Berücksichtige typische Garverluste / Wasseraufnahme (z. B. gekochte Nudeln oder Reis). Wenn Mengen fehlen, nutze übliche Mengen und vermerke das kurz in note.',
+    `Schreib note in folgender Sprache: ${getLang() === 'ru' ? 'Russisch (Русский)' : getLang() === 'en' ? 'English' : 'Deutsch'}.`,
   ].filter(Boolean).join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

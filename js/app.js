@@ -5,8 +5,9 @@ import * as Img from './images.js';
 import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
+import * as I18n from './i18n.js';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -20,10 +21,19 @@ const ls = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll */ } },
 };
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? ` ${m % 60} Min` : ''}` : `${m} Min`);
-const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' }) : '');
+const t = I18n.t;
+const pl = I18n.plural;
+const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} ${t('hour_short')}${m % 60 ? ` ${m % 60} ${t('min_short')}` : ''}` : `${m} ${t('min_short')}`);
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(I18n.locale(), { day: 'numeric', month: 'long', year: 'numeric' }) : '');
 const plain = Catalog.plain;
+
+function updateTabbar() {
+  document.documentElement.lang = I18n.getLang();
+  document.querySelectorAll('.tabbar a[data-tab]').forEach((a) => {
+    const sp = a.querySelector('span');
+    if (sp) sp.textContent = t(`tab_${a.dataset.tab}`);
+  });
+}
 
 // Mengen schön: 0,5 → ½, 1,25 → 1¼
 const FRAC = [[0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾']];
@@ -34,7 +44,7 @@ function fmtAmount(a) {
   if (rest < 0.03) return String(whole);
   const f = FRAC.find(([v]) => Math.abs(rest - v) < 0.04);
   if (f && a < 20) return `${whole || ''}${f[1]}`;
-  return (Math.round(a * (a < 10 ? 10 : 1)) / (a < 10 ? 10 : 1)).toLocaleString('de-DE');
+  return (Math.round(a * (a < 10 ? 10 : 1)) / (a < 10 ? 10 : 1)).toLocaleString(I18n.locale());
 }
 // Große Gramm- und Milliliterzahlen runden
 function scaleAmount(i, k) {
@@ -95,6 +105,7 @@ function render() {
   document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten' || page === 'buch');
   const activeTab = page === 'r' ? 'home' : page === 'buch' ? 'regal' : page;
   document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === activeTab)));
+  updateTabbar();
   afterRender(page, arg);
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
@@ -122,34 +133,34 @@ function card(r) {
   const cui = Catalog.cuisineById(Catalog.primaryCuisine(r));
   const badge = cat?.label || cui?.label || '';
   const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
-  const metaParts = [cat && cui ? cui.label : '', r.servings ? plural(r.servings, 'Portion', 'Portionen') : '', r.difficulty ? r.difficulty[0].toUpperCase() + r.difficulty.slice(1) : ''].filter(Boolean);
+  const metaParts = [cat && cui ? cui.label : '', r.servings ? pl(r.servings, 'portion') : '', r.difficulty ? I18n.diffLabel(r.difficulty) : ''].filter(Boolean);
   return `<a class="rcard" href="#/r/${esc(r.id)}">
     <span class="rc-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
       ${badge || time ? `<span class="rc-badges">${badge ? `<span class="rc-cat">${esc(badge)}</span>` : '<span></span>'}${time ? `<span class="rc-time">${esc(time)}</span>` : ''}</span>` : ''}
     </span>
     <span class="rc-body">
       <span class="rc-title">${esc(r.title)}</span>
-      <span class="rc-meta">${esc(metaParts.join(' · ') || (r.tags || []).slice(0, 2).join(' · ') || 'Rezept')}</span>
+      <span class="rc-meta">${esc(metaParts.join(' · ') || (r.tags || []).slice(0, 2).join(' · ') || t('recipe_fallback'))}</span>
     </span>
   </a>`;
 }
 
 function filterBarHtml({ cat = 'all', cuisine = 'all', sort = 'newest', count = 0, actOpen = 'open-filter', actClear = 'clear-one', bookId = '' } = {}) {
-  const catLbl = cat !== 'all' ? (Catalog.categoryById(cat)?.label || cat) : 'Zutat';
-  const cuiLbl = cuisine !== 'all' ? (Catalog.cuisineById(cuisine)?.label || cuisine) : 'Land';
-  const sortLbl = Catalog.SORTS.find((s) => s.id === sort)?.label || 'Sortierung';
+  const catLbl = cat !== 'all' ? (Catalog.categoryById(cat)?.label || cat) : t('filter_cat');
+  const cuiLbl = cuisine !== 'all' ? (Catalog.cuisineById(cuisine)?.label || cuisine) : t('filter_cuisine');
+  const sortLbl = Catalog.sortById(sort)?.label || t('filter_sort');
   const idAttr = bookId ? ` data-id="${esc(bookId)}"` : '';
   const active = [];
   if (cat !== 'all') active.push(['cat', catLbl]);
   if (cuisine !== 'all') active.push(['cuisine', cuiLbl]);
   if (sort !== 'newest') active.push(['sort', sortLbl]);
-  return `<div class="filter-bar" role="group" aria-label="Filter und Sortierung">
+  return `<div class="filter-bar" role="group" aria-label="${esc(t('filter_sort'))}">
       <button class="fbtn${cat !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}" data-part="cat"${idAttr}>${icon.filter}<span>${esc(catLbl)}</span></button>
       <button class="fbtn${cuisine !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}" data-part="cuisine"${idAttr}>${icon.globe}<span>${esc(cuiLbl)}</span></button>
       <button class="fbtn${sort !== 'newest' ? ' is-on' : ''}" type="button" data-act="${actOpen}" data-part="sort"${idAttr}>${icon.sort}<span>${esc(sortLbl)}</span></button>
     </div>
     ${active.length ? `<div class="active-filters">
-      <span class="af-count">${plural(count, 'Treffer', 'Treffer')}</span>
+      <span class="af-count">${esc(pl(count, 'hit'))}</span>
       ${active.map(([k, lbl]) => `<button class="af-chip" type="button" data-act="${actClear}" data-k="${k}"${idAttr}>${esc(lbl)} ×</button>`).join('')}
     </div>` : ''}`;
 }
@@ -157,27 +168,27 @@ function filterBarHtml({ cat = 'all', cuisine = 'all', sort = 'newest', count = 
 function viewHome() {
   document.title = 'Cultor Culina';
   if (!recipes.length) {
-    return `<header class="page-hero"><h1 class="display">Rezepte</h1><p class="hero-sub">Dein digitales Kochbuch.</p></header>
+    return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_empty_sub'))}</p></header>
       <div class="empty">
         <span class="empty-art">${icon.book}</span>
-        <p>Fotografier ein Rezept aus deinem Kochbuch oder füg den Link zu einem Koch-Video ein. Die App macht daraus ein Rezept zum Nachkochen.</p>
+        <p>${esc(t('home_empty_desc'))}</p>
         <div class="btn-col">
-          <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}Kochbuchseite fotografieren</button>
-          <button class="btn outline block" type="button" data-act="add-link">${icon.link}Video- oder Rezept-Link einfügen</button>
-          <button class="btn outline block" type="button" data-act="add-video">${icon.video}TikTok- / Koch-Video auswählen</button>
-          <button class="link-btn" type="button" data-act="add-text">${icon.text}Rezepttext einfügen</button>
+          <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}${esc(t('btn_photo'))}</button>
+          <button class="btn outline block" type="button" data-act="add-link">${icon.link}${esc(t('btn_link'))}</button>
+          <button class="btn outline block" type="button" data-act="add-video">${icon.video}${esc(t('btn_video'))}</button>
+          <button class="link-btn" type="button" data-act="add-text">${icon.text}${esc(t('btn_text'))}</button>
         </div>
       </div>`;
   }
   const list = Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, cuisine: cuisineFilter, sort: sortBy });
-  return `<header class="page-hero"><h1 class="display">Rezepte</h1><p class="hero-sub">${plural(recipes.length, 'Rezept', 'Rezepte')} in deinem Kochbuch</p></header>
-    <label class="search search-top">${icon.search}<span class="visually-hidden">Rezepte durchsuchen</span><input type="search" id="q" placeholder="Rezept oder Zutat suchen" value="${esc(query)}" autocomplete="off"></label>
+  return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_count_sub', { count: pl(recipes.length, 'recipe') }))}</p></header>
+    <label class="search search-top">${icon.search}<span class="visually-hidden">${esc(t('search_sr'))}</span><input type="search" id="q" placeholder="${esc(t('search_ph'))}" value="${esc(query)}" autocomplete="off"></label>
     ${filterBarHtml({ cat: catFilter, cuisine: cuisineFilter, sort: sortBy, count: list.length })}
     ${list.length
       ? `<div class="rgrid">${list.map(card).join('')}</div>`
-      : `<div class="empty-filter"><p class="muted">Keine Rezepte gefunden.</p>
-          <button class="btn outline sm" type="button" data-act="reset-filters">Alle Rezepte zeigen</button></div>`}
-    <button class="fab" type="button" data-act="add" aria-label="Rezept hinzufügen">${icon.plus}</button>`;
+      : `<div class="empty-filter"><p class="muted">${esc(t('empty_filter'))}</p>
+          <button class="btn outline sm" type="button" data-act="reset-filters">${esc(t('reset_filters'))}</button></div>`}
+    <button class="fab" type="button" data-act="add" aria-label="${esc(t('add_recipe_aria'))}">${icon.plus}</button>`;
 }
 
 // ---------- Bücherregal (eigene & automatische Kochbücher)
@@ -200,22 +211,22 @@ function bookCollageHtml(list) {
 }
 
 function pulledBookPreviewHtml(book, list) {
-  const t = Books.themeById(book.theme);
+  const tTheme = Books.themeById(book.theme);
   const topic = bookTopic(book);
-  const sub = book.subtitle || (topic ? `Automatisch (${topic.label})` : 'Eigenes Kochbuch');
-  return `<div class="book-pull-preview" style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim}">
-    <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(book.title)} aufschlagen">
+  const sub = book.subtitle || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_manual_sub'));
+  return `<div class="book-pull-preview" style="--b-bg:${tTheme.bg};--b-dark:${tTheme.dark};--b-ink:${tTheme.ink};--b-trim:${tTheme.trim}">
+    <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(book.title)}">
       <span class="bc-spine"></span>
       <span class="bpp-media">${bookCollageHtml(list)}</span>
     </a>
     <div class="bpp-info">
       ${topic ? `<span class="bpp-tag">${esc(topic.label)}</span>` : ''}
       <b>${esc(book.title)}</b>
-      <p>${esc(sub)} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
+      <p>${esc(sub)} · ${esc(pl(list.length, 'recipe'))}</p>
       <div class="bpp-actions">
-        <a class="btn primary sm" href="#/buch/${esc(book.id)}">${icon.bookOpen}Aufschlagen</a>
-        <button class="icon-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="Kochbuch bearbeiten">${icon.edit}</button>
-        <button class="icon-btn" type="button" data-act="spine-close" aria-label="Zurückstellen">${icon.close}</button>
+        <a class="btn primary sm" href="#/buch/${esc(book.id)}">${icon.bookOpen}${esc(t('book_open'))}</a>
+        <button class="icon-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
+        <button class="icon-btn" type="button" data-act="spine-close" aria-label="${esc(t('btn_close'))}">${icon.close}</button>
       </div>
     </div>
   </div>`;
@@ -238,25 +249,25 @@ function spineHtml(book, list, idx) {
 }
 
 function coverCardHtml(book, list) {
-  const t = Books.themeById(book.theme);
+  const th = Books.themeById(book.theme);
   const topic = bookTopic(book);
   return `<div class="book-cover-wrap">
-    <a class="book-cover-card" href="#/buch/${esc(book.id)}" style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim}">
+    <a class="book-cover-card" href="#/buch/${esc(book.id)}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-ink:${th.ink};--b-trim:${th.trim}">
       <span class="bc-spine"></span>
       <span class="bc-photo">${bookCollageHtml(list)}</span>
       <span class="bc-plate">
         ${topic ? `<small>${esc(topic.label)}</small>` : ''}
         <b>${esc(book.title)}</b>
-        <span>${plural(list.length, 'Rezept', 'Rezepte')}</span>
+        <span>${esc(pl(list.length, 'recipe'))}</span>
       </span>
       <span class="bc-pages"></span>
     </a>
-    <button class="bc-edit" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(book.title)} bearbeiten">${icon.edit}</button>
+    <button class="bc-edit" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(book.title)}">${icon.edit}</button>
   </div>`;
 }
 
 function viewShelf() {
-  document.title = 'Bücherregal · Cultor Culina';
+  document.title = `${t('shelf_title')} · Cultor Culina`;
   const books = Books.getBooks();
   const suggestions = Books.suggestAutoBooks(recipes, books);
   const pendingAuto = suggestions.filter((s) => !s.exists);
@@ -264,29 +275,32 @@ function viewShelf() {
 
   const bar = `<div class="shelf-bar">
     <div class="shelf-bar-btns">
-      <button class="btn primary sm" type="button" data-act="books-auto">${icon.sparkle}Nach Zutaten &amp; Land${pendingAuto.length ? ` (${pendingAuto.length})` : ''}</button>
-      <button class="btn outline sm" type="button" data-act="book-new">${icon.plus}Eigenes Buch</button>
+      <button class="btn primary sm" type="button" data-act="books-auto">${icon.sparkle}${esc(t('shelf_auto_btn'))}${pendingAuto.length ? ` (${pendingAuto.length})` : ''}</button>
+      <button class="btn outline sm" type="button" data-act="book-new">${icon.plus}${esc(t('shelf_new_btn'))}</button>
     </div>
-    <div class="seg" role="group" aria-label="Regal-Ansicht">
-      <button type="button" data-act="shelf-mode" data-m="spines" aria-pressed="${shelfMode === 'spines'}">Buchrücken</button>
-      <button type="button" data-act="shelf-mode" data-m="covers" aria-pressed="${shelfMode === 'covers'}">Cover</button>
+    <div class="seg" role="group" aria-label="${esc(t('shelf_title'))}">
+      <button type="button" data-act="shelf-mode" data-m="spines" aria-pressed="${shelfMode === 'spines'}">${esc(t('shelf_mode_spines'))}</button>
+      <button type="button" data-act="shelf-mode" data-m="covers" aria-pressed="${shelfMode === 'covers'}">${esc(t('shelf_mode_covers'))}</button>
     </div>
   </div>`;
 
   if (!books.length) {
-    return `<header class="page-hero"><h1 class="display">Bücherregal</h1><p class="hero-sub">Deine eigenen Kochbücher – geordnet wie im Küchenregal.</p></header>
+    const emptyMsg = recipes.length
+      ? (pendingAuto.length
+        ? t('shelf_empty_with_recipes', { recipes: pl(recipes.length, 'recipe'), books: pl(pendingAuto.length, 'themeBook') })
+        : t('shelf_empty_with_recipes_fallback', { recipes: pl(recipes.length, 'recipe') }))
+      : t('shelf_empty_no_recipes');
+    return `<header class="page-hero"><h1 class="display">${esc(t('shelf_title'))}</h1><p class="hero-sub">${esc(t('shelf_empty_sub'))}</p></header>
       ${recipes.length ? bar : ''}
       <div class="bookshelf empty-shelf">
         <div class="shelf-tier">
           <div class="shelf-wall empty-wall">
             <span class="empty-art">${icon.shelf}</span>
-            <p>${recipes.length
-              ? `Noch steht kein Buch im Regal. Aus deinen ${plural(recipes.length, 'Rezept', 'Rezepten')} lassen sich ${pendingAuto.length ? `${plural(pendingAuto.length, 'Themen-Kochbuch', 'Themen-Kochbücher')} automatisch zusammenstellen` : 'direkt Kochbücher erstellen'}.`
-              : 'Füge zuerst ein paar Rezepte hinzu. Danach sortiert sie das Regal automatisch in passende Kochbücher.'}</p>
+            <p>${esc(emptyMsg)}</p>
             <div class="btn-col">
-              ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}Automatisch füllen</button>
-                <button class="btn outline block" type="button" data-act="book-new">${icon.plus}Eigenes Kochbuch anlegen</button>`
-                : `<button class="btn primary block" type="button" data-act="add-photo">${icon.camera}Erstes Rezept scannen</button>`}
+              ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}${esc(t('shelf_auto_fill'))}</button>
+                <button class="btn outline block" type="button" data-act="book-new">${icon.plus}${esc(t('shelf_new_create'))}</button>`
+                : `<button class="btn primary block" type="button" data-act="add-photo">${icon.camera}${esc(t('shelf_first_scan'))}</button>`}
             </div>
           </div>
           <div class="shelf-plank"></div>
@@ -311,7 +325,10 @@ function viewShelf() {
     </div>`;
   }).join('');
 
-  return `<header class="page-hero"><h1 class="display">Bücherregal</h1><p class="hero-sub">${plural(books.length, 'Kochbuch', 'Kochbücher')} im Regal${shelfMode === 'spines' ? ' · Tipp auf einen Buchrücken zum Herausziehen' : ''}</p></header>
+  const shelfSub = shelfMode === 'spines'
+    ? t('shelf_sub_spines', { count: pl(books.length, 'book') })
+    : t('shelf_sub_covers', { count: pl(books.length, 'book') });
+  return `<header class="page-hero"><h1 class="display">${esc(t('shelf_title'))}</h1><p class="hero-sub">${esc(shelfSub)}</p></header>
     ${bar}
     <div class="bookshelf">${shelfHtml}</div>`;
 }
@@ -329,8 +346,8 @@ function getBookState(id) {
 function viewBook(id) {
   const book = Books.bookById(id);
   if (!book) {
-    return `<div class="top-bar"><a class="glass-btn" href="#/regal" aria-label="Zurück">${icon.back}</a></div>
-      <div class="empty"><h2>Kochbuch nicht gefunden</h2><p>Vielleicht wurde es gelöscht.</p></div>`;
+    return `<div class="top-bar"><a class="glass-btn" href="#/regal" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
+      <div class="empty"><h2>${esc(t('book_not_found'))}</h2><p>${esc(t('book_deleted_hint'))}</p></div>`;
   }
   document.title = `${book.title} · Cultor Culina`;
   const st = getBookState(book.id);
@@ -359,24 +376,24 @@ function viewBook(id) {
         <div class="bch-title">
           ${topic ? `<span class="bch-eyebrow">${esc(topic.label)}</span>` : ''}
           <h1>${esc(book.title)}</h1>
-          <p>${esc(book.subtitle || (topic ? `Automatisch (${topic.label})` : 'Persönliche Rezeptsammlung'))} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
+          <p>${esc(book.subtitle || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_personal_sub')))} · ${esc(pl(list.length, 'recipe'))}</p>
         </div>
       </div>
       ${list.length ? `<div class="book-toc">
-        <h2>Inhaltsverzeichnis</h2>
+        <h2>${esc(t('book_toc'))}</h2>
         <div class="toc-list">${list.map((r, idx) => {
           const im = imageUrl(r);
           const rc = Catalog.categoryById(Catalog.primaryCategory(r)) || Catalog.cuisineById(Catalog.primaryCuisine(r));
           return `<button class="toc-row" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="${idx + 1}">
             <span class="toc-num">${idx + 1}.</span>
             <span class="toc-thumb">${im ? `<img src="${esc(im)}" alt="">` : icon.pot}</span>
-            <span class="toc-txt"><b>${esc(r.title)}</b><span>${esc([rc?.label, r.totalMinutes ? fmtMin(r.totalMinutes) : ''].filter(Boolean).join(' · ') || 'Rezept')}</span></span>
+            <span class="toc-txt"><b>${esc(r.title)}</b><span>${esc([rc?.label, r.totalMinutes ? fmtMin(r.totalMinutes) : ''].filter(Boolean).join(' · ') || t('recipe_fallback'))}</span></span>
             <span class="toc-arrow">${icon.next}</span>
           </button>`;
         }).join('')}</div>
-        <button class="btn primary block" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="1">${icon.bookOpen}Erstes Rezept aufschlagen</button>
-      </div>` : `<div class="empty"><p>${rawList.length ? 'Keine Rezepte in diesem Filter.' : 'Dieses Kochbuch enthält noch keine Rezepte.'}</p>
-        <button class="btn outline sm" type="button" data-act="${rawList.length ? 'book-clear-all' : 'book-edit'}" data-id="${esc(book.id)}">${rawList.length ? 'Filter zurücksetzen' : 'Rezepte hinzufügen'}</button></div>`}
+        <button class="btn primary block" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="1">${icon.bookOpen}${esc(t('book_first_open'))}</button>
+      </div>` : `<div class="empty"><p>${esc(rawList.length ? t('book_no_match') : t('book_empty'))}</p>
+        <button class="btn outline sm" type="button" data-act="${rawList.length ? 'book-clear-all' : 'book-edit'}" data-id="${esc(book.id)}">${esc(rawList.length ? t('book_reset_filter') : t('book_add_recipes'))}</button></div>`}
     </div>`;
   } else {
     const r = list[st.page - 1];
@@ -386,32 +403,32 @@ function viewBook(id) {
     const ingrList = (r.ingredients || []).slice(0, 12);
     const stepList = (r.steps || []).slice(0, 5);
     pageHtml = `<div class="book-page is-sheet ${st.anim}">
-      <div class="bp-folio"><span>${esc(book.title)}</span><span>Seite ${st.page} / ${list.length}</span></div>
+      <div class="bp-folio"><span>${esc(book.title)}</span><span>${esc(t('book_page', { n: st.page, total: list.length }))}</span></div>
       <a class="bp-hero" href="#/r/${esc(r.id)}">
         ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
       </a>
-      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${plural(r.servings, 'Portion', 'Portionen')}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">ca. ${r.nutrition.per100g.kcal} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
+      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${esc(pl(r.servings, 'portion'))}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">~${r.nutrition.per100g.kcal} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
-      ${ingrList.length ? `<div class="bp-sec"><h3>Zutaten</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">+ ${r.ingredients.length - ingrList.length} weitere</li>` : ''}</ul></div>` : ''}
-      ${stepList.length ? `<div class="bp-sec"><h3>Zubereitung</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(s.text)}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">… und ${r.steps.length - stepList.length} weitere Schritte</li>` : ''}</ol></div>` : ''}
-      <a class="btn primary block" href="#/r/${esc(r.id)}">Rezept zum Kochen öffnen</a>
+      ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
+      ${stepList.length ? `<div class="bp-sec"><h3>${esc(t('sec_steps'))}</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(s.text)}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">${esc(t('book_more_steps', { n: r.steps.length - stepList.length }))}</li>` : ''}</ol></div>` : ''}
+      <a class="btn primary block" href="#/r/${esc(r.id)}">${esc(t('book_open_cook'))}</a>
     </div>`;
   }
   st.anim = '';
 
   return `
     <div class="top-bar book-topbar">
-      <a class="glass-btn" href="#/regal" aria-label="Zurück zum Regal">${icon.back}</a>
-      <span class="book-pos">${st.page === 0 ? 'Titelseite' : `Rezept ${st.page} von ${list.length}`}</span>
-      <button class="glass-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="Kochbuch bearbeiten">${icon.edit}</button>
+      <a class="glass-btn" href="#/regal" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
+      <span class="book-pos">${esc(st.page === 0 ? t('book_titlepage') : t('book_pos', { n: st.page, total: list.length }))}</span>
+      <button class="glass-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
     </div>
     ${controls}
     <div class="book-stage" data-book-stage data-id="${esc(book.id)}">${pageHtml}</div>
     ${list.length ? `<div class="book-nav">
-      <button class="btn outline sm" type="button" data-act="book-flip" data-id="${esc(book.id)}" data-d="-1" ${st.page <= 0 ? 'disabled' : ''}>${icon.back}Zurück</button>
-      <span class="book-dots">${st.page === 0 ? 'Inhalt' : `${st.page} / ${list.length}`}</span>
-      <button class="btn primary sm" type="button" data-act="book-flip" data-id="${esc(book.id)}" data-d="1" ${st.page >= list.length ? 'disabled' : ''}>Blättern${icon.next}</button>
+      <button class="btn outline sm" type="button" data-act="book-flip" data-id="${esc(book.id)}" data-d="-1" ${st.page <= 0 ? 'disabled' : ''}>${icon.back}${esc(t('book_prev'))}</button>
+      <span class="book-dots">${esc(st.page === 0 ? t('book_toc_short') : `${st.page} / ${list.length}`)}</span>
+      <button class="btn primary sm" type="button" data-act="book-flip" data-id="${esc(book.id)}" data-d="1" ${st.page >= list.length ? 'disabled' : ''}>${esc(t('book_next'))}${icon.next}</button>
     </div>` : ''}`;
 }
 
@@ -455,13 +472,13 @@ async function runJob(token) {
       });
     } else if (j.kind === 'link') {
       if (AI.isTikTokUrl(j.link)) {
-        j.stage = 'TikTok-Rezept wird geladen …';
+        j.stage = t('new_busy_tiktok_load');
         render();
         meta = await AI.fetchTikTokMeta(j.link);
         if (job?.token !== token) return;
         const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
         if (meta?.isPhoto && meta.images?.length && textLen < 80) {
-          j.stage = 'TikTok-Bilder werden gelesen …';
+          j.stage = t('new_busy_tiktok_slides');
           render();
           const slideBlobs = (await Promise.all(meta.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
           if (slideBlobs.length) {
@@ -471,7 +488,7 @@ async function runJob(token) {
           }
         }
         if (!res) {
-          j.stage = 'Die KI übersetzt & baut dein Rezept …';
+          j.stage = t('new_busy_tiktok_ai');
           render();
           res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
         }
@@ -553,41 +570,39 @@ async function fetchProxiedImage(cdnUrl) {
 function viewNew() {
   const j = job;
   if (!j) { location.replace('#/'); return null; }
-  document.title = 'Neues Rezept · Cultor Culina';
-  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="job-cancel" aria-label="Abbrechen">${icon.close}</button></div>`;
+  document.title = `${t('new_title')} · Cultor Culina`;
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="job-cancel" aria-label="${esc(t('btn_cancel'))}">${icon.close}</button></div>`;
   const what = j.kind === 'photo' ? `<div class="pages">${j.urls.map((u) => `<img src="${esc(u)}" alt="">`).join('')}</div>`
     : j.kind === 'video' && j.videoUrl ? `<video class="video-preview" src="${esc(j.videoUrl)}" muted playsinline controls></video>`
     : j.kind === 'link' ? `<p class="link-box">${icon.link}<span>${esc(j.link)}</span></p>` : '';
   if (j.status === 'busy') {
     const busyTitle = j.stage
-      || (j.kind === 'video' ? 'Die KI schaut sich das Koch-Video an …'
-      : j.kind === 'link' ? (AI.youTubeId(j.link) ? 'Die KI schaut sich das Video an …' : 'Die KI liest den Link …')
-      : 'Das Rezept wird gelesen …');
-    const busySub = j.kind === 'video'
-      ? 'Das Video wird komplett angesehen und angehört (Zutaten, Text & Sprache). Das dauert ca. 20–60 Sekunden.'
-      : j.kind === 'link' ? 'Das kann bei Videos bis zu einer Minute dauern.' : 'Das dauert ein paar Sekunden.';
+      || (j.kind === 'video' ? t('new_busy_video')
+      : j.kind === 'link' ? (AI.youTubeId(j.link) ? t('new_busy_yt') : t('new_busy_link'))
+      : t('new_busy_photo'));
+    const busySub = j.kind === 'video' ? t('new_sub_video') : j.kind === 'link' ? t('new_sub_link') : t('new_sub_fast');
     return `${top}${what}<div class="status busy"><span class="spinner" aria-hidden="true"></span>
       <h1>${esc(busyTitle)}</h1>
-      <p>${busySub}</p></div>`;
+      <p>${esc(busySub)}</p></div>`;
   }
   const videoTip = j.kind === 'link' ? `<div class="tiktok-tip">
       ${icon.video}
       <div>
-        <b>TikTok- oder Reel-Video direkt hochladen (klappt immer)</b>
-        <p>In TikTok auf <em>Teilen → Video speichern</em> tippen und die Datei hier wählen – dann sieht und hört die KI jedes Detail direkt.</p>
-        <button class="btn primary block sm" type="button" data-act="add-video">${icon.video}Gespeichertes Video auswählen</button>
+        <b>${esc(t('tiktok_tip_title'))}</b>
+        <p>${esc(t('tiktok_tip_desc'))}</p>
+        <button class="btn primary block sm" type="button" data-act="add-video">${icon.video}${esc(t('tiktok_tip_btn'))}</button>
       </div>
     </div>` : '';
   const linkHelp = j.kind === 'link' ? `${videoTip}<form class="paste" data-form="paste">
-      <p>Oder die Videobeschreibung / Zutatenliste aus TikTok bzw. Instagram hier einfügen:</p>
-      <textarea name="t" rows="6" placeholder="Beschreibung oder Untertitel einfügen"></textarea>
-      <button class="btn outline block" type="submit">${icon.sparkle}Daraus ein Rezept machen</button></form>` : '';
-  return `${top}${what}<div class="status"><h1>${j.status === 'none' ? 'Kein Rezept gefunden' : 'Das hat nicht geklappt'}</h1><p>${esc(j.error)}</p></div>
+      <p>${esc(t('paste_hint'))}</p>
+      <textarea name="t" rows="6" placeholder="${esc(t('paste_ph'))}"></textarea>
+      <button class="btn outline block" type="submit">${icon.sparkle}${esc(t('paste_btn'))}</button></form>` : '';
+  return `${top}${what}<div class="status"><h1>${esc(j.status === 'none' ? t('new_none') : t('new_err'))}</h1><p>${esc(j.error)}</p></div>
     ${linkHelp}
     <div class="btn-col">
-      <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">Nochmal versuchen</button>
-      ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}Neues Foto</button>` : ''}
-      ${j.kind === 'video' ? `<button class="btn outline block" type="button" data-act="add-video">${icon.video}Anderes Video wählen</button>` : ''}
+      <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">${esc(t('new_retry'))}</button>
+      ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}${esc(t('new_photo_again'))}</button>` : ''}
+      ${j.kind === 'video' ? `<button class="btn outline block" type="button" data-act="add-video">${icon.video}${esc(t('new_video_again'))}</button>` : ''}
     </div>`;
 }
 
@@ -597,7 +612,7 @@ const doneSteps = new Map(); // id → Set
 const haveIngr = new Map(); // id → Set
 let nutritionMode = '100g';
 
-const fmtMacro = (v) => `${Number(v || 0).toLocaleString('de-DE', { maximumFractionDigits: 1 })} g`;
+const fmtMacro = (v) => `${Number(v || 0).toLocaleString(I18n.locale(), { maximumFractionDigits: 1 })} g`;
 
 function nutritionSectionHtml(r) {
   const n = r?.nutrition;
@@ -605,10 +620,10 @@ function nutritionSectionHtml(r) {
   const hasSrv = (n?.perServing?.kcal || 0) > 0;
   if (!n || (!has100 && !hasSrv)) {
     return `<section class="sec">
-      <h2>Nährwerte</h2>
+      <h2>${esc(t('sec_nutrition'))}</h2>
       <div class="nutr-empty">
-        <p class="muted small">Ungefähre Kalorien und Makros pro 100 g und pro Portion anhand der Zutaten berechnen.</p>
-        <button class="btn outline sm" type="button" data-act="calc-nutrition">${icon.sparkle}Nährwerte mit KI schätzen</button>
+        <p class="muted small">${esc(t('nutr_empty_desc'))}</p>
+        <button class="btn outline sm" type="button" data-act="calc-nutrition">${icon.sparkle}${esc(t('nutr_calc_btn'))}</button>
       </div>
     </section>`;
   }
@@ -621,18 +636,21 @@ function nutritionSectionHtml(r) {
   const pPct = tot ? Math.round((pCal / tot) * 100) : 0;
   const cPct = tot ? Math.round((cCal / tot) * 100) : 0;
   const fPct = tot ? Math.max(0, 100 - pPct - cPct) : 0;
+  const unitTxt = mode === 'serving'
+    ? (cur.grams ? t('nutr_serving_grams', { g: cur.grams }) : t('nutr_serving'))
+    : t('nutr_100g');
   return `<section class="sec">
     <div class="sec-head">
-      <h2>Nährwerte</h2>
-      <div class="seg sm" role="group" aria-label="Nährwert-Ansicht">
-        <button type="button" data-act="nutr-mode" data-m="100g" aria-pressed="${mode === '100g'}" ${!has100 ? 'disabled' : ''}>pro 100 g</button>
-        <button type="button" data-act="nutr-mode" data-m="serving" aria-pressed="${mode === 'serving'}" ${!hasSrv ? 'disabled' : ''}>pro Portion</button>
+      <h2>${esc(t('sec_nutrition'))}</h2>
+      <div class="seg sm" role="group" aria-label="${esc(t('sec_nutrition'))}">
+        <button type="button" data-act="nutr-mode" data-m="100g" aria-pressed="${mode === '100g'}" ${!has100 ? 'disabled' : ''}>${esc(t('nutr_100g'))}</button>
+        <button type="button" data-act="nutr-mode" data-m="serving" aria-pressed="${mode === 'serving'}" ${!hasSrv ? 'disabled' : ''}>${esc(t('nutr_serving'))}</button>
       </div>
     </div>
     <div class="nutr-card">
       <div class="nutr-top">
-        <strong class="nutr-kcal">ca. ${cur.kcal.toLocaleString('de-DE')} kcal</strong>
-        <span class="nutr-unit">${mode === 'serving' ? `pro Portion${cur.grams ? ` (ca. ${cur.grams} g)` : ''}` : 'pro 100 g'}</span>
+        <strong class="nutr-kcal">~${cur.kcal.toLocaleString(I18n.locale())} kcal</strong>
+        <span class="nutr-unit">${esc(unitTxt)}</span>
       </div>
       ${tot > 0 ? `<div class="nutr-bar" aria-hidden="true">
         <span class="nb-p" style="width:${pPct}%"></span>
@@ -640,14 +658,14 @@ function nutritionSectionHtml(r) {
         <span class="nb-f" style="width:${fPct}%"></span>
       </div>` : ''}
       <div class="nutr-grid">
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-p"></span>Eiweiß</span><b>${esc(fmtMacro(cur.protein))}</b></div>
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-c"></span>Kohlenhydrate</span><b>${esc(fmtMacro(cur.carbs))}</b></div>
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-f"></span>Fett</span><b>${esc(fmtMacro(cur.fat))}</b></div>
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-fb"></span>Ballaststoffe</span><b>${esc(fmtMacro(cur.fiber))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-p"></span>${esc(t('nutr_protein'))}</span><b>${esc(fmtMacro(cur.protein))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-c"></span>${esc(t('nutr_carbs'))}</span><b>${esc(fmtMacro(cur.carbs))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-f"></span>${esc(t('nutr_fat'))}</span><b>${esc(fmtMacro(cur.fat))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-fb"></span>${esc(t('nutr_fiber'))}</span><b>${esc(fmtMacro(cur.fiber))}</b></div>
       </div>
       <div class="nutr-foot">
-        <span class="muted small">Ungefähre KI-Schätzung${n.note ? ` · ${esc(n.note)}` : ''}</span>
-        <button class="link-btn sm" type="button" data-act="calc-nutrition">${icon.sparkle}Neu berechnen</button>
+        <span class="muted small">${esc(t('nutr_disclaimer'))}${n.note ? ` · ${esc(n.note)}` : ''}</span>
+        <button class="link-btn sm" type="button" data-act="calc-nutrition">${icon.sparkle}${esc(t('nutr_recalc'))}</button>
       </div>
     </div>
   </section>`;
@@ -655,7 +673,7 @@ function nutritionSectionHtml(r) {
 
 function viewRecipe(id) {
   const r = byId(id);
-  if (!r) return `<div class="top-bar"><a class="glass-btn" href="#/" aria-label="Zurück">${icon.back}</a></div><div class="empty"><h2>Rezept nicht gefunden</h2></div>`;
+  if (!r) return `<div class="top-bar"><a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div><div class="empty"><h2>${esc(t('recipe_not_found'))}</h2></div>`;
   document.title = `${r.title} · Cultor Culina`;
   const img = imageUrl(r);
   const base = r.servings || 0;
@@ -671,28 +689,29 @@ function viewRecipe(id) {
   }
   const chips = [
     r.totalMinutes ? `${icon.clock}${fmtMin(r.totalMinutes)}` : '',
-    r.difficulty ? `${icon.chef}${esc(r.difficulty[0].toUpperCase() + r.difficulty.slice(1))}` : '',
+    r.difficulty ? `${icon.chef}${esc(I18n.diffLabel(r.difficulty))}` : '',
   ].filter(Boolean);
   const src = r.source || {};
+  const srcName = src.kind === 'photo' ? t('src_photo') : src.kind === 'video' ? t('src_video') : src.kind === 'link' ? t('src_link') : t('src_text');
   return `
     <div class="hero ${img ? '' : 'no-img'}">
       ${img ? `<img src="${esc(img)}" alt="">` : `<span class="hero-ph">${icon.pot}</span>`}
-      <div class="hero-bar"><a class="glass-btn" href="#/" aria-label="Zurück">${icon.back}</a>
-        <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="Bearbeiten">${icon.edit}</a></div>
+      <div class="hero-bar"><a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
+        <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="${esc(t('edit_title'))}">${icon.edit}</a></div>
     </div>
     <article class="recipe">
-      ${r.isNew ? `<p class="new-note">${icon.sparkle}<span>Neu aus ${src.kind === 'photo' ? 'deinem Foto' : src.kind === 'video' ? 'deinem Video' : src.kind === 'link' ? 'dem Link' : 'dem Text'}. Schau kurz drüber, ob alles stimmt.</span><button class="link-btn" type="button" data-act="seen">Passt</button></p>` : ''}
+      ${r.isNew ? `<p class="new-note">${icon.sparkle}<span>${esc(t('recipe_new_note', { src: srcName }))}</span><button class="link-btn" type="button" data-act="seen">${esc(t('btn_ok'))}</button></p>` : ''}
       <h1 class="r-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
-      ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((t) => `<span class="chip soft">${esc(t)}</span>`).join('')}</div>` : ''}
+      ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
       <section class="sec">
-        <div class="sec-head"><h2>Zutaten</h2>
-          ${base ? `<span class="stepper" role="group" aria-label="Portionen">
-            <button class="icon-btn" type="button" data-act="por" data-d="-1" ${want <= 1 ? 'disabled' : ''} aria-label="Eine Portion weniger">${icon.minus}</button>
-            <output>${plural(want, 'Portion', 'Portionen')}</output>
-            <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="Eine Portion mehr">${icon.plus}</button></span>` : ''}
+        <div class="sec-head"><h2>${esc(t('sec_ingredients'))}</h2>
+          ${base ? `<span class="stepper" role="group" aria-label="${esc(t('edit_servings'))}">
+            <button class="icon-btn" type="button" data-act="por" data-d="-1" ${want <= 1 ? 'disabled' : ''} aria-label="-1">${icon.minus}</button>
+            <output>${esc(pl(want, 'portion'))}</output>
+            <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="+1">${icon.plus}</button></span>` : ''}
         </div>
         ${groups.map((g) => `${g.name ? `<h3 class="grp">${esc(g.name)}</h3>` : ''}<ul class="ingr">${g.items.map(([n, i]) => {
           const a = fmtAmount(scaleAmount(i, k));
@@ -701,46 +720,46 @@ function viewRecipe(id) {
             <span class="amt">${esc([a, i.unit].filter(Boolean).join(' '))}</span>
             <span class="nm">${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ''}</span></button></li>`;
         }).join('')}</ul>`).join('')}
-        <button class="btn primary block" type="button" data-act="to-list">${icon.cart}Auf die Einkaufsliste</button>
-        <p class="muted small center">Hakst du Zutaten an, die du schon hast, kommen nur die übrigen auf die Liste.</p>
+        <button class="btn primary block" type="button" data-act="to-list">${icon.cart}${esc(t('btn_to_list'))}</button>
+        <p class="muted small center">${esc(t('have_hint'))}</p>
       </section>
 
       ${nutritionSectionHtml(r)}
 
       <section class="sec">
-        <h2>Zubereitung</h2>
+        <h2>${esc(t('sec_steps'))}</h2>
         <ol class="steps">${(r.steps || []).map((s, n) => `<li><button type="button" class="step ${done.has(n) ? 'done' : ''}" data-act="step" data-n="${n}" aria-pressed="${done.has(n)}">
           <span class="num">${n + 1}</span><span class="tx">${esc(s.text)}${s.minutes ? `<small>${icon.clock}${fmtMin(s.minutes)}</small>` : ''}</span></button></li>`).join('')}</ol>
       </section>
 
       <section class="sec">
-        <h2>Quelle</h2>
+        <h2>${esc(t('sec_source'))}</h2>
         ${src.url ? `<a class="src-link" href="${esc(src.url)}" target="_blank" rel="noopener">${icon.external}<span>${esc(src.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</span></a>` : ''}
-        ${(src.pageIds || []).length ? `<button class="btn outline block" type="button" data-act="pages">${icon.book}Original-${src.pageIds.length > 1 ? 'Seiten' : 'Seite'} ansehen</button>` : ''}
-        <p class="muted small">Hinzugefügt am ${esc(fmtDate(r.createdAt))}</p>
+        ${(src.pageIds || []).length ? `<button class="btn outline block" type="button" data-act="pages">${icon.book}${esc(src.pageIds.length > 1 ? t('btn_orig_many') : t('btn_orig_one'))}</button>` : ''}
+        <p class="muted small">${esc(t('added_on', { date: fmtDate(r.createdAt) }))}</p>
       </section>
 
       <div class="btn-col">
-        <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${img ? 'Eigenes Foto statt dessen' : 'Eigenes Foto hinzufügen'}</button>
-        <button class="btn outline block" type="button" data-act="ai-image">${icon.sparkle}Bild von der KI malen lassen</button>
-        <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}Rezept teilen</button>
-        <button class="link-btn danger" type="button" data-act="delete">${icon.trash}Rezept löschen</button>
+        <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
+        <button class="btn outline block" type="button" data-act="ai-image">${icon.sparkle}${esc(t('btn_ai_image'))}</button>
+        <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
+        <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
       </div>
     </article>`;
 }
 
 function recipeText(r) {
   const lines = [r.title, ''];
-  if (r.servings) lines.push(`Für ${plural(r.servings, 'Portion', 'Portionen')}`, '');
-  lines.push('Zutaten:');
+  if (r.servings) lines.push(pl(r.servings, 'portion'), '');
+  lines.push(`${t('sec_ingredients')}:`);
   for (const i of r.ingredients || []) lines.push(`- ${[fmtAmount(i.amount), i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`);
-  lines.push('', 'Zubereitung:');
+  lines.push('', `${t('sec_steps')}:`);
   (r.steps || []).forEach((s, n) => lines.push(`${n + 1}. ${s.text}`));
   if (r.nutrition?.per100g?.kcal > 0) {
     const p = r.nutrition.per100g;
-    lines.push('', `Nährwerte (ca. pro 100 g): ${p.kcal} kcal · Eiweiß ${fmtMacro(p.protein)} · Kohlenhydrate ${fmtMacro(p.carbs)} · Fett ${fmtMacro(p.fat)}`);
+    lines.push('', `${t('sec_nutrition')} (${t('nutr_100g')}): ~${p.kcal} kcal · ${t('nutr_protein')} ${fmtMacro(p.protein)} · ${t('nutr_carbs')} ${fmtMacro(p.carbs)} · ${t('nutr_fat')} ${fmtMacro(p.fat)}`);
   }
-  if (r.source?.url) lines.push('', `Quelle: ${r.source.url}`);
+  if (r.source?.url) lines.push('', `${t('sec_source')}: ${r.source.url}`);
   return lines.join('\n');
 }
 
@@ -748,20 +767,20 @@ function recipeText(r) {
 function viewEdit(id) {
   const r = byId(id);
   if (!r) { location.replace('#/'); return null; }
-  document.title = 'Rezept bearbeiten · Cultor Culina';
+  document.title = `${t('edit_title')} · Cultor Culina`;
   const ingr = (r.ingredients || []).map((i) => [[fmtAmount(i.amount), i.unit].filter(Boolean).join(' '), i.name + (i.note ? `, ${i.note}` : '')].filter(Boolean).join(' | ')).join('\n');
-  return `<div class="top-bar"><a class="glass-btn" href="#/r/${esc(r.id)}" aria-label="Zurück">${icon.back}</a></div>
-    <h1 class="display small">Rezept bearbeiten</h1>
+  return `<div class="top-bar"><a class="glass-btn" href="#/r/${esc(r.id)}" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
+    <h1 class="display small">${esc(t('edit_title'))}</h1>
     <form class="edit" data-form="edit" data-id="${esc(r.id)}">
-      <label class="field"><span>Name</span><input name="title" value="${esc(r.title)}" required></label>
-      <label class="field"><span>Kurzbeschreibung</span><textarea name="description" rows="2">${esc(r.description)}</textarea></label>
+      <label class="field"><span>${esc(t('edit_name'))}</span><input name="title" value="${esc(r.title)}" required></label>
+      <label class="field"><span>${esc(t('edit_desc'))}</span><textarea name="description" rows="2">${esc(r.description)}</textarea></label>
       <div class="row2">
-        <label class="field"><span>Portionen</span><input name="servings" inputmode="numeric" value="${r.servings || ''}"></label>
-        <label class="field"><span>Zeit (Minuten)</span><input name="totalMinutes" inputmode="numeric" value="${r.totalMinutes || ''}"></label>
+        <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${r.servings || ''}"></label>
+        <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${r.totalMinutes || ''}"></label>
       </div>
-      <label class="field"><span>Zutaten, eine pro Zeile („Menge Einheit | Zutat, Zusatz“)</span><textarea name="ingredients" rows="10">${esc(ingr)}</textarea></label>
-      <label class="field"><span>Schritte, einer pro Zeile</span><textarea name="steps" rows="10">${esc((r.steps || []).map((s) => s.text).join('\n'))}</textarea></label>
-      <button class="btn primary block" type="submit">Speichern</button>
+      <label class="field"><span>${esc(t('edit_ingr'))}</span><textarea name="ingredients" rows="10">${esc(ingr)}</textarea></label>
+      <label class="field"><span>${esc(t('edit_steps'))}</span><textarea name="steps" rows="10">${esc((r.steps || []).map((s) => s.text).join('\n'))}</textarea></label>
+      <button class="btn primary block" type="submit">${esc(t('btn_save'))}</button>
     </form>`;
 }
 function parseIngredientLine(line) {
@@ -783,7 +802,7 @@ function parseIngredientLine(line) {
 
 // ---------- Einkaufsliste
 function viewShopping() {
-  document.title = 'Einkauf · Cultor Culina';
+  document.title = `${t('shop_title')} · Cultor Culina`;
   const list = shopping();
   const open = list.filter((x) => !x.done);
   const done = list.filter((x) => x.done);
@@ -791,15 +810,18 @@ function viewShopping() {
       <span class="tick" aria-hidden="true">${icon.check}</span>
       <span class="amt">${esc([fmtAmount(x.amount), x.unit].filter(Boolean).join(' '))}</span>
       <span class="nm">${esc(x.name)}${x.from?.length ? `<small>${esc(x.from.join(', '))}</small>` : ''}</span></button></li>`;
-  return `<header class="page-hero"><h1 class="display">Einkauf</h1><p class="hero-sub">${list.length ? `${open.length} offen${done.length ? ` · ${done.length} erledigt` : ''}` : 'Zutaten aus Rezepten landen hier.'}</p></header>
-    <form class="add-item" data-form="shop-add"><input name="t" placeholder="Etwas hinzufügen, z. B. 2 l Milch" autocomplete="off"><button class="icon-btn" type="submit" aria-label="Hinzufügen">${icon.plus}</button></form>
-    ${open.length ? `<ul class="ingr shop">${open.map(row).join('')}</ul>` : list.length ? '<p class="muted center">Alles erledigt.</p>' : `<div class="empty"><span class="empty-art">${icon.cart}</span><p>Öffne ein Rezept und tipp auf „Auf die Einkaufsliste“.</p></div>`}
-    ${done.length ? `<h2 class="sub-title">Erledigt</h2><ul class="ingr shop">${done.map(row).join('')}</ul>` : ''}
+  const sub = list.length
+    ? t('shop_status', { open: open.length, done: done.length ? t('shop_status_done', { n: done.length }) : '' })
+    : t('shop_empty_sub');
+  return `<header class="page-hero"><h1 class="display">${esc(t('shop_title'))}</h1><p class="hero-sub">${esc(sub)}</p></header>
+    <form class="add-item" data-form="shop-add"><input name="t" placeholder="${esc(t('shop_add_ph'))}" autocomplete="off"><button class="icon-btn" type="submit" aria-label="+">${icon.plus}</button></form>
+    ${open.length ? `<ul class="ingr shop">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-art">${icon.cart}</span><p>${esc(t('shop_empty_hint'))}</p></div>`}
+    ${done.length ? `<h2 class="sub-title">${esc(t('shop_done_title'))}</h2><ul class="ingr shop">${done.map(row).join('')}</ul>` : ''}
     ${list.length ? `<div class="btn-col">
-      <button class="btn primary block" type="button" data-act="shop-share">${icon.share}Liste teilen oder in eine andere App</button>
-      <p class="muted small center">Zum Beispiel in Erinnerungen, Bring!, Notizen oder an jemanden per WhatsApp. Direkte Verbindungen zu Lieferdiensten folgen später.</p>
-      ${done.length ? `<button class="btn outline block" type="button" data-act="shop-clear-done">Erledigte entfernen</button>` : ''}
-      <button class="link-btn danger" type="button" data-act="shop-clear">${icon.trash}Liste leeren</button></div>` : ''}`;
+      <button class="btn primary block" type="button" data-act="shop-share">${icon.share}${esc(t('shop_share'))}</button>
+      <p class="muted small center">${esc(t('shop_share_hint'))}</p>
+      ${done.length ? `<button class="btn outline block" type="button" data-act="shop-clear-done">${esc(t('shop_clear_done'))}</button>` : ''}
+      <button class="link-btn danger" type="button" data-act="shop-clear">${icon.trash}${esc(t('shop_clear'))}</button></div>` : ''}`;
 }
 function addToShopping(r, k, skip) {
   const list = shopping();
@@ -824,27 +846,35 @@ function shoppingText() {
 
 // ---------- Einstellungen
 function viewSettings() {
-  document.title = 'Einstellungen · Cultor Culina';
+  document.title = `${t('set_title')} · Cultor Culina`;
   const other = AI.otherKey();
-  return `<header class="page-hero"><h1 class="display">Einstellungen</h1></header>
+  const curLang = I18n.getLang();
+  return `<header class="page-hero"><h1 class="display">${esc(t('set_title'))}</h1></header>
     <section class="sec">
-      <h2>KI (Google Gemini)</h2>
-      <p class="muted">${AI.hasKey() ? 'Ein Schlüssel ist eingetragen. Er bleibt nur auf diesem Gerät.' : 'Für das Lesen von Rezepten braucht die App einen kostenlosen Gemini-Schlüssel.'}</p>
-      <div class="btn-col">
-        <button class="btn ${AI.hasKey() ? 'outline' : 'primary'} block" type="button" data-act="key">${AI.hasKey() ? 'Schlüssel ändern' : 'Schlüssel eintragen'}</button>
-        ${other ? '<button class="btn outline block" type="button" data-act="key-take">Schlüssel von Cultor Flora oder TCG übernehmen</button>' : ''}
-      </div>
-      <label class="field"><span>Modell</span><select data-act="model">${AI.MODELS.map((m) => `<option value="${m.id}" ${m.id === AI.getModel() ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
-    </section>
-    <section class="sec">
-      <h2>Sicherung</h2>
-      <p class="muted">Alle Rezepte, Fotos und die Einkaufsliste als eine Datei, z. B. in iCloud Drive. Der KI-Schlüssel ist nicht dabei.</p>
-      <div class="btn-col">
-        <button class="btn outline block" type="button" data-act="export">${icon.download}Sicherung erstellen</button>
-        <button class="btn outline block" type="button" data-act="import">${icon.upload}Sicherung laden</button>
+      <h2>${esc(t('set_lang_title'))}</h2>
+      <p class="muted">${esc(t('set_lang_desc'))}</p>
+      <div class="seg tri" role="group" aria-label="${esc(t('set_lang_title'))}">
+        ${I18n.LANGS.map((l) => `<button type="button" data-act="set-lang" data-lang="${l.id}" aria-pressed="${l.id === curLang}">${esc(l.native)}</button>`).join('')}
       </div>
     </section>
-    <p class="muted small center">Cultor Culina ${APP_VERSION}<br>© 2026 Schollini. Alle Rechte vorbehalten.</p>`;
+    <section class="sec">
+      <h2>${esc(t('set_ai_title'))}</h2>
+      <p class="muted">${esc(AI.hasKey() ? t('set_ai_has_key') : t('set_ai_no_key'))}</p>
+      <div class="btn-col">
+        <button class="btn ${AI.hasKey() ? 'outline' : 'primary'} block" type="button" data-act="key">${esc(AI.hasKey() ? t('set_key_change') : t('set_key_add'))}</button>
+        ${other ? `<button class="btn outline block" type="button" data-act="key-take">${esc(t('set_key_take'))}</button>` : ''}
+      </div>
+      <label class="field"><span>${esc(t('set_model'))}</span><select data-act="model">${AI.MODELS.map((m) => `<option value="${m.id}" ${m.id === AI.getModel() ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
+    </section>
+    <section class="sec">
+      <h2>${esc(t('set_backup_title'))}</h2>
+      <p class="muted">${esc(t('set_backup_desc'))}</p>
+      <div class="btn-col">
+        <button class="btn outline block" type="button" data-act="export">${icon.download}${esc(t('set_export'))}</button>
+        <button class="btn outline block" type="button" data-act="import">${icon.upload}${esc(t('set_import'))}</button>
+      </div>
+    </section>
+    <p class="muted small center">Cultor Culina ${APP_VERSION}<br>${esc(t('rights'))}</p>`;
 }
 
 // ---------- Blätter (Sheets)
@@ -925,12 +955,12 @@ function closeSheet({ immediate = false } = {}) {
 }
 
 function openAddSheet() {
-  openSheet(`<h2 class="sheet-title">Neues Rezept</h2>
+  openSheet(`<h2 class="sheet-title">${esc(t('new_title'))}</h2>
     <div class="btn-col">
-      <button class="btn primary block" type="button" data-pick="photo">${icon.camera}Kochbuchseite fotografieren</button>
-      <button class="btn outline block" type="button" data-pick="video">${icon.video}TikTok- / Koch-Video wählen</button>
-      <button class="btn outline block" type="button" data-pick="link">${icon.link}Video- oder Rezept-Link</button>
-      <button class="btn outline block" type="button" data-pick="text">${icon.text}Rezepttext einfügen</button>
+      <button class="btn primary block" type="button" data-pick="photo">${icon.camera}${esc(t('btn_photo'))}</button>
+      <button class="btn outline block" type="button" data-pick="video">${icon.video}${esc(t('btn_video'))}</button>
+      <button class="btn outline block" type="button" data-pick="link">${icon.link}${esc(t('btn_link'))}</button>
+      <button class="btn outline block" type="button" data-pick="text">${icon.text}${esc(t('btn_text'))}</button>
     </div>`, (f) => f.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
@@ -947,74 +977,74 @@ function pickVideo() {
   videoInput.click();
 }
 function openLinkSheet() {
-  openSheet(`<h2 class="sheet-title">Link einfügen</h2>
-    <p class="sheet-sub">YouTube (auch Shorts), TikTok, Instagram oder eine Rezeptseite. Du kannst auch den geteilten Text samt Link direkt einfügen.</p>
-    <label class="field"><span>Link oder geteilter Text</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
+  openSheet(`<h2 class="sheet-title">${esc(t('link_sheet_title'))}</h2>
+    <p class="sheet-sub">${esc(t('link_sheet_sub'))}</p>
+    <label class="field"><span>${esc(t('link_field'))}</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
     <div class="tiktok-tip compact">
       ${icon.video}
       <div>
-        <b>Tipp für TikTok ohne Rezept-Text:</b>
-        <p>In TikTok <em>Teilen → Video speichern</em> wählen und direkt das Video hochladen – die KI sieht &amp; hört alles im Video.</p>
-        <button class="link-btn sm" type="button" data-pick-video>${icon.video}Stattdessen Video aus Fotos wählen</button>
+        <b>${esc(t('link_tip_title'))}</b>
+        <p>${esc(t('link_tip_desc'))}</p>
+        <button class="link-btn sm" type="button" data-pick-video>${icon.video}${esc(t('link_tip_btn'))}</button>
       </div>
     </div>
-    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Rezept machen</button></div>`, (f) => {
-    navigator.clipboard?.readText?.().then((t) => { if (/https?:\/\/\S+/.test(t || '') && !f.u.value) f.u.value = t.trim(); }).catch(() => {});
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
+    navigator.clipboard?.readText?.().then((txt) => { if (/https?:\/\/\S+/.test(txt || '') && !f.u.value) f.u.value = txt.trim(); }).catch(() => {});
     f.u.focus();
     f.querySelector('[data-pick-video]')?.addEventListener('click', () => { closeSheet(); pickVideo(); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       const parsed = AI.extractLinkInput(f.u.value);
-      if (!parsed.url) { toast('Bitte einen gültigen Link einfügen.'); return; }
+      if (!parsed.url) { toast(t('link_invalid')); return; }
       closeSheet();
       startJob('link', { link: parsed.url, extraText: parsed.extraText });
     });
   });
 }
 function openTextSheet() {
-  openSheet(`<h2 class="sheet-title">Rezepttext einfügen</h2>
-    <p class="sheet-sub">Zum Beispiel aus einer Nachricht, einer Videobeschreibung oder einer Webseite.</p>
+  openSheet(`<h2 class="sheet-title">${esc(t('text_sheet_title'))}</h2>
+    <p class="sheet-sub">${esc(t('text_sheet_sub'))}</p>
     <textarea name="t" rows="10" required></textarea>
-    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Rezept machen</button></div>`, (f) => {
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
     f.t.focus();
-    f.addEventListener('submit', (e) => { e.preventDefault(); const t = f.t.value.trim(); if (!t) return; closeSheet(); startJob('text', { text: t }); });
+    f.addEventListener('submit', (e) => { e.preventDefault(); const txt = f.t.value.trim(); if (!txt) return; closeSheet(); startJob('text', { text: txt }); });
   });
 }
 function openKeySheet(then) {
-  openSheet(`<h2 class="sheet-title">Gemini-Schlüssel</h2>
-    <p class="sheet-sub">Kostenlos unter <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> („Create API key“), dann hier einfügen. Er bleibt nur auf diesem Gerät.</p>
-    <label class="field"><span>Schlüssel</span><input name="k" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(AI.getKey())}"></label>
+  openSheet(`<h2 class="sheet-title">${esc(t('key_sheet_title'))}</h2>
+    <p class="sheet-sub">${t('key_sheet_sub')}</p>
+    <label class="field"><span>${esc(t('key_field'))}</span><input name="k" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(AI.getKey())}"></label>
     <p class="form-error" data-err></p>
-    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Prüfen und speichern</button></div>`, (f) => {
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('key_submit'))}</button></div>`, (f) => {
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const k = f.k.value.trim();
       const err = f.querySelector('[data-err]');
-      if (!k) { err.textContent = 'Füg zuerst den Schlüssel ein.'; return; }
+      if (!k) { err.textContent = t('key_empty_err'); return; }
       const btn = f.querySelector('[type=submit]');
       btn.disabled = true;
-      btn.textContent = 'Wird geprüft …';
+      btn.textContent = t('key_checking');
       try {
         await AI.testKey(k);
         AI.setKey(k);
         closeSheet();
-        toast('Schlüssel gespeichert');
+        toast(t('key_saved_toast'));
         render();
         then?.();
       } catch (ex) {
         err.textContent = ex.message;
         btn.disabled = false;
-        btn.textContent = 'Prüfen und speichern';
+        btn.textContent = t('key_submit');
       }
     });
   });
 }
 function openPagesSheet(r) {
-  openSheet(`<h2 class="sheet-title">Original</h2><div class="orig" data-pages><p class="muted">Lädt …</p></div>
-    <div class="sheet-actions"><button class="btn primary" type="button" data-close>Schließen</button></div>`, async (f) => {
+  openSheet(`<h2 class="sheet-title">${esc(t('orig_title'))}</h2><div class="orig" data-pages><p class="muted">${esc(t('loading'))}</p></div>
+    <div class="sheet-actions"><button class="btn primary" type="button" data-close>${esc(t('btn_close'))}</button></div>`, async (f) => {
     const box = f.querySelector('[data-pages]');
     const blobs = await Promise.all((r.source?.pageIds || []).map((id) => DB.getPhoto(id)));
-    box.innerHTML = blobs.filter(Boolean).map((b, k) => `<img src="${esc(Img.urlFor(r.source.pageIds[k], b))}" alt="Seite ${k + 1}">`).join('');
+    box.innerHTML = blobs.filter(Boolean).map((b, k) => `<img src="${esc(Img.urlFor(r.source.pageIds[k], b))}" alt="${k + 1}">`).join('');
   });
 }
 
@@ -1023,10 +1053,10 @@ function openSingleFilterSheet({ part = 'cat', list = recipes, qText = '', cat =
 
   if (part === 'sort') {
     openSheet(`
-      <h2 class="sheet-title">Sortieren nach</h2>
+      <h2 class="sheet-title">${esc(t('filter_sort_title'))}</h2>
       <div class="sort-list">
         ${Catalog.SORTS.map((x) => `<button class="sort-opt" type="button" data-pick="${x.id}" aria-pressed="${sort === x.id}">
-          <span>${esc(x.label)}</span>${sort === x.id ? icon.check : ''}
+          <span>${esc(I18n.sortLabel(x.id))}</span>${sort === x.id ? icon.check : ''}
         </button>`).join('')}
       </div>`, (f) => {
       f.addEventListener('click', (e) => {
@@ -1043,10 +1073,10 @@ function openSingleFilterSheet({ part = 'cat', list = recipes, qText = '', cat =
     const baseList = Catalog.filterAndSortRecipes(list, { query: qText, category: cat });
     const cuiCounts = Catalog.cuisineCounts(baseList);
     openSheet(`
-      <h2 class="sheet-title">Land &amp; Küche</h2>
+      <h2 class="sheet-title">${esc(t('filter_cuisine_title'))}</h2>
       <div class="chip-wrap">
-        ${chipHtml('all', 'Alle Länder', baseList.length, cuisine === 'all')}
-        ${Catalog.CUISINES.map((x) => chipHtml(x.id, x.label, cuiCounts[x.id] || 0, cuisine === x.id)).join('')}
+        ${chipHtml('all', t('filter_all_cuisines'), baseList.length, cuisine === 'all')}
+        ${Catalog.CUISINES.map((x) => chipHtml(x.id, I18n.cuiLabel(x.id), cuiCounts[x.id] || 0, cuisine === x.id)).join('')}
       </div>`, (f) => {
       f.addEventListener('click', (e) => {
         const b = e.target.closest('[data-pick]');
@@ -1061,10 +1091,10 @@ function openSingleFilterSheet({ part = 'cat', list = recipes, qText = '', cat =
   const baseList = Catalog.filterAndSortRecipes(list, { query: qText, cuisine });
   const catCounts = Catalog.categoryCounts(baseList);
   openSheet(`
-    <h2 class="sheet-title">Zutat &amp; Ernährung</h2>
+    <h2 class="sheet-title">${esc(t('filter_cat_title'))}</h2>
     <div class="chip-wrap">
-      ${chipHtml('all', 'Alle', baseList.length, cat === 'all')}
-      ${Catalog.CATEGORIES.map((x) => chipHtml(x.id, x.label, catCounts[x.id] || 0, cat === x.id)).join('')}
+      ${chipHtml('all', t('filter_all'), baseList.length, cat === 'all')}
+      ${Catalog.CATEGORIES.map((x) => chipHtml(x.id, I18n.catLabel(x.id), catCounts[x.id] || 0, cat === x.id)).join('')}
     </div>`, (f) => {
     f.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pick]');
@@ -1079,29 +1109,29 @@ function openAutoBooksSheet() {
   const books = Books.getBooks();
   const suggestions = Books.suggestAutoBooks(recipes, books);
   if (!suggestions.length) {
-    toast('Füge zuerst ein Rezept mit Zutaten hinzu.');
+    toast(t('auto_books_need_recipes'));
     return;
   }
   const hasNew = suggestions.some((s) => !s.exists);
   const byCat = suggestions.filter((s) => s.kind === 'category');
   const byCui = suggestions.filter((s) => s.kind === 'cuisine');
   const row = (s) => {
-    const t = Books.themeById(s.theme);
+    const th = Books.themeById(s.theme);
     return `<label class="pick-row${s.exists ? ' is-done' : ''}">
       <input type="checkbox" name="key" value="${esc(s.key)}" ${s.exists ? 'disabled' : 'checked'}>
-      <span class="pick-dot" style="background:${t.bg}"></span>
-      <span class="pick-txt"><b>${esc(s.title)}</b><span>${plural(s.count, 'Rezept', 'Rezepte')}${s.exists ? ' · Schon im Regal' : ''}</span></span>
+      <span class="pick-dot" style="background:${th.bg}"></span>
+      <span class="pick-txt"><b>${esc(s.title)}</b><span>${esc(pl(s.count, 'recipe'))}${s.exists ? ` · ${esc(t('auto_books_exists'))}` : ''}</span></span>
     </label>`;
   };
-  openSheet(`<h2 class="sheet-title">Kochbücher nach Zutaten &amp; Land</h2>
-    <p class="sheet-sub">Die App erkennt Hauptzutaten und Küchen automatisch und stellt passende Kochbücher ins Regal.</p>
+  openSheet(`<h2 class="sheet-title">${esc(t('auto_books_title'))}</h2>
+    <p class="sheet-sub">${esc(t('auto_books_sub'))}</p>
     <div class="pick-list">
-      ${byCat.length ? `<span class="pick-grp">Nach Hauptzutat &amp; Ernährung</span>${byCat.map(row).join('')}` : ''}
-      ${byCui.length ? `<span class="pick-grp">Nach Land &amp; Küche</span>${byCui.map(row).join('')}` : ''}
+      ${byCat.length ? `<span class="pick-grp">${esc(t('auto_books_grp_cat'))}</span>${byCat.map(row).join('')}` : ''}
+      ${byCui.length ? `<span class="pick-grp">${esc(t('auto_books_grp_cui'))}</span>${byCui.map(row).join('')}` : ''}
     </div>
     <div class="sheet-actions">
-      <button class="btn outline" type="button" data-close>Abbrechen</button>
-      <button class="btn primary" type="submit" ${hasNew ? '' : 'disabled'}>Ins Regal stellen</button>
+      <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
+      <button class="btn primary" type="submit" ${hasNew ? '' : 'disabled'}>${esc(t('auto_books_submit'))}</button>
     </div>`, (f) => {
     f.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1110,7 +1140,7 @@ function openAutoBooksSheet() {
       closeSheet();
       if (res.added.length) {
         pulledBookId = '';
-        toast(`${plural(res.added.length, 'Kochbuch', 'Kochbücher')} ins Regal gestellt`);
+        toast(t('auto_books_added', { count: pl(res.added.length, 'book') }));
       }
       render();
     });
@@ -1123,39 +1153,39 @@ function openBookFormSheet(existing = null) {
   const cui = existing?.cuisine || Catalog.CUISINES[0].id;
   let themeId = existing?.theme || Books.BOOK_THEMES[0].id;
   const chosenIds = new Set(existing?.recipeIds || []);
-  openSheet(`<h2 class="sheet-title">${existing ? 'Kochbuch bearbeiten' : 'Neues Kochbuch'}</h2>
-    <label class="field"><span>Titel</span><input name="title" value="${esc(existing?.title || '')}" placeholder="z. B. Meine Sonntagsküche" required></label>
-    <label class="field"><span>Untertitel (optional)</span><input name="subtitle" value="${esc(existing?.subtitle || '')}" placeholder="z. B. Lieblingsgerichte für Freunde"></label>
-    <div class="field"><span>Einbandfarbe</span>
-      <div class="swatch-row">${Books.BOOK_THEMES.map((t) => `<button class="swatch" type="button" data-sw="${t.id}" style="background:${t.bg}" aria-pressed="${t.id === themeId}" aria-label="${esc(t.label)}"></button>`).join('')}</div>
+  openSheet(`<h2 class="sheet-title">${esc(existing ? t('book_edit_title') : t('book_new_title'))}</h2>
+    <label class="field"><span>${esc(t('book_field_title'))}</span><input name="title" value="${esc(existing?.title || '')}" placeholder="${esc(t('book_field_title_ph'))}" required></label>
+    <label class="field"><span>${esc(t('book_field_sub'))}</span><input name="subtitle" value="${esc(existing?.subtitle || '')}" placeholder="${esc(t('book_field_sub_ph'))}"></label>
+    <div class="field"><span>${esc(t('book_field_color'))}</span>
+      <div class="swatch-row">${Books.BOOK_THEMES.map((th) => `<button class="swatch" type="button" data-sw="${th.id}" style="background:${th.bg}" aria-pressed="${th.id === themeId}" aria-label="${esc(th.label)}"></button>`).join('')}</div>
     </div>
-    <div class="field"><span>Zusammenstellung</span>
+    <div class="field"><span>${esc(t('book_field_mode'))}</span>
       <div class="seg tri">
-        <button type="button" data-bmode="manual" aria-pressed="${bmode === 'manual'}">Selbst</button>
-        <button type="button" data-bmode="cat" aria-pressed="${bmode === 'cat'}">Nach Zutat</button>
-        <button type="button" data-bmode="cuisine" aria-pressed="${bmode === 'cuisine'}">Nach Land</button>
+        <button type="button" data-bmode="manual" aria-pressed="${bmode === 'manual'}">${esc(t('book_mode_manual'))}</button>
+        <button type="button" data-bmode="cat" aria-pressed="${bmode === 'cat'}">${esc(t('book_mode_cat'))}</button>
+        <button type="button" data-bmode="cuisine" aria-pressed="${bmode === 'cuisine'}">${esc(t('book_mode_cuisine'))}</button>
       </div>
     </div>
     <div data-bcat ${bmode === 'cat' ? '' : 'hidden'}>
-      <label class="field"><span>Hauptzutat / Ernährung</span><select name="category">${Catalog.CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === cat ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>${esc(t('book_field_cat'))}</span><select name="category">${Catalog.CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === cat ? 'selected' : ''}>${esc(I18n.catLabel(c.id))}</option>`).join('')}</select></label>
     </div>
     <div data-bcui ${bmode === 'cuisine' ? '' : 'hidden'}>
-      <label class="field"><span>Land &amp; Küche</span><select name="cuisine">${Catalog.CUISINES.map((c) => `<option value="${c.id}" ${c.id === cui ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+      <label class="field"><span>${esc(t('book_field_cuisine'))}</span><select name="cuisine">${Catalog.CUISINES.map((c) => `<option value="${c.id}" ${c.id === cui ? 'selected' : ''}>${esc(I18n.cuiLabel(c.id))}</option>`).join('')}</select></label>
     </div>
     <div data-bmanual ${bmode === 'manual' ? '' : 'hidden'}>
-      <p class="sheet-sub" style="margin-bottom:8px">Rezepte für dieses Buch:</p>
+      <p class="sheet-sub" style="margin-bottom:8px">${esc(t('book_pick_recipes'))}</p>
       <div class="pick-list compact">
         ${recipes.length ? recipes.map((r) => `<label class="pick-row">
           <input type="checkbox" name="rid" value="${esc(r.id)}" ${chosenIds.has(r.id) ? 'checked' : ''}>
-          <span class="pick-txt"><b>${esc(r.title)}</b><span>${esc(Catalog.categoryById(Catalog.primaryCategory(r))?.label || Catalog.cuisineById(Catalog.primaryCuisine(r))?.label || 'Rezept')}</span></span>
-        </label>`).join('') : '<p class="muted small">Noch keine Rezepte gespeichert.</p>'}
+          <span class="pick-txt"><b>${esc(r.title)}</b><span>${esc(Catalog.categoryById(Catalog.primaryCategory(r))?.label || Catalog.cuisineById(Catalog.primaryCuisine(r))?.label || t('recipe_fallback'))}</span></span>
+        </label>`).join('') : `<p class="muted small">${esc(t('book_no_recipes_saved'))}</p>`}
       </div>
     </div>
     <div class="sheet-actions">
-      <button class="btn outline" type="button" data-close>Abbrechen</button>
-      <button class="btn primary" type="submit">Speichern</button>
+      <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
+      <button class="btn primary" type="submit">${esc(t('btn_save'))}</button>
     </div>
-    ${existing ? '<button class="link-btn danger block" type="button" data-bdel>Kochbuch aus dem Regal nehmen</button>' : ''}`, (f) => {
+    ${existing ? `<button class="link-btn danger block" type="button" data-bdel>${esc(t('book_delete'))}</button>` : ''}`, (f) => {
     f.title.focus();
     f.addEventListener('click', (e) => {
       const sw = e.target.closest('[data-sw]');
@@ -1173,13 +1203,13 @@ function openBookFormSheet(existing = null) {
       }
     });
     f.querySelector('[data-bdel]')?.addEventListener('click', () => {
-      if (!confirm(`Kochbuch „${existing.title}“ löschen? Deine Rezepte bleiben alle erhalten.`)) return;
+      if (!confirm(t('book_delete_confirm', { title: existing.title }))) return;
       Books.deleteBook(existing.id);
       if (pulledBookId === existing.id) pulledBookId = '';
       closeSheet();
       if (route().page === 'buch') location.hash = '#/regal';
       else render();
-      toast('Kochbuch entfernt');
+      toast(t('book_deleted_toast'));
     });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1199,7 +1229,7 @@ function openBookFormSheet(existing = null) {
         createdAt: existing?.createdAt,
       });
       closeSheet();
-      toast(existing ? 'Kochbuch gespeichert' : 'Kochbuch ins Regal gestellt');
+      toast(existing ? t('book_saved_toast') : t('book_created_toast'));
       render();
     });
   });
@@ -1282,7 +1312,7 @@ document.addEventListener('submit', async (e) => {
 });
 
 document.addEventListener('change', async (e) => {
-  if (e.target.matches?.('[data-act="model"]')) { AI.setModel(e.target.value); toast('Modell gespeichert'); }
+  if (e.target.matches?.('[data-act="model"]')) { AI.setModel(e.target.value); toast(t('model_saved_toast')); }
   else if (e.target.matches?.('[data-act="home-sort"]')) { sortBy = e.target.value; render(); }
   else if (e.target.matches?.('[data-act="book-sort"]')) {
     const st = getBookState(e.target.dataset.id);
@@ -1415,7 +1445,7 @@ document.addEventListener('click', async (e) => {
       if (!r) break;
       const k = r.servings ? (portions.get(r.id) || r.servings) / r.servings : 1;
       const n = addToShopping(r, k, haveIngr.get(r.id) || new Set());
-      toast(n ? `${plural(n, 'Zutat', 'Zutaten')} auf der Einkaufsliste` : 'Du hast schon alles angehakt.', n ? { label: 'Ansehen', run: () => { location.hash = '#/einkauf'; } } : null);
+      toast(n ? t('added_to_list', { count: pl(n, 'ingr') }) : t('all_checked_toast'), n ? { label: t('btn_view'), run: () => { location.hash = '#/einkauf'; } } : null);
       break;
     }
     case 'pages': if (r) openPagesSheet(r); break;
@@ -1424,11 +1454,11 @@ document.addEventListener('click', async (e) => {
       if (!r) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
       el.disabled = true;
-      el.innerHTML = `${icon.sparkle}Die KI malt …`;
+      el.innerHTML = `${icon.sparkle}${esc(t('ai_image_busy'))}`;
       try {
         const blob = await AI.dishImage(r);
         await setRecipeImage(r, blob);
-        toast('Bild gespeichert');
+        toast(t('ai_image_done'));
       } catch (ex) { toast(ex.message, null, 7000); }
       render();
       break;
@@ -1441,24 +1471,24 @@ document.addEventListener('click', async (e) => {
       if (!r) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
       el.disabled = true;
-      el.innerHTML = `${icon.sparkle}Wird geschätzt …`;
+      el.innerHTML = `${icon.sparkle}${esc(t('nutr_busy'))}`;
       try {
         const { nutrition } = await AI.estimateNutrition(r);
         r.nutrition = nutrition;
         await DB.putRecipe(r);
-        toast('Nährwerte geschätzt');
-      } catch (ex) { toast(ex.message || 'Nährwerte konnten nicht geschätzt werden.', null, 6000); }
+        toast(t('nutr_done'));
+      } catch (ex) { toast(ex.message || t('nutr_err'), null, 6000); }
       render();
       break;
     }
     case 'share-recipe': if (r) share(r.title, recipeText(r)); break;
     case 'delete': {
-      if (!r || !confirm(`„${r.title}“ löschen?`)) break;
+      if (!r || !confirm(t('delete_recipe_confirm', { title: r.title }))) break;
       await DB.deleteRecipe(r.id);
       for (const id of [r.imageId, ...(r.source?.pageIds || [])].filter(Boolean)) { await DB.deletePhoto(id); Img.forget(id); photos.delete(id); }
       await loadAll();
       location.hash = '#/';
-      toast('Rezept gelöscht');
+      toast(t('recipe_deleted_toast'));
       break;
     }
     case 'shop-toggle': {
@@ -1468,10 +1498,15 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'shop-clear-done': setShopping(shopping().filter((x) => !x.done)); render(); break;
-    case 'shop-clear': if (confirm('Die ganze Einkaufsliste leeren?')) { setShopping([]); render(); } break;
-    case 'shop-share': share('Einkaufsliste', shoppingText()); break;
+    case 'shop-clear': if (confirm(t('shop_clear_confirm'))) { setShopping([]); render(); } break;
+    case 'shop-share': share(t('shop_title'), shoppingText()); break;
+    case 'set-lang':
+      I18n.setLang(el.dataset.lang);
+      render();
+      toast(t('lang_saved_toast'));
+      break;
     case 'key': openKeySheet(); break;
-    case 'key-take': AI.setKey(AI.otherKey()); toast('Schlüssel übernommen'); render(); break;
+    case 'key-take': AI.setKey(AI.otherKey()); toast(t('key_taken_toast')); render(); break;
     case 'export': exportBackup(); break;
     case 'import': importInput.click(); break;
     default: break;
@@ -1482,7 +1517,7 @@ async function share(title, text) {
   try {
     if (navigator.share) { await navigator.share({ title, text }); return; }
     await navigator.clipboard.writeText(text);
-    toast('In die Zwischenablage kopiert');
+    toast(t('copied_toast'));
   } catch { /* abgebrochen */ }
 }
 
@@ -1536,7 +1571,7 @@ importInput.addEventListener('change', async () => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data.app !== 'cultor-culina') throw new Error('Das ist keine Sicherung von Cultor Culina.');
+    if (data.app !== 'cultor-culina') throw new Error(t('backup_wrong_app'));
     for (const [id, d] of Object.entries(data.photos || {})) await DB.putPhoto(id, await Img.fromDataUrl(d));
     for (const r of data.recipes || []) await DB.putRecipe(r);
     if (Array.isArray(data.shopping) && data.shopping.length) {
@@ -1549,9 +1584,9 @@ importInput.addEventListener('change', async () => {
       Books.saveBooks([...cur, ...data.books.filter((b) => b?.id && !haveB.has(b.id))]);
     }
     await loadAll();
-    toast(`${plural((data.recipes || []).length, 'Rezept', 'Rezepte')} geladen`);
+    toast(t('backup_loaded', { count: pl((data.recipes || []).length, 'recipe') }));
     render();
-  } catch (ex) { toast(ex.message || 'Die Sicherung konnte nicht gelesen werden.', null, 6000); }
+  } catch (ex) { toast(ex.message || t('backup_err'), null, 6000); }
 });
 
 // ---------- Start

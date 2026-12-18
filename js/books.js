@@ -1,5 +1,6 @@
 // Kochbücher fürs Bücherregal: eigene Sammlungen, Einband-Farben & automatische Erstellung nach Zutaten/Ländern.
 import { CATEGORIES, CUISINES, categoryById, cuisineById, classifyRecipe, classifyCuisine } from './catalog.js';
+import { catLabel, catBookTitle, cuiLabel, cuiBookTitle, t } from './i18n.js';
 
 const STORAGE_KEY = 'culina.books';
 
@@ -90,8 +91,8 @@ export function suggestAutoBooks(allRecipes = [], existingBooks = getBooks()) {
       key: `cat:${cat.id}`,
       kind: 'category',
       category: cat.id,
-      title: cat.bookTitle,
-      subtitle: `Alle ${cat.label}-Rezepte`,
+      title: catBookTitle(cat.id),
+      subtitle: t('book_auto_sub', { topic: catLabel(cat.id) }),
       theme: cat.theme,
       count,
       exists,
@@ -105,8 +106,8 @@ export function suggestAutoBooks(allRecipes = [], existingBooks = getBooks()) {
       key: `cui:${cui.id}`,
       kind: 'cuisine',
       cuisine: cui.id,
-      title: cui.bookTitle,
-      subtitle: `Alle ${cui.label}-Rezepte`,
+      title: cuiBookTitle(cui.id),
+      subtitle: t('book_auto_sub', { topic: cuiLabel(cui.id) }),
       theme: cui.theme,
       count,
       exists,
@@ -129,7 +130,7 @@ export function createAutoBooks(keys, allRecipes = [], makeId) {
       const book = {
         id: makeId(),
         title: cui.bookTitle,
-        subtitle: `Automatisch (${cui.label})`,
+        subtitle: t('book_auto_sub', { topic: cui.label }),
         theme: cui.theme,
         mode: 'auto',
         category: '',
@@ -147,7 +148,7 @@ export function createAutoBooks(keys, allRecipes = [], makeId) {
       const book = {
         id: makeId(),
         title: cat.bookTitle,
-        subtitle: `Automatisch nach ${cat.label}`,
+        subtitle: t('book_auto_sub', { topic: cat.label }),
         theme: cat.theme,
         mode: 'auto',
         category: cat.id,
