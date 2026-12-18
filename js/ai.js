@@ -820,9 +820,15 @@ const FRAME_SCHEMA = {
   },
   required: ['images'],
 };
-export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
+// Wählt das beste Bild (siehe evaluateDishFrames)
+export async function pickDishImage(blobs, title, opts = {}) {
+  const ok = await evaluateDishFrames(blobs, title, opts);
+  return ok.length ? { index: ok[0].index, box: ok[0].box, textInBox: !!ok[0].textInBox } : { index: -1, box: null };
+}
+// Bewertet bis zu 6 Bilder und gibt alle brauchbaren Ausschnitte zurück (ohne Person), bestes zuerst
+export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000 } = {}) {
   const list = (blobs || []).filter(Boolean).slice(0, 6);
-  if (!list.length) return { index: -1, box: null };
+  if (!list.length) return [];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const prompt = [
@@ -858,7 +864,7 @@ export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
         || (Number(b.finishedDish) - Number(a.finishedDish))
         || ((b.score || 0) - (a.score || 0))
         || (((b.box[2] - b.box[0]) * (b.box[3] - b.box[1])) - ((a.box[2] - a.box[0]) * (a.box[3] - a.box[1]))));
-    return ok.length ? { index: ok[0].index, box: ok[0].box, textInBox: !!ok[0].textInBox } : { index: -1, box: null };
+    return ok;
   } finally {
     clearTimeout(timer);
   }

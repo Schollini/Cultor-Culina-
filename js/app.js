@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.9';
+export const APP_VERSION = '0.9.10';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -1030,35 +1030,71 @@ async function sourceFrames(r) {
   }
   return frames;
 }
-// Bilder aus dem Video zur Auswahl zeigen: antippen → die KI schneidet das Gericht ohne Personen aus
+// Aus Video-Bildern nur fertige Ausschnitte vom Gericht machen (ohne Personen): Nur diese werden
+// gezeigt, nie die Rohbilder. Je 5 Bilder bewertet die KI auf einmal.
+async function dishCrops(frames, title) {
+  const batches = [];
+  for (let i = 0; i < frames.length; i += 5) batches.push(frames.slice(i, i + 5));
+  const rated = (await Promise.all(batches.map((bt, bi) => AI.evaluateDishFrames(bt, title)
+    .then((list) => list.map((x) => ({ ...x, frame: bt[x.index], key: `${bi}-${x.index}` })))
+    .catch(() => [])))).flat();
+  rated.sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
+    || (Number(b.dishComplete) - Number(a.dishComplete))
+    || (Number(b.finishedDish) - Number(a.finishedDish))
+    || ((b.score || 0) - (a.score || 0)));
+  const out = [];
+  for (const x of rated.slice(0, 8)) {
+    out.push({ blob: await Img.shrink(x.frame, DISH_MAX, await fitBox(x.frame, x.box), DISH_Q), text: !!x.textInBox });
+  }
+  return out;
+}
+// Auswahl: fertige Ausschnitte zum Antippen, dazu „Mehr Bilder: Video aus der Galerie“
 let pickerUrls = [];
-function openFramePicker(r, frames) {
+function openFramePicker(r, crops) {
   pickerUrls.forEach((u) => URL.revokeObjectURL(u));
-  pickerUrls = frames.map((b) => URL.createObjectURL(b));
+  pickerUrls = crops.map((c) => URL.createObjectURL(c.blob));
   openSheet(`<h2 class="sheet-title">${esc(t('pick_frame_title'))}</h2>
-    <p class="sheet-sub">${esc(t('pick_frame_sub'))}</p>
-    <div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-frame="${i}" aria-label="${esc(t('pick_frame_n', { n: i + 1 }))}"><img src="${u}" alt=""></button>`).join('')}</div>
-    <div class="btn-col"><button class="btn outline block" type="button" data-frame="auto">${icon.sparkle}${esc(t('pick_frame_auto'))}</button></div>`,
+    <p class="sheet-sub">${esc(crops.length ? t('pick_frame_sub') : t('pick_frame_empty'))}</p>
+    ${crops.length ? `<div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-crop="${i}" aria-label="${esc(t('pick_frame_n', { n: i + 1 }))}"><img src="${u}" alt="">${crops[i].text ? `<span class="frame-tag">${esc(t('pick_frame_text'))}</span>` : ''}</button>`).join('')}</div>` : ''}
+    <div class="btn-col">
+      <button class="btn ${crops.length ? 'outline' : 'primary'} block" type="button" data-more="video">${icon.video}${esc(t('pick_frame_more'))}</button>
+      <p class="muted small center">${esc(t('pick_frame_more_hint'))}</p>
+    </div>`,
   (f) => f.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-frame]');
+    const more = e.target.closest('[data-more]');
+    if (more) { pickVideoForImage(r, crops); return; }
+    const b = e.target.closest('[data-crop]');
     if (!b) return;
-    const chosen = b.dataset.frame === 'auto' ? frames : [frames[Number(b.dataset.frame)]];
+    const c = crops[Number(b.dataset.crop)];
     closeSheet();
-    toast(t('safe_image_busy'));
     try {
-      const pick = await safeDishImage(chosen, r.title);
-      if (pick) {
-        await storeDishImage(r, pick.blob, pick.credit);
-        await DB.putRecipe(r);
-        toast(t('safe_image_done'));
-      } else {
-        toast(t('pick_frame_none'), null, 6000);
-      }
+      await storeDishImage(r, c.blob);
+      await DB.putRecipe(r);
+      toast(t('safe_image_done'));
     } catch (ex) { toast(ex.message, null, 7000); }
     pickerUrls.forEach((u) => URL.revokeObjectURL(u));
     pickerUrls = [];
     if (route().page === 'r') render();
   }));
+}
+// Gespeichertes Video wählen: 10 Standbilder in voller Auflösung, die KI schneidet das Gericht aus
+function pickVideoForImage(r, earlier = []) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'video/*';
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    closeSheet();
+    toast(t('pick_frame_video_busy'), null, 30000);
+    try {
+      const frames = await Img.videoFrames(file, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.97]);
+      const crops = await dishCrops(frames, r.title);
+      document.querySelector('.toast')?.classList.remove('show');
+      openFramePicker(r, [...crops, ...earlier].slice(0, 12));
+    } catch (ex) { toast(ex.message, null, 7000); }
+  }, { once: true });
+  input.click();
 }
 // Ausschnitt auf ein Format bringen, das die Rezeptseite ganz zeigen kann (4:5 bis 16:9):
 // nur VERGRÖSSERN (nie etwas vom Gericht wegnehmen), gleichmäßig um die Mitte, im Bild bleibend
@@ -1068,7 +1104,7 @@ async function fitBox(blob, box) {
     const W = bm.width; const H = bm.height;
     bm.close?.();
     let [y0, x0, y1, x1] = box.map((v) => Math.min(1000, Math.max(0, v)) / 1000);
-    let w = (x1 - x0) * W; let h = (y1 - y0) * H;
+    const w = (x1 - x0) * W; const h = (y1 - y0) * H;
     const grow = (a0, a1, need) => {
       let lo = a0 - need / 2; let hi = a1 + need / 2;
       if (lo < 0) { hi -= lo; lo = 0; }
@@ -2120,8 +2156,8 @@ document.addEventListener('click', async (e) => {
       el.innerHTML = `${icon.image}${esc(t('safe_image_loading'))}`;
       try {
         const frames = await sourceFrames(r);
-        if (frames.length) openFramePicker(r, frames);
-        else toast(t('safe_image_none'), null, 6000);
+        const crops = frames.length ? await dishCrops(frames, r.title) : [];
+        openFramePicker(r, crops);
       } catch (ex) { toast(ex.message, null, 7000); }
       el.disabled = false;
       el.innerHTML = `${icon.image}${esc(t('btn_safe_image'))}`;
