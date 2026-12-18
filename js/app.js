@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.3';
+export const APP_VERSION = '0.9.4';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -858,14 +858,18 @@ async function runJob(token) {
           });
         }
       } else if (yt) {
-        j.stage = t('new_busy_yt');
+        j.stage = t('new_busy_yt_desc');
         jobUpdate(j);
+        // Erst Titel & Beschreibung lesen (schnell); das Video schaut die KI nur an, wenn dort kein Rezept steht
+        meta = await AI.fetchYouTubeMeta(yt);
+        if (!alive(token)) return;
+        const ytMin = meta?.lengthSeconds ? Math.max(1, Math.round(meta.lengthSeconds / 60)) : 0;
         res = await AI.recipeFromLink(j.link, {
           meta,
           extraText: j.extraText || '',
           onStage: (st) => {
             if (!alive(token)) return;
-            j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : st === 'recipe-site' ? t('new_busy_site') : t('new_busy_yt');
+            j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : st === 'recipe-site' ? t('new_busy_site') : (ytMin ? t('new_busy_yt_len', { min: ytMin }) : t('new_busy_yt'));
             jobUpdate(j);
           },
         });

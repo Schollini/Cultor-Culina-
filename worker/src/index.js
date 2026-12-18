@@ -336,6 +336,55 @@ async function handlePage(request, rawUrl) {
   }
 }
 
+// ---------- YouTube: Titel, Beschreibung und Länge eines Videos (für den schnellen Weg ohne Video-Anschauen)
+function ytFromPlayer(j) {
+  const vd = j?.videoDetails;
+  if (!vd?.title) return null;
+  return {
+    title: String(vd.title || ''),
+    desc: String(vd.shortDescription || ''),
+    lengthSeconds: Number(vd.lengthSeconds || 0),
+    author: String(vd.author || ''),
+  };
+}
+async function handleYouTube(request, id) {
+  if (!/^[\w-]{11}$/.test(id)) return json({ ok: false, error: 'Ungültige Video-ID.' }, request, 400);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    let info = null;
+    try {
+      const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', 'User-Agent': BROWSER_UA, 'Accept-Language': 'de-DE,de;q=0.9' },
+        body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: '2.20251201.01.00', hl: 'de', gl: 'DE' } }, videoId: id }),
+      });
+      if (r.ok) info = ytFromPlayer(await r.json());
+    } catch { /* Rückfall: Watch-Seite */ }
+    if (!info) {
+      const r = await fetch(`https://www.youtube.com/watch?v=${id}&hl=de`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'de-DE,de;q=0.9', Cookie: 'SOCS=CAI; CONSENT=YES+1' },
+      });
+      const html = await readTextBounded(r, 3 * 1024 * 1024, 'ytInitialPlayerResponse');
+      const m = html.match(/ytInitialPlayerResponse\s*=\s*(\{[\s\S]*?\});\s*(?:var\s|<\/script>)/);
+      if (m) { try { info = ytFromPlayer(JSON.parse(m[1])); } catch { /* leer */ } }
+    }
+    if (!info) {
+      console.log(JSON.stringify({ event: 'yt_empty', id }));
+      return json({ ok: false, error: 'YouTube hat keine Videodaten geliefert.' }, request, 404);
+    }
+    console.log(JSON.stringify({ event: 'yt_ok', id, descLen: info.desc.length, len: info.lengthSeconds }));
+    return json({ ok: true, id, ...info }, request, 200, 'public, max-age=3600');
+  } catch (ex) {
+    console.error(JSON.stringify({ event: 'yt_err', id, message: String(ex?.message || ex) }));
+    return json({ ok: false, error: 'YouTube konnte gerade nicht erreicht werden.' }, request, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') {
@@ -348,6 +397,7 @@ export default {
     const target = url.searchParams.get('url') || '';
     if (url.pathname === '/img') return handleImage(request, target);
     if (url.pathname === '/page') return handlePage(request, target);
+    if (url.pathname === '/yt') return handleYouTube(request, url.searchParams.get('id') || '');
     if (!target) return json({ ok: true, service: 'culina-tiktok' }, request, 200, 'public, max-age=60');
     return handleLookup(request, target);
   },

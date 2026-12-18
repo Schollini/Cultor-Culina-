@@ -472,6 +472,24 @@ export function videoMime(file) {
   return 'video/mp4';
 }
 
+// YouTube: Titel, Beschreibung und Länge über den Worker (unter 1 s). null, wenn nicht verfügbar.
+export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
+  if (!id) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${TIKTOK_WORKER}/yt?id=${encodeURIComponent(id)}`, { signal: controller.signal });
+    if (!res.ok) return null;
+    const d = await res.json();
+    if (!d?.ok) return null;
+    return { title: String(d.title || ''), desc: String(d.desc || ''), lengthSeconds: Number(d.lengthSeconds || 0), authorName: String(d.author || '') };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI). Liefert das strukturierte
 // Rezept der Seite (schema.org) oder den bereinigten Seitentext. null, wenn es nicht klappt.
 export async function fetchRecipePage(url, { timeoutMs = 15000 } = {}) {
@@ -697,8 +715,9 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
     }
     onStage?.('yt-video');
     const ctxHint = [meta?.title ? `Videotitel: ${meta.title}` : '', meta?.desc ? `Videobeschreibung:\n${meta.desc.slice(0, 2000)}` : ''].filter(Boolean).join('\n');
+    const fps = meta?.lengthSeconds > 900 ? 0.2 : meta?.lengthSeconds > 300 ? 0.33 : 0.5;
     return structured([
-      { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` }, videoMetadata: { fps: 0.5 } },
+      { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` }, videoMetadata: { fps } },
       { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ctxHint, ...rulesForLang(), 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].filter(Boolean).join('\n') },
     ], { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
   }
