@@ -1,5 +1,5 @@
 // Offline-Fähigkeit: erst das Netz (neue Versionen kommen sofort), sonst der Zwischenspeicher.
-const CACHE = 'culina-0.9.1';
+const CACHE = 'culina-0.9.2';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './css/app.css', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './js/i18n.js', './js/exchange.js', './fonts/bricolage.woff2', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -13,7 +13,9 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith((async () => {
     try {
-      const res = await fetch(e.request);
+      // no-cache: immer beim Server nachfragen (ETag, kostet kaum etwas), nie veraltete Dateien
+      // aus dem Browser-Zwischenspeicher nehmen. Sonst kommen Updates bis zu 10 Minuten zu spät.
+      const res = await fetch(new Request(url.href, { cache: 'no-cache', credentials: 'same-origin' }));
       if (res.ok) { const c = await caches.open(CACHE); c.put(e.request, res.clone()); }
       return res;
     } catch {

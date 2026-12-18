@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.9.2';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -565,6 +565,39 @@ function viewBook(id) {
 }
 
 // ---------- Neues Rezept: Fotos, Video, Link oder Text → KI
+// ---------- Updates: beim Start und beim Zurückkehren in die App nach einer neuen Version schauen
+let lastUpdateCheck = 0;
+async function newWorkerReady(reg) {
+  const sw = reg?.installing || reg?.waiting;
+  if (!sw) return;
+  await new Promise((resolve) => {
+    const done = () => resolve();
+    sw.addEventListener('statechange', () => { if (sw.state === 'activated' || sw.state === 'redundant') done(); });
+    setTimeout(done, 5000);
+  });
+}
+async function checkForUpdate() {
+  if (Date.now() - lastUpdateCheck < 60000) return;
+  lastUpdateCheck = Date.now();
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const latest = (await res.json())?.version;
+    if (!latest || latest === APP_VERSION) return;
+    const reg = await navigator.serviceWorker?.getRegistration?.();
+    await reg?.update?.().catch(() => {});
+    await newWorkerReady(reg);
+    const busy = [...jobs.values()].some((x) => x.status === 'busy');
+    const tried = sessionStorage.getItem('culina.reloadFor') === latest;
+    if (busy || tried || route().page === 'bearbeiten' || document.querySelector('.sheet-wrap.open')) {
+      toast(t('update_ready', { v: latest }), { label: t('update_reload'), run: () => location.reload() }, 12000);
+      return;
+    }
+    sessionStorage.setItem('culina.reloadFor', latest);
+    location.reload();
+  } catch { /* offline: später nochmal */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+
 // Aufträge laufen im Hintergrund weiter: Das X schließt nur die Ansicht, man kann in der App
 // weiter stöbern. Ist ein Rezept fertig, kommt ein Hinweis mit „Ansehen“.
 let job = null; // der Auftrag, der gerade unter #/neu angezeigt wird
@@ -2131,6 +2164,7 @@ importInput.addEventListener('change', async () => {
   try { await loadAll(); } catch (ex) { console.error(ex); }
   render();
   document.getElementById('splash')?.classList.add('gone');
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  setTimeout(checkForUpdate, 2500);
   syncLibraryToLanguage(I18n.getLang(), { silentIfEmpty: true });
 })();
