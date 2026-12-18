@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.8.1';
+export const APP_VERSION = '0.8.2';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -1294,31 +1294,60 @@ function openTextSheet() {
   });
 }
 function openKeySheet(then) {
+  const other = AI.otherKey();
   openSheet(`<h2 class="sheet-title">${esc(t('key_sheet_title'))}</h2>
     <p class="sheet-sub">${t('key_sheet_sub')}</p>
-    <label class="field"><span>${esc(t('key_field'))}</span><input name="k" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(AI.getKey())}"></label>
+    ${other ? `<button class="btn outline block sm" type="button" data-key-take style="margin-bottom:12px">${esc(t('set_key_take'))}</button>` : ''}
+    <label class="field"><span>${esc(t('key_field'))}</span><input name="k" placeholder="AIza…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(AI.getKey())}"></label>
+    <button class="link-btn sm" type="button" data-key-paste style="margin:-6px 0 8px">${esc(t('key_paste_btn'))}</button>
     <p class="form-error" data-err></p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('key_submit'))}</button></div>`, (f) => {
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const k = f.k.value.trim();
-      const err = f.querySelector('[data-err]');
-      if (!k) { err.textContent = t('key_empty_err'); return; }
-      const btn = f.querySelector('[type=submit]');
+    const err = f.querySelector('[data-err]');
+    const btn = f.querySelector('[type=submit]');
+    const verifyAndSave = async (raw) => {
+      const cleaned = AI.cleanKey(raw);
+      if (cleaned) f.k.value = cleaned;
+      err.textContent = '';
+      if (!cleaned) { err.textContent = t('key_empty_err'); return; }
       btn.disabled = true;
       btn.textContent = t('key_checking');
       try {
-        await AI.testKey(k);
-        AI.setKey(k);
+        const { key } = await AI.testKey(cleaned, {
+          onStatus: (n, max) => { btn.textContent = t('key_activating', { n, max }); },
+        });
+        AI.setKey(key);
         closeSheet();
         toast(t('key_saved_toast'));
         render();
         then?.();
+        syncLibraryToLanguage(I18n.getLang(), { silentIfEmpty: true });
       } catch (ex) {
         err.textContent = ex.message;
         btn.disabled = false;
         btn.textContent = t('key_submit');
       }
+    };
+    f.k.addEventListener('paste', () => {
+      setTimeout(() => {
+        const cleaned = AI.cleanKey(f.k.value);
+        if (cleaned && cleaned !== f.k.value) f.k.value = cleaned;
+      }, 0);
+    });
+    f.querySelector('[data-key-paste]')?.addEventListener('click', async () => {
+      err.textContent = '';
+      try {
+        const clip = await navigator.clipboard?.readText?.();
+        const cleaned = AI.cleanKey(clip);
+        if (!cleaned) { err.textContent = t('key_clipboard_empty'); return; }
+        f.k.value = cleaned;
+      } catch {
+        f.k.focus();
+      }
+    });
+    f.querySelector('[data-key-take]')?.addEventListener('click', () => verifyAndSave(other));
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      verifyAndSave(f.k.value);
     });
   });
 }
