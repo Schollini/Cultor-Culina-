@@ -163,6 +163,38 @@ const INGREDIENT = {
   required: ['amount', 'unit', 'name', 'note', 'group'],
 };
 
+const NUTRITION_FIELDS = {
+  kcal: { type: 'integer', description: 'Kalorien (kcal)' },
+  protein: { type: 'number', description: 'Eiweiß in Gramm' },
+  carbs: { type: 'number', description: 'Kohlenhydrate in Gramm' },
+  fat: { type: 'number', description: 'Fett in Gramm' },
+  fiber: { type: 'number', description: 'Ballaststoffe in Gramm' },
+};
+
+const NUTRITION_BLOCK = {
+  type: 'object',
+  properties: NUTRITION_FIELDS,
+  required: ['kcal', 'protein', 'carbs', 'fat', 'fiber'],
+};
+
+const NUTRITION_SCHEMA = {
+  type: 'object',
+  description: 'Ungefähre Nährwerte des fertigen Gerichts pro 100 g und pro Portion',
+  properties: {
+    per100g: NUTRITION_BLOCK,
+    perServing: {
+      type: 'object',
+      properties: {
+        ...NUTRITION_FIELDS,
+        grams: { type: 'integer', description: 'Ungefähres Gewicht einer Portion des fertigen Gerichts in Gramm' },
+      },
+      required: ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'grams'],
+    },
+    note: { type: 'string', description: 'Kurzer Hinweis (max. 1 Satz), falls Mengen geschätzt wurden, sonst leer' },
+  },
+  required: ['per100g', 'perServing', 'note'],
+};
+
 const RECIPE_SCHEMA = {
   type: 'object',
   properties: {
@@ -176,6 +208,7 @@ const RECIPE_SCHEMA = {
     ingredients: { type: 'array', items: INGREDIENT },
     steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Wartezeit oder Garzeit dieses Schritts in Minuten, sonst 0' } }, required: ['text', 'minutes'] } },
     tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Land/Küche, z. B. „italienisch“, „asiatisch“, „vegetarisch“, „Pasta“, „schnell“' },
+    nutrition: NUTRITION_SCHEMA,
     language: { type: 'string', description: 'Sprache der Vorlage als Kürzel' },
     dishPhoto: {
       type: 'object',
@@ -185,15 +218,46 @@ const RECIPE_SCHEMA = {
     },
     problem: { type: 'string', description: 'Was nicht lesbar war oder fehlt, sonst leer' },
   },
-  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'language', 'dishPhoto', 'problem'],
+  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'language', 'dishPhoto', 'problem'],
 };
 
 const RULES = [
   'Schreib alles auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze sie und rechne amerikanische Maße (cups, oz, °F) in Gramm, Milliliter und °C um.',
   'Übernimm Mengen genau so wie angegeben, erfinde keine. Fehlen Mengen, lass amount 0.',
   'Schritte kurz und klar, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne Temperaturen und Zeiten.',
+  'nutrition: Schätze realistische Nährwerte des fertigen Gerichts pro 100 g (per100g) und pro Portion inkl. Portionsgewicht in Gramm (perServing) anhand der Zutaten und Mengen. Fehlen Mengen, nutze typische Mengen und vermerke das kurz in nutrition.note.',
   'Ist kein Rezept zu erkennen, setze isRecipe auf false und beschreib in problem, warum.',
 ];
+
+export function normNutrition(n) {
+  if (!n || typeof n !== 'object') return null;
+  const int0 = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+  const num1 = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v) * 10) / 10) : 0);
+  const p100 = n.per100g || {};
+  const pSrv = n.perServing || {};
+  const per100g = {
+    kcal: int0(p100.kcal),
+    protein: num1(p100.protein),
+    carbs: num1(p100.carbs),
+    fat: num1(p100.fat),
+    fiber: num1(p100.fiber),
+  };
+  const perServing = {
+    kcal: int0(pSrv.kcal),
+    protein: num1(pSrv.protein),
+    carbs: num1(pSrv.carbs),
+    fat: num1(pSrv.fat),
+    fiber: num1(pSrv.fiber),
+    grams: int0(pSrv.grams),
+  };
+  if (per100g.kcal <= 0 && perServing.kcal <= 0) return null;
+  return {
+    per100g,
+    perServing,
+    note: String(n.note ?? '').trim().slice(0, 180),
+    estimatedAt: String(n.estimatedAt || new Date().toISOString()),
+  };
+}
 
 function normRecipe(r) {
   const str = (v) => String(v ?? '').trim();
@@ -214,6 +278,7 @@ function normRecipe(r) {
     ingredients,
     steps,
     tags: (Array.isArray(r?.tags) ? r.tags : []).map(str).filter(Boolean).slice(0, 4),
+    nutrition: normNutrition(r?.nutrition),
     language: str(r?.language).toLowerCase().slice(0, 2),
     dishPhoto: dp && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number) } : null,
     problem: str(r?.problem),
@@ -319,6 +384,35 @@ export async function dishImage(recipe, { timeoutMs = 90000 } = {}) {
       throw new AiError('Bilder malen kann die KI mit dem kostenlosen Schlüssel gerade nicht (Google bietet das meist nur mit Bezahlkonto an). Nimm stattdessen ein eigenes Foto.');
     }
     throw ex;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Nährwerte für ein bestehendes Rezept anhand von Zutaten & Portionen schätzen
+export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
+  const ingrLines = (recipe?.ingredients || [])
+    .map((i) => `- ${[i.amount > 0 ? i.amount : '', i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`)
+    .join('\n');
+  const prompt = [
+    `Schätze die realistischen Nährwerte für das fertig gekochte Gericht „${recipe?.title || 'Rezept'}“.`,
+    recipe?.servings ? `Angegebene Portionen: ${recipe.servings}` : 'Portionen nicht angegeben (gehe von einer üblichen Hauptgerichts-Portion aus).',
+    recipe?.description ? `Beschreibung: ${recipe.description}` : '',
+    ingrLines ? `Zutaten:\n${ingrLines}` : 'Zutatenliste leer – schätze typische Werte für dieses Gericht.',
+    'Berechne per100g (Werte pro 100 g des fertigen Gerichts) und perServing (Werte pro 1 Portion inkl. ungefährem Portionsgewicht grams in g).',
+    'Berücksichtige typische Garverluste / Wasseraufnahme (z. B. gekochte Nudeln oder Reis). Wenn Mengen fehlen, nutze übliche Mengen und vermerke das kurz in note.',
+  ].filter(Boolean).join('\n');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = (model) => call({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: NUTRITION_SCHEMA, temperature: 0.2 },
+  }, controller.signal, model);
+  try {
+    const { data, model } = await withFallback(run, controller.signal);
+    const nutrition = normNutrition(parseJson(textOf(data)));
+    if (!nutrition) throw new AiError('Die KI konnte keine Nährwerte schätzen. Versuch es noch einmal.');
+    return { nutrition, model };
   } finally {
     clearTimeout(timer);
   }

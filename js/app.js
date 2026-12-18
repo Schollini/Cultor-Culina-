@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.4.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -388,7 +388,7 @@ function viewBook(id) {
       <a class="bp-hero" href="#/r/${esc(r.id)}">
         ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
       </a>
-      ${cats.length || cuis.length || r.totalMinutes || r.servings ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${plural(r.servings, 'Portion', 'Portionen')}</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
+      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${plural(r.servings, 'Portion', 'Portionen')}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">ca. ${r.nutrition.per100g.kcal} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
       ${ingrList.length ? `<div class="bp-sec"><h3>Zutaten</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">+ ${r.ingredients.length - ingrList.length} weitere</li>` : ''}</ul></div>` : ''}
@@ -507,6 +507,64 @@ function viewNew() {
 const portions = new Map(); // id → gewählte Portionen (nur für diese Sitzung)
 const doneSteps = new Map(); // id → Set
 const haveIngr = new Map(); // id → Set
+let nutritionMode = '100g';
+
+const fmtMacro = (v) => `${Number(v || 0).toLocaleString('de-DE', { maximumFractionDigits: 1 })} g`;
+
+function nutritionSectionHtml(r) {
+  const n = r?.nutrition;
+  const has100 = (n?.per100g?.kcal || 0) > 0;
+  const hasSrv = (n?.perServing?.kcal || 0) > 0;
+  if (!n || (!has100 && !hasSrv)) {
+    return `<section class="sec">
+      <h2>Nährwerte</h2>
+      <div class="nutr-empty">
+        <p class="muted small">Ungefähre Kalorien und Makros pro 100 g und pro Portion anhand der Zutaten berechnen.</p>
+        <button class="btn outline sm" type="button" data-act="calc-nutrition">${icon.sparkle}Nährwerte mit KI schätzen</button>
+      </div>
+    </section>`;
+  }
+  const mode = (nutritionMode === 'serving' && hasSrv) || !has100 ? 'serving' : '100g';
+  const cur = mode === 'serving' ? n.perServing : n.per100g;
+  const pCal = (cur.protein || 0) * 4;
+  const cCal = (cur.carbs || 0) * 4;
+  const fCal = (cur.fat || 0) * 9;
+  const tot = pCal + cCal + fCal;
+  const pPct = tot ? Math.round((pCal / tot) * 100) : 0;
+  const cPct = tot ? Math.round((cCal / tot) * 100) : 0;
+  const fPct = tot ? Math.max(0, 100 - pPct - cPct) : 0;
+  return `<section class="sec">
+    <div class="sec-head">
+      <h2>Nährwerte</h2>
+      <div class="seg sm" role="group" aria-label="Nährwert-Ansicht">
+        <button type="button" data-act="nutr-mode" data-m="100g" aria-pressed="${mode === '100g'}" ${!has100 ? 'disabled' : ''}>pro 100 g</button>
+        <button type="button" data-act="nutr-mode" data-m="serving" aria-pressed="${mode === 'serving'}" ${!hasSrv ? 'disabled' : ''}>pro Portion</button>
+      </div>
+    </div>
+    <div class="nutr-card">
+      <div class="nutr-top">
+        <strong class="nutr-kcal">ca. ${cur.kcal.toLocaleString('de-DE')} kcal</strong>
+        <span class="nutr-unit">${mode === 'serving' ? `pro Portion${cur.grams ? ` (ca. ${cur.grams} g)` : ''}` : 'pro 100 g'}</span>
+      </div>
+      ${tot > 0 ? `<div class="nutr-bar" aria-hidden="true">
+        <span class="nb-p" style="width:${pPct}%"></span>
+        <span class="nb-c" style="width:${cPct}%"></span>
+        <span class="nb-f" style="width:${fPct}%"></span>
+      </div>` : ''}
+      <div class="nutr-grid">
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-p"></span>Eiweiß</span><b>${esc(fmtMacro(cur.protein))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-c"></span>Kohlenhydrate</span><b>${esc(fmtMacro(cur.carbs))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-f"></span>Fett</span><b>${esc(fmtMacro(cur.fat))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-fb"></span>Ballaststoffe</span><b>${esc(fmtMacro(cur.fiber))}</b></div>
+      </div>
+      <div class="nutr-foot">
+        <span class="muted small">Ungefähre KI-Schätzung${n.note ? ` · ${esc(n.note)}` : ''}</span>
+        <button class="link-btn sm" type="button" data-act="calc-nutrition">${icon.sparkle}Neu berechnen</button>
+      </div>
+    </div>
+  </section>`;
+}
+
 function viewRecipe(id) {
   const r = byId(id);
   if (!r) return `<div class="top-bar"><a class="glass-btn" href="#/" aria-label="Zurück">${icon.back}</a></div><div class="empty"><h2>Rezept nicht gefunden</h2></div>`;
@@ -559,6 +617,8 @@ function viewRecipe(id) {
         <p class="muted small center">Hakst du Zutaten an, die du schon hast, kommen nur die übrigen auf die Liste.</p>
       </section>
 
+      ${nutritionSectionHtml(r)}
+
       <section class="sec">
         <h2>Zubereitung</h2>
         <ol class="steps">${(r.steps || []).map((s, n) => `<li><button type="button" class="step ${done.has(n) ? 'done' : ''}" data-act="step" data-n="${n}" aria-pressed="${done.has(n)}">
@@ -588,6 +648,10 @@ function recipeText(r) {
   for (const i of r.ingredients || []) lines.push(`- ${[fmtAmount(i.amount), i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`);
   lines.push('', 'Zubereitung:');
   (r.steps || []).forEach((s, n) => lines.push(`${n + 1}. ${s.text}`));
+  if (r.nutrition?.per100g?.kcal > 0) {
+    const p = r.nutrition.per100g;
+    lines.push('', `Nährwerte (ca. pro 100 g): ${p.kcal} kcal · Eiweiß ${fmtMacro(p.protein)} · Kohlenhydrate ${fmtMacro(p.carbs)} · Fett ${fmtMacro(p.fat)}`);
+  }
   if (r.source?.url) lines.push('', `Quelle: ${r.source.url}`);
   return lines.join('\n');
 }
@@ -1263,6 +1327,24 @@ document.addEventListener('click', async (e) => {
         await setRecipeImage(r, blob);
         toast('Bild gespeichert');
       } catch (ex) { toast(ex.message, null, 7000); }
+      render();
+      break;
+    }
+    case 'nutr-mode':
+      nutritionMode = el.dataset.m === 'serving' ? 'serving' : '100g';
+      render();
+      break;
+    case 'calc-nutrition': {
+      if (!r) break;
+      if (!AI.hasKey()) { openKeySheet(); break; }
+      el.disabled = true;
+      el.innerHTML = `${icon.sparkle}Wird geschätzt …`;
+      try {
+        const { nutrition } = await AI.estimateNutrition(r);
+        r.nutrition = nutrition;
+        await DB.putRecipe(r);
+        toast('Nährwerte geschätzt');
+      } catch (ex) { toast(ex.message || 'Nährwerte konnten nicht geschätzt werden.', null, 6000); }
       render();
       break;
     }

@@ -397,3 +397,37 @@ textarea { width: 100%; border-radius: 14px; border: 0; padding: 12px 14px; back
 .swatch-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .35); }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--paper), 0 0 0 5.5px var(--ink); transform: scale(1.06); }
+
+/* ---------- Nährwerte */
+.seg.sm button { padding: 5px 11px; font-size: 12.5px; }
+.seg button:disabled { opacity: .4; cursor: default; }
+.link-btn.sm { padding: 4px 0; font-size: 13px; }
+.link-btn.sm svg { width: 15px; height: 15px; }
+.nutr-card {
+  display: grid; gap: 12px; padding: 14px 16px; border-radius: 18px;
+  background: var(--surface); box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+}
+.nutr-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.nutr-kcal { font-size: 24px; line-height: 1.1; font-weight: 750; letter-spacing: -.02em; }
+.nutr-unit { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.nutr-bar { display: flex; gap: 3px; height: 8px; border-radius: 999px; overflow: hidden; background: var(--line); }
+.nutr-bar span { display: block; height: 100%; border-radius: 999px; }
+.nb-p { background: var(--herb); }
+.nb-c { background: #D48A29; }
+.nb-f { background: var(--accent); }
+.nb-fb { background: var(--ink-2); }
+.nutr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 520px) { .nutr-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.nutr-item {
+  display: grid; gap: 2px; padding: 9px 10px; border-radius: 12px;
+  background: var(--paper); box-shadow: inset 0 0 0 1px var(--line);
+}
+.nutr-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.nutr-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.nutr-item b { font-size: 15px; font-weight: 700; }
+.nutr-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; }
+.nutr-empty {
+  display: grid; justify-items: start; gap: 10px; padding: 14px 16px; border-radius: 18px;
+  background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line);
+}
+.nutr-empty p { margin: 0; }
