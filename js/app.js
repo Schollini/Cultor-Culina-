@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.5';
+export const APP_VERSION = '0.9.6';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -833,7 +833,7 @@ async function runJob(token) {
         if (!alive(token)) return;
         // Gerichtsfoto direkt parallel zur KI laden (spart Wartezeit nach der KI-Antwort)
         const coverSrcs = [...(meta?.covers || []), meta?.cover, meta?.images?.[0]].filter(Boolean);
-        if (coverSrcs.length) coverPromise = firstImage(coverSrcs, fetchProxiedImage);
+        if (coverSrcs.length) coverPromise = bestImage(coverSrcs, fetchProxiedImage);
         const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
         if (meta?.isPhoto && meta.images?.length && textLen < 80) {
           j.stage = t('new_busy_tiktok_slides');
@@ -913,11 +913,11 @@ async function runJob(token) {
       if (rec.dishPhoto && Img.usableBox(rec.dishPhoto.box)) candidate = slideOriginals[rec.dishPhoto.page] || null;
       if (!candidate && framePromise) candidate = await framePromise;
       if (!candidate && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
-        candidate = coverBlob || (coverPromise ? await coverPromise : await firstImage([...(meta.covers || []), meta.cover, meta.images?.[0]].filter(Boolean), fetchProxiedImage));
+        candidate = coverBlob || (coverPromise ? await coverPromise : await bestImage([...(meta.covers || []), meta.cover, meta.images?.[0]], fetchProxiedImage));
       }
       // YouTube: HD-Vorschau (1280 px), sonst 640 px, zuletzt 480 px
       if (!candidate && yt) candidate = await firstImage(['maxresdefault', 'sddefault', 'hqdefault'].map((q) => `https://i.ytimg.com/vi/${yt}/${q}.jpg`), fetchBlob, 200);
-      const pick = await safeDishImage(candidate, r.title, { siteImage: res?.pageImage || '', siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
+      const pick = await safeDishImage(candidate, r.title, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
       if (pick) await storeDishImage(r, pick.blob, pick.credit);
     }
     await DB.putRecipe(r);
@@ -973,6 +973,18 @@ async function firstImage(urls, load, minPx = 0) {
   }
   return null;
 }
+// Größtes Bild aus einer Liste (alle parallel laden, Auflösung vergleichen)
+async function bestImage(urls, load) {
+  const list = [...new Set(urls.filter(Boolean))].slice(0, 6);
+  const blobs = await Promise.all(list.map((u) => load(u).catch(() => null)));
+  let best = null;
+  let bestPx = 0;
+  for (const b of blobs) {
+    const px = b ? await imgPx(b) : 0;
+    if (px > bestPx) { best = b; bestPx = px; }
+  }
+  return best;
+}
 // Bild einer Rezeptseite: direkt, sonst über den Worker
 async function fetchAnyImage(url) {
   return (await fetchBlob(url)) || (await fetchProxiedImage(url));
@@ -992,13 +1004,15 @@ async function safeDishImage(candidate, title, { siteImage = '', siteUrl = '' } 
   }
   const cropPx = crop ? await imgPx(crop) : 0;
   if (crop && cropPx >= SHARP_PX) return { blob: crop };
-  if (siteImage) {
-    const b = await fetchAnyImage(siteImage);
+  if (siteImage?.length) {
+    // WordPress-Seiten verlinken oft verkleinerte Varianten (…-600x400.jpg); das Original mitprüfen
+    const urls = [].concat(siteImage).flatMap((u) => [u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|\?))/i, ''), u]);
+    const b = await bestImage(urls, fetchAnyImage);
     const px = b ? await imgPx(b) : 0;
     if (b && px >= 600 && px > cropPx) {
       let host = '';
-      try { host = new URL(siteUrl || siteImage).hostname.replace(/^www\./, ''); } catch { /* leer */ }
-      return { blob: await Img.shrink(b, DISH_MAX, null, DISH_Q), credit: { source: host || 'Rezeptseite', url: siteUrl || siteImage } };
+      try { host = new URL(siteUrl || [].concat(siteImage)[0]).hostname.replace(/^www\./, ''); } catch { /* leer */ }
+      return { blob: await Img.shrink(b, DISH_MAX, null, DISH_Q), credit: { source: host || 'Rezeptseite', url: siteUrl || [].concat(siteImage)[0] } };
     }
   }
   const w = await AI.wikiDishImage([...wiki, title]);
@@ -2020,7 +2034,7 @@ document.addEventListener('click', async (e) => {
         let original = null;
         if (AI.isTikTokUrl(srcUrl)) {
           const m = await AI.fetchTikTokMeta(srcUrl);
-          if (m) original = await firstImage([...(m.covers || []), m.cover, m.images?.[0]].filter(Boolean), fetchProxiedImage);
+          if (m) original = await bestImage([...(m.covers || []), m.cover, m.images?.[0]], fetchProxiedImage);
         } else if (ytId) {
           original = await firstImage(['maxresdefault', 'sddefault', 'hqdefault'].map((q) => `https://i.ytimg.com/vi/${ytId}/${q}.jpg`), fetchBlob, 200);
         }

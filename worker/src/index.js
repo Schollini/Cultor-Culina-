@@ -284,7 +284,8 @@ function findLdRecipe(html) {
   }
   const r = found.find((x) => Array.isArray(x.recipeIngredient) && x.recipeIngredient.length) || found[0];
   if (!r) return null;
-  const img = [].concat(r.image || [])[0];
+  // Rezeptseiten geben oft mehrere Größen an (1:1, 4:3, 16:9); alle mitgeben, die App nimmt das größte
+  const imgs = [].concat(r.image || []).map((x) => (typeof x === 'string' ? x : String(x?.url || x?.contentUrl || ''))).filter((u) => /^https?:\/\//i.test(u)).slice(0, 6);
   return {
     name: plain(r.name),
     description: plain(r.description).slice(0, 600),
@@ -294,7 +295,8 @@ function findLdRecipe(html) {
     totalTime: String(r.totalTime || ''),
     ingredients: [].concat(r.recipeIngredient || []).map(plain).filter(Boolean).slice(0, 80),
     steps: instructionLines(r.recipeInstructions).slice(0, 60),
-    image: typeof img === 'string' ? img : String(img?.url || ''),
+    image: imgs[0] || '',
+    images: imgs,
   };
 }
 

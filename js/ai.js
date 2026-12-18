@@ -742,7 +742,7 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
   const pageText = pageRecipeText(page);
   if (pageText) {
     const fromPage = await recipeFromText(pageText, page.url || url);
-    if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImage: page.recipe?.image || '' };
+    if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImage: page.recipe?.image || '', pageImages: page.recipe?.images || [] };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
