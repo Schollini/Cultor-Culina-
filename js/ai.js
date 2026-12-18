@@ -324,6 +324,7 @@ export async function recipeFromText(text, source = '') {
   ].join('\n') }]);
 }
 
+export const TIKTOK_WORKER = 'https://culina-tiktok.alexschollenberger.workers.dev';
 export const MAX_INLINE_VIDEO_BYTES = 14 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 120 * 1024 * 1024;
 const FILES_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
@@ -336,6 +337,20 @@ export const youTubeId = (url) => {
 };
 
 export const isTikTokUrl = (url) => /https?:\/\/(?:[\w-]+\.)?tiktok\.com\b/i.test(String(url || ''));
+
+// Entfernt lange Tracking-Parameter und wandelt /photo/<id> in /video/<id> um
+export function normalizeTikTokUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '')); } catch { return String(raw || ''); }
+  if (!/(?:^|\.)tiktok\.com$/i.test(u.hostname)) return String(raw || '');
+  const m = u.pathname.match(/^\/(@[^/]+)\/(?:photo|video)\/(\d+)/i);
+  if (m) return `https://www.tiktok.com/${m[1]}/video/${m[2]}`;
+  const m2 = u.pathname.match(/^\/(?:photo|video)\/(\d+)/i);
+  if (m2) return `https://www.tiktok.com/video/${m2[1]}`;
+  return `https://${u.hostname}${u.pathname}`;
+}
+
+export const tiktokImageUrl = (cdnUrl) => (cdnUrl ? `${TIKTOK_WORKER}/img?url=${encodeURIComponent(cdnUrl)}` : '');
 
 // Trennt Link und Begleittext (z. B. beim Teilen aus TikTok „Text + https://vm.tiktok.com/...“)
 export function extractLinkInput(raw) {
@@ -362,21 +377,29 @@ export function videoMime(file) {
   return 'video/mp4';
 }
 
-// Öffentliche TikTok-oEmbed-Daten (ohne Konto, CORS *): liefert Beschreibung, Autor & Vorschaubild
-export async function fetchTikTokMeta(url, { timeoutMs = 6000 } = {}) {
+// TikTok-Beitragsdaten (Foto & Video) über den eigenen kostenlosen Cloudflare Worker auslesen
+export async function fetchTikTokMeta(url, { timeoutMs = 15000 } = {}) {
   if (!isTikTokUrl(url)) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, { signal: controller.signal });
+    const res = await fetch(`${TIKTOK_WORKER}/?url=${encodeURIComponent(url)}`, { signal: controller.signal });
     if (!res.ok) return null;
     const d = await res.json();
+    if (!d?.ok) return null;
+    const images = Array.isArray(d.images) ? d.images.filter((x) => typeof x === 'string' && /^https:\/\//i.test(x)) : [];
+    const cover = String(d.cover || images[0] || '').trim();
     return {
-      title: String(d?.title || '').trim(),
-      authorName: String(d?.author_name || '').trim(),
-      authorUrl: String(d?.author_url || '').trim(),
-      thumbnailUrl: String(d?.thumbnail_url || '').trim(),
-      videoId: String(d?.embed_product_id || '').trim(),
+      desc: String(d.desc || '').trim(),
+      title: String(d.title || '').trim(),
+      authorName: String(d.authorName || '').trim(),
+      authorHandle: String(d.authorHandle || '').trim(),
+      videoId: String(d.videoId || '').trim(),
+      isPhoto: !!d.isPhoto,
+      images,
+      cover,
+      thumbnailUrl: cover,
+      canonicalUrl: String(d.canonicalUrl || normalizeTikTokUrl(url)).trim(),
     };
   } catch {
     return null;
@@ -482,10 +505,19 @@ export async function recipeFromLink(url, { meta = null, extraText = '', timeout
       { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ...RULES, 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].join('\n') },
     ], { timeoutMs });
   }
-  const captionText = [meta?.title, extraText].filter(Boolean).join('\n\n').trim();
-  if (captionText.length >= 60) {
-    const fromTxt = await recipeFromText(captionText, url);
+  const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
+  if (captionText.length >= 40) {
+    const fromTxt = await recipeFromText(captionText, meta?.canonicalUrl || url);
     if (fromTxt.recipe?.isRecipe) return fromTxt;
+  }
+  if (isTikTokUrl(url)) {
+    return {
+      recipe: {
+        isRecipe: false,
+        problem: 'In der Beschreibung dieses TikToks steht kein Rezept (vermutlich wird es nur im Video gesprochen). Tippe unten auf „Gespeichertes Video auswählen“ – dann liest die KI das Rezept direkt aus dem Video.',
+      },
+      model: '',
+    };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

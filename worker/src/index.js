@@ -1,0 +1,221 @@
+// Cloudflare Worker für Cultor Culina: liest öffentliche TikTok-Rezept-Beiträge (Foto & Video)
+// sowie deren Gerichtsfoto mit sauberem CORS aus — 0 € im kostenlosen Cloudflare-Tarif.
+
+const ALLOWED_ORIGINS = [
+  /^https:\/\/schollini\.github\.io$/i,
+  /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i,
+];
+const TIKTOK_HOST = /(?:^|\.)tiktok\.com$/i;
+const IMG_HOST = /(?:^|\.)(?:tiktokcdn(?:-[a-z]+)?\.com|tiktokv\.com|ibyteimg\.com)$/i;
+const MAX_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_IMG_BYTES = 10 * 1024 * 1024;
+
+function corsHeaders(request) {
+  const origin = request.headers.get('Origin') || '';
+  const allow = ALLOWED_ORIGINS.some((re) => re.test(origin)) ? origin : 'https://schollini.github.io';
+  return {
+    'Access-Control-Allow-Origin': allow,
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    Vary: 'Origin',
+  };
+}
+
+function json(data, request, status = 200, cache = 'no-store') {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...corsHeaders(request),
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': cache,
+    },
+  });
+}
+
+function canonicalizeTikTokUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return ''; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+  if (!TIKTOK_HOST.test(u.hostname)) return '';
+  // /@user/photo/12345 oder /@user/video/12345 → immer saubere /video/12345 URL ohne Tracking-Anhang
+  const m = u.pathname.match(/^\/(@[^/]+)\/(?:photo|video)\/(\d+)/i);
+  if (m) return `https://www.tiktok.com/${m[1]}/video/${m[2]}`;
+  const m2 = u.pathname.match(/^\/(?:photo|video)\/(\d+)/i);
+  if (m2) return `https://www.tiktok.com/video/${m2[1]}`;
+  return `https://${u.hostname}${u.pathname}`;
+}
+
+async function readTextBounded(res, maxBytes) {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        chunks.push(value.subarray(0, Math.max(0, value.byteLength - (total - maxBytes))));
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(Math.min(total, maxBytes));
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+}
+
+async function resolveTikTokUrl(raw) {
+  let clean = canonicalizeTikTokUrl(raw);
+  if (!clean) return '';
+  // Kurzlinks (vm.tiktok.com, vt.tiktok.com, /t/...) erst auflösen
+  if (!/\/video\/\d+$/.test(clean)) {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 10000);
+    try {
+      const r = await fetch(clean, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: { 'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8' },
+      });
+      await r.body?.cancel();
+      const finalUrl = canonicalizeTikTokUrl(r.url || clean);
+      if (finalUrl) clean = finalUrl;
+    } catch { /* unverändert probieren */ } finally {
+      clearTimeout(t);
+    }
+  }
+  return clean;
+}
+
+function extractPost(html, canonicalUrl) {
+  const m = html.match(/id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) return null;
+  let data;
+  try { data = JSON.parse(m[1]); } catch { return null; }
+  const scope = data?.['__DEFAULT_SCOPE__'] || {};
+  const item = scope?.['webapp.video-detail']?.itemInfo?.itemStruct;
+  if (!item) return null;
+  const contentDesc = Array.isArray(item.contents)
+    ? item.contents.map((c) => String(c?.desc || '').trim()).filter(Boolean).join('\n')
+    : '';
+  const desc = String(item.desc || contentDesc || '').trim();
+  const title = String(item.imagePost?.title || '').trim();
+  const images = (item.imagePost?.images || [])
+    .map((img) => img?.imageURL?.urlList?.[0] || '')
+    .filter((u) => /^https:\/\//i.test(u))
+    .slice(0, 8);
+  const cover = String(item.video?.originCover || item.video?.cover || images[0] || '').trim();
+  return {
+    ok: true,
+    desc,
+    title,
+    authorName: String(item.author?.nickname || item.author?.uniqueId || '').trim(),
+    authorHandle: String(item.author?.uniqueId || '').trim(),
+    videoId: String(item.id || '').trim(),
+    isPhoto: !!item.imagePost,
+    images,
+    cover,
+    canonicalUrl,
+  };
+}
+
+async function handleLookup(request, rawUrl) {
+  const canonicalUrl = await resolveTikTokUrl(rawUrl);
+  if (!canonicalUrl) return json({ ok: false, error: 'Ungültiger TikTok-Link.' }, request, 400);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(canonicalUrl, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8',
+      },
+    });
+    if (!res.ok) {
+      console.error(JSON.stringify({ event: 'tiktok_lookup_http', status: res.status, canonicalUrl }));
+      return json({ ok: false, error: `TikTok antwortete mit ${res.status}.` }, request, 502);
+    }
+    const html = await readTextBounded(res, MAX_HTML_BYTES);
+    const post = extractPost(html, canonicalUrl);
+    if (!post) {
+      console.log(JSON.stringify({ event: 'tiktok_lookup_empty', canonicalUrl, htmlLen: html.length }));
+      return json({ ok: false, error: 'TikTok hat für diesen Link keine Beitragsdaten geliefert.', canonicalUrl }, request, 404);
+    }
+    console.log(JSON.stringify({
+      event: 'tiktok_lookup_ok',
+      isPhoto: post.isPhoto,
+      descLen: post.desc.length,
+      imgCount: post.images.length,
+    }));
+    return json(post, request, 200, 'public, max-age=300');
+  } catch (ex) {
+    console.error(JSON.stringify({ event: 'tiktok_lookup_err', message: String(ex?.message || ex) }));
+    return json({ ok: false, error: 'TikTok konnte gerade nicht erreicht werden.' }, request, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleImage(request, rawUrl) {
+  let u;
+  try { u = new URL(rawUrl); } catch { return json({ ok: false, error: 'Ungültige Bild-URL.' }, request, 400); }
+  if (u.protocol !== 'https:' || !IMG_HOST.test(u.hostname)) {
+    return json({ ok: false, error: 'Bild-Domain nicht erlaubt.' }, request, 403);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(u.toString(), {
+      signal: controller.signal,
+      headers: { Referer: 'https://www.tiktok.com/' },
+    });
+    const ct = res.headers.get('content-type') || '';
+    const len = Number(res.headers.get('content-length') || 0);
+    if (!res.ok || !ct.startsWith('image/') || len > MAX_IMG_BYTES) {
+      await res.body?.cancel();
+      return json({ ok: false, error: 'Bild nicht verfügbar.' }, request, 502);
+    }
+    return new Response(res.body, {
+      status: 200,
+      headers: {
+        ...corsHeaders(request),
+        'Content-Type': ct,
+        'Cache-Control': 'public, max-age=3600',
+      },
+    });
+  } catch {
+    return json({ ok: false, error: 'Bild konnte nicht geladen werden.' }, request, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export default {
+  async fetch(request) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders(request) });
+    }
+    if (request.method !== 'GET') {
+      return json({ ok: false, error: 'Nur GET erlaubt.' }, request, 405);
+    }
+    const url = new URL(request.url);
+    const target = url.searchParams.get('url') || '';
+    if (url.pathname === '/img') return handleImage(request, target);
+    if (!target) return json({ ok: true, service: 'culina-tiktok' }, request, 200, 'public, max-age=60');
+    return handleLookup(request, target);
+  },
+};

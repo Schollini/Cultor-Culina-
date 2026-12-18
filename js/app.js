@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 
-export const APP_VERSION = '0.5.1';
+export const APP_VERSION = '0.6.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -444,6 +444,7 @@ async function runJob(token) {
     let pages = [];
     let meta = null;
     let framePromise = null;
+    let coverBlob = null;
     if (j.kind === 'photo') {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 1600)));
       res = await AI.recipeFromPhotos(pages);
@@ -454,14 +455,29 @@ async function runJob(token) {
       });
     } else if (j.kind === 'link') {
       if (AI.isTikTokUrl(j.link)) {
-        j.stage = 'TikTok-Infos werden geladen …';
+        j.stage = 'TikTok-Rezept wird geladen …';
         render();
         meta = await AI.fetchTikTokMeta(j.link);
         if (job?.token !== token) return;
-        j.stage = 'Die KI liest das TikTok-Rezept …';
-        render();
+        const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
+        if (meta?.isPhoto && meta.images?.length && textLen < 80) {
+          j.stage = 'TikTok-Bilder werden gelesen …';
+          render();
+          const slideBlobs = (await Promise.all(meta.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
+          if (slideBlobs.length) {
+            pages = await Promise.all(slideBlobs.map((b) => Img.shrink(b, 1600)));
+            coverBlob = pages[0];
+            res = await AI.recipeFromPhotos(pages);
+          }
+        }
+        if (!res) {
+          j.stage = 'Die KI übersetzt & baut dein Rezept …';
+          render();
+          res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
+        }
+      } else {
+        res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
       }
-      res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
     } else {
       res = await AI.recipeFromText(j.text, j.source || '');
     }
@@ -473,7 +489,8 @@ async function runJob(token) {
       render();
       return;
     }
-    const r = { id: uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: j.link || '', pageIds: [] }, isNew: true };
+    const cleanSourceUrl = meta?.canonicalUrl || j.link || '';
+    const r = { id: uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [] }, isNew: true };
     delete r.isRecipe;
     delete r.dishPhoto;
     // Seitenfotos als Quelle behalten, Bild des Gerichts ausschneiden
@@ -483,7 +500,8 @@ async function runJob(token) {
       r.source.pageIds.push(pid);
     }
     if (rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
-      const blob = await Img.shrink(j.files[rec.dishPhoto.page], 1400, rec.dishPhoto.box);
+      const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
+      const blob = await Img.shrink(srcBlob, 1400, rec.dishPhoto.box);
       r.imageId = `${r.id}-img`;
       await DB.putPhoto(r.imageId, blob);
       photos.set(r.imageId, blob);
@@ -496,9 +514,17 @@ async function runJob(token) {
         photos.set(r.imageId, frame);
       }
     }
+    if (!r.imageId && (coverBlob || meta?.cover || meta?.images?.[0])) {
+      const imgBlob = coverBlob || await fetchProxiedImage(meta.cover || meta.images[0]);
+      if (imgBlob) {
+        const small = await Img.shrink(imgBlob, 1400);
+        r.imageId = `${r.id}-img`;
+        await DB.putPhoto(r.imageId, small);
+        photos.set(r.imageId, small);
+      }
+    }
     const yt = j.kind === 'link' ? AI.youTubeId(j.link) : '';
     if (!r.imageId && yt) r.imageUrl = `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`;
-    if (!r.imageId && !r.imageUrl && meta?.thumbnailUrl) r.imageUrl = meta.thumbnailUrl;
     await DB.putRecipe(r);
     await loadAll();
     clearJobMedia(j);
@@ -509,6 +535,18 @@ async function runJob(token) {
     j.status = 'error';
     j.error = ex.message || 'Unbekannter Fehler';
     render();
+  }
+}
+
+async function fetchProxiedImage(cdnUrl) {
+  const u = AI.tiktokImageUrl(cdnUrl);
+  if (!u) return null;
+  try {
+    const res = await fetch(u);
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
   }
 }
 
