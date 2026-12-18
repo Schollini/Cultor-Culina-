@@ -54,3 +54,44 @@ export function forget(id) {
 
 export const toDataUrl = (blob) => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
 export const fromDataUrl = async (d) => (await fetch(d)).blob();
+
+// Ein Bild vom fertigen Gericht aus dem Video ziehen (standardmäßig nahe Ende, meist Bestshot)
+export function videoFrame(blob, ratio = 0.82, max = 1400, q = 0.85) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const v = document.createElement('video');
+    let done = false;
+    const finish = (res) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { v.removeAttribute('src'); v.load(); } catch { /* egal */ }
+      URL.revokeObjectURL(url);
+      resolve(res);
+    };
+    const timer = setTimeout(() => finish(null), 8000);
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'metadata';
+    v.onerror = () => finish(null);
+    v.onloadedmetadata = () => {
+      const dur = v.duration;
+      const target = Number.isFinite(dur) && dur > 1 ? Math.min(dur - 0.15, Math.max(0.5, dur * ratio)) : 0.2;
+      try { v.currentTime = target; } catch { finish(null); }
+    };
+    v.onseeked = async () => {
+      try {
+        const W = v.videoWidth;
+        const H = v.videoHeight;
+        if (!W || !H) { finish(null); return; }
+        const k = Math.min(1, max / Math.max(W, H));
+        const c = document.createElement('canvas');
+        c.width = Math.round(W * k);
+        c.height = Math.round(H * k);
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        finish(await toBlob(c, q));
+      } catch { finish(null); }
+    };
+    v.src = url;
+  });
+}

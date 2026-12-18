@@ -323,15 +323,157 @@ export async function recipeFromText(text, source = '') {
   ].join('\n') }]);
 }
 
+export const MAX_INLINE_VIDEO_BYTES = 14 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 120 * 1024 * 1024;
+const FILES_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
+const UPLOAD_URL = 'https://generativelanguage.googleapis.com/upload/v1beta/files?uploadType=multipart';
+const GEMINI_VIDEO_MIMES = new Set(['video/mp4', 'video/mpeg', 'video/mov', 'video/avi', 'video/x-flv', 'video/mpg', 'video/webm', 'video/wmv', 'video/3gpp']);
+
 export const youTubeId = (url) => {
   const m = String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/i);
   return m ? m[1] : '';
 };
 
+export const isTikTokUrl = (url) => /https?:\/\/(?:[\w-]+\.)?tiktok\.com\b/i.test(String(url || ''));
+
+// Trennt Link und Begleittext (z. B. beim Teilen aus TikTok „Text + https://vm.tiktok.com/...“)
+export function extractLinkInput(raw) {
+  const s = String(raw ?? '').trim();
+  const m = s.match(/https?:\/\/[^\s<>"']+/i);
+  if (!m) return { url: '', extraText: s };
+  const rawUrl = m[0];
+  const url = rawUrl.replace(/[.,;!?)}\]]+$/, '');
+  const extraText = `${s.slice(0, m.index)} ${s.slice(m.index + rawUrl.length)}`.replace(/\s+/g, ' ').trim();
+  return { url, extraText };
+}
+
+// iPhone liefert oft „video/quicktime“ — Gemini erwartet jedoch „video/mov“
+export function videoMime(file) {
+  const t = String(file?.type || '').toLowerCase().split(';')[0].trim();
+  const n = String(file?.name || '').toLowerCase();
+  if (t === 'video/quicktime' || /\.mov$/i.test(n)) return 'video/mov';
+  if (GEMINI_VIDEO_MIMES.has(t)) return t;
+  if (/\.(mp4|m4v)$/i.test(n)) return 'video/mp4';
+  if (/\.webm$/i.test(n)) return 'video/webm';
+  if (/\.3gp$/i.test(n)) return 'video/3gpp';
+  if (/\.avi$/i.test(n)) return 'video/avi';
+  if (/\.mpe?g$/i.test(n)) return 'video/mpeg';
+  return 'video/mp4';
+}
+
+// Öffentliche TikTok-oEmbed-Daten (ohne Konto, CORS *): liefert Beschreibung, Autor & Vorschaubild
+export async function fetchTikTokMeta(url, { timeoutMs = 6000 } = {}) {
+  if (!isTikTokUrl(url)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, { signal: controller.signal });
+    if (!res.ok) return null;
+    const d = await res.json();
+    return {
+      title: String(d?.title || '').trim(),
+      authorName: String(d?.author_name || '').trim(),
+      authorUrl: String(d?.author_url || '').trim(),
+      thumbnailUrl: String(d?.thumbnail_url || '').trim(),
+      videoId: String(d?.embed_product_id || '').trim(),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function uploadVideoFile(file, mime, signal, key = getKey()) {
+  const boundary = `culina_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+  const meta = JSON.stringify({ file: { display_name: String(file?.name || 'recipe-video').slice(0, 80) } });
+  const pre = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`;
+  const post = `\r\n--${boundary}--\r\n`;
+  const body = new Blob([pre, file, post], { type: `multipart/related; boundary=${boundary}` });
+  let res;
+  try {
+    res = await fetch(UPLOAD_URL, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': key, 'Content-Type': `multipart/related; boundary=${boundary}` },
+      body,
+      signal,
+    });
+  } catch (ex) {
+    if (ex.name === 'AbortError') throw new AiError('Der Video-Upload hat zu lange gebraucht. Versuch ein kürzeres Video.');
+    throw new AiError('Video konnte nicht hochgeladen werden. Prüf deine Internetverbindung.');
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* leer */ }
+  if (!res.ok) throw new AiError(explainError(res.status, data?.error?.message || '', 'Video-Upload'));
+  const f = data?.file || data;
+  if (!f?.uri || !f?.name) throw new AiError('Gemini hat das Video nicht angenommen. Versuch es noch einmal.');
+  return f;
+}
+
+async function waitFileActive(name, signal, key = getKey()) {
+  const path = String(name).startsWith('files/') ? name : `files/${name}`;
+  for (let i = 0; i < 45; i += 1) {
+    const res = await fetch(`${FILES_BASE}${path}`, { headers: { 'x-goog-api-key': key }, signal });
+    if (!res.ok) throw new AiError('Das Video konnte bei Gemini nicht geprüft werden.');
+    const d = await res.json();
+    const state = d?.state || d?.file?.state;
+    if (state === 'ACTIVE') return d?.file || d;
+    if (state === 'FAILED') throw new AiError('Gemini konnte dieses Videoformat nicht verarbeiten.');
+    await sleep(2000, signal);
+  }
+  throw new AiError('Die Videoverarbeitung bei Gemini hat zu lange gedauert.');
+}
+
+async function deleteUploadedFile(name, key = getKey()) {
+  if (!name) return;
+  const path = String(name).startsWith('files/') ? name : `files/${name}`;
+  try { await fetch(`${FILES_BASE}${path}`, { method: 'DELETE', headers: { 'x-goog-api-key': key } }); } catch { /* egal */ }
+}
+
+// Hochgeladenes Koch-Video (z. B. gespeichertes TikTok / Reel): Bild + Sprache + eingeblendeter Text
+export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000 } = {}) {
+  if (!getKey()) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du trägst ihn unter Einstellungen ein.');
+  if (!file) throw new AiError('Keine Videodatei gewählt.');
+  if (file.size > MAX_VIDEO_BYTES) throw new AiError('Das Video ist größer als 120 MB. Bitte wähle ein kürzeres Video.');
+  const mime = videoMime(file);
+  const prompt = [
+    'Das ist ein Koch-Video (z. B. TikTok oder Reel). Schau dir das gesamte Video aufmerksam an und hör zu.',
+    'Lies alle eingeblendeten Texte/Untertitel, erfasste Zutaten im Bild und gesprochene Anweisungen aus, und mach daraus ein vollständiges Rezept zum Nachkochen.',
+    ...RULES,
+    'Fehlen genaue Mengen im Video, schätze realistische Mengen passend zum Gezeigten und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
+  ].join('\n');
+
+  if (file.size <= MAX_INLINE_VIDEO_BYTES) {
+    onStage?.('Die KI schaut sich das Koch-Video an …');
+    const data = await blobToBase64(file);
+    return structured([{ inline_data: { mime_type: mime, data } }, { text: prompt }], { timeoutMs });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let uploadedName = '';
+  try {
+    onStage?.('Video wird an Gemini hochgeladen …');
+    const uploaded = await uploadVideoFile(file, mime, controller.signal);
+    uploadedName = uploaded.name;
+    if (uploaded.state !== 'ACTIVE') {
+      onStage?.('Video wird vorbereitet …');
+      await waitFileActive(uploaded.name, controller.signal);
+    }
+    onStage?.('Die KI schaut sich das Koch-Video an …');
+    return await structured([
+      { file_data: { mime_type: uploaded.mimeType || mime, file_uri: uploaded.uri } },
+      { text: prompt },
+    ], { timeoutMs });
+  } finally {
+    clearTimeout(timer);
+    deleteUploadedFile(uploadedName);
+  }
+}
+
 // Video- oder Webseiten-Link. YouTube sieht sich Gemini direkt an; andere Seiten (TikTok, Instagram,
-// Rezeptseiten) liest Gemini über das Werkzeug „URL-Kontext“. Werkzeug und JSON-Schema gehen nicht
-// zusammen, darum hier JSON im Text verlangen.
-export async function recipeFromLink(url, { timeoutMs = 180000 } = {}) {
+// Rezeptseiten) liest Gemini über URL-Kontext + Google-Suche und bekannte oEmbed-Metadaten.
+export async function recipeFromLink(url, { meta = null, extraText = '', timeoutMs = 180000 } = {}) {
   const yt = youTubeId(url);
   if (yt) {
     return structured([
@@ -341,21 +483,54 @@ export async function recipeFromLink(url, { timeoutMs = 180000 } = {}) {
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const metaLines = [
+    meta?.title ? `Videotitel / Beschreibung laut TikTok: ${meta.title}` : '',
+    meta?.authorName ? `Kanal / Ersteller: ${meta.authorName}` : '',
+    meta?.videoId ? `Video-ID: ${meta.videoId}` : '',
+    extraText ? `Mitgesendeter Text: ${extraText}` : '',
+  ].filter(Boolean);
   const prompt = [
     `Öffne diesen Link: ${url}`,
-    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Mach aus Beschreibung, Untertiteln und Seiteninhalt ein Rezept zum Nachkochen.',
+    ...metaLines,
+    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus; falls die Seite direkt blockiert, nutze die Google-Suche mit Ersteller, Titel/Stichworten oder URL, um das dazugehörige Rezept zu finden.',
+    'Wichtig: Erfinde KEIN fremdes Rezept, wenn weder die Seite noch die Beschreibung oder Suche konkrete Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Lade stattdessen das gespeicherte Video hoch oder füge die Beschreibung ein.“',
     ...RULES,
-    'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). Kannst du den Link nicht öffnen, setze isRecipe auf false und schreib in problem „Link nicht lesbar“.',
+    'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
   ].join('\n');
-  const run = (model) => call({
+  const runWithTools = (tools) => withFallback((model) => call({
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    tools: [{ url_context: {} }],
+    tools,
     generationConfig: { temperature: 0.2 },
-  }, controller.signal, model);
+  }, controller.signal, model), controller.signal);
+
+  const fallbackText = [meta?.title, extraText].filter(Boolean).join('\n\n').trim();
   try {
-    const { data, model } = await withFallback(run, controller.signal);
-    return { recipe: normRecipe(parseJson(textOf(data))), model };
+    let out;
+    try {
+      out = await runWithTools([{ url_context: {} }, { google_search: {} }]);
+    } catch (ex) {
+      if (ex instanceof AiError && ex.status === 400) {
+        out = await runWithTools([{ url_context: {} }]);
+      } else {
+        throw ex;
+      }
+    }
+    const parsed = normRecipe(parseJson(textOf(out.data)));
+    if (parsed.isRecipe) return { recipe: parsed, model: out.model };
+    if (fallbackText.length >= 80) {
+      const fromTxt = await recipeFromText(fallbackText, url);
+      if (fromTxt.recipe?.isRecipe) return fromTxt;
+    }
+    return { recipe: parsed, model: out.model };
+  } catch (ex) {
+    if (fallbackText.length >= 80) {
+      try {
+        const fromTxt = await recipeFromText(fallbackText, url);
+        if (fromTxt.recipe?.isRecipe) return fromTxt;
+      } catch { /* ursprünglichen Fehler weitergeben */ }
+    }
+    throw ex;
   } finally {
     clearTimeout(timer);
   }

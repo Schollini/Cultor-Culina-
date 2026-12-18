@@ -6,9 +6,10 @@ import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
+const videoInput = document.getElementById('video-input');
 const ownInput = document.getElementById('own-input');
 const importInput = document.getElementById('import-input');
 
@@ -163,6 +164,7 @@ function viewHome() {
         <div class="btn-col">
           <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}Kochbuchseite fotografieren</button>
           <button class="btn outline block" type="button" data-act="add-link">${icon.link}Video- oder Rezept-Link einfügen</button>
+          <button class="btn outline block" type="button" data-act="add-video">${icon.video}TikTok- / Koch-Video auswählen</button>
           <button class="link-btn" type="button" data-act="add-text">${icon.text}Rezepttext einfügen</button>
         </div>
       </div>`;
@@ -413,12 +415,25 @@ function viewBook(id) {
     </div>` : ''}`;
 }
 
-// ---------- Neues Rezept: Fotos, Link oder Text → KI
-let job = null; // { kind, files[], urls[], link, text, status, error, token }
+// ---------- Neues Rezept: Fotos, Video, Link oder Text → KI
+let job = null; // { kind, files[], urls[], file, videoUrl, link, extraText, text, status, stage, error, token }
+function clearJobMedia(j) {
+  j?.urls?.forEach((u) => URL.revokeObjectURL(u));
+  if (j?.videoUrl) URL.revokeObjectURL(j.videoUrl);
+}
 function startJob(kind, payload) {
   if (!AI.hasKey()) { openKeySheet(() => startJob(kind, payload)); return; }
-  job?.urls?.forEach((u) => URL.revokeObjectURL(u));
-  job = { kind, ...payload, status: 'busy', error: '', token: uuid(), urls: (payload.files || []).map((f) => URL.createObjectURL(f)) };
+  clearJobMedia(job);
+  job = {
+    kind,
+    ...payload,
+    status: 'busy',
+    stage: '',
+    error: '',
+    token: uuid(),
+    urls: (payload.files || []).map((f) => URL.createObjectURL(f)),
+    videoUrl: payload.file ? URL.createObjectURL(payload.file) : '',
+  };
   if (route().page === 'neu') render(); else location.hash = '#/neu';
   runJob(job.token);
 }
@@ -427,11 +442,29 @@ async function runJob(token) {
   try {
     let res;
     let pages = [];
+    let meta = null;
+    let framePromise = null;
     if (j.kind === 'photo') {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 1600)));
       res = await AI.recipeFromPhotos(pages);
-    } else if (j.kind === 'link') res = await AI.recipeFromLink(j.link);
-    else res = await AI.recipeFromText(j.text, j.source || '');
+    } else if (j.kind === 'video') {
+      framePromise = Img.videoFrame(j.file);
+      res = await AI.recipeFromVideo(j.file, {
+        onStage: (s) => { if (job?.token === token) { j.stage = s; render(); } },
+      });
+    } else if (j.kind === 'link') {
+      if (AI.isTikTokUrl(j.link)) {
+        j.stage = 'TikTok-Infos werden geladen …';
+        render();
+        meta = await AI.fetchTikTokMeta(j.link);
+        if (job?.token !== token) return;
+        j.stage = 'Die KI liest das TikTok-Rezept …';
+        render();
+      }
+      res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
+    } else {
+      res = await AI.recipeFromText(j.text, j.source || '');
+    }
     if (job?.token !== token) return;
     const rec = res.recipe;
     if (!rec.isRecipe) {
@@ -455,12 +488,20 @@ async function runJob(token) {
       await DB.putPhoto(r.imageId, blob);
       photos.set(r.imageId, blob);
     }
+    if (!r.imageId && framePromise) {
+      const frame = await framePromise;
+      if (frame) {
+        r.imageId = `${r.id}-img`;
+        await DB.putPhoto(r.imageId, frame);
+        photos.set(r.imageId, frame);
+      }
+    }
     const yt = j.kind === 'link' ? AI.youTubeId(j.link) : '';
     if (!r.imageId && yt) r.imageUrl = `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`;
-    if (!r.imageId && !r.imageUrl && j.kind === 'link') r.imageUrl = await linkThumb(j.link);
+    if (!r.imageId && !r.imageUrl && meta?.thumbnailUrl) r.imageUrl = meta.thumbnailUrl;
     await DB.putRecipe(r);
     await loadAll();
-    j.urls?.forEach((u) => URL.revokeObjectURL(u));
+    clearJobMedia(j);
     job = null;
     location.hash = `#/r/${r.id}`;
   } catch (ex) {
@@ -470,14 +511,6 @@ async function runJob(token) {
     render();
   }
 }
-// Vorschaubild über oEmbed (TikTok erlaubt das ohne Konto); klappt es nicht, eben ohne Bild
-async function linkThumb(url) {
-  if (!/tiktok\.com/i.test(url)) return '';
-  try {
-    const res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`);
-    return res.ok ? ((await res.json()).thumbnail_url || '') : '';
-  } catch { return ''; }
-}
 
 function viewNew() {
   const j = job;
@@ -485,21 +518,38 @@ function viewNew() {
   document.title = 'Neues Rezept · Cultor Culina';
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="job-cancel" aria-label="Abbrechen">${icon.close}</button></div>`;
   const what = j.kind === 'photo' ? `<div class="pages">${j.urls.map((u) => `<img src="${esc(u)}" alt="">`).join('')}</div>`
+    : j.kind === 'video' && j.videoUrl ? `<video class="video-preview" src="${esc(j.videoUrl)}" muted playsinline controls></video>`
     : j.kind === 'link' ? `<p class="link-box">${icon.link}<span>${esc(j.link)}</span></p>` : '';
   if (j.status === 'busy') {
+    const busyTitle = j.stage
+      || (j.kind === 'video' ? 'Die KI schaut sich das Koch-Video an …'
+      : j.kind === 'link' ? (AI.youTubeId(j.link) ? 'Die KI schaut sich das Video an …' : 'Die KI liest den Link …')
+      : 'Das Rezept wird gelesen …');
+    const busySub = j.kind === 'video'
+      ? 'Das Video wird komplett angesehen und angehört (Zutaten, Text & Sprache). Das dauert ca. 20–60 Sekunden.'
+      : j.kind === 'link' ? 'Das kann bei Videos bis zu einer Minute dauern.' : 'Das dauert ein paar Sekunden.';
     return `${top}${what}<div class="status busy"><span class="spinner" aria-hidden="true"></span>
-      <h1>${j.kind === 'link' ? (AI.youTubeId(j.link) ? 'Die KI schaut sich das Video an …' : 'Die KI liest den Link …') : 'Das Rezept wird gelesen …'}</h1>
-      <p>${j.kind === 'link' ? 'Das kann bei Videos bis zu einer Minute dauern.' : 'Das dauert ein paar Sekunden.'}</p></div>`;
+      <h1>${esc(busyTitle)}</h1>
+      <p>${busySub}</p></div>`;
   }
-  const linkHelp = j.kind === 'link' ? `<form class="paste" data-form="paste">
-      <p>Manche Seiten (vor allem TikTok und Instagram) lassen die KI nicht hinein. Dann kopier die Beschreibung des Videos und füg sie hier ein:</p>
+  const videoTip = j.kind === 'link' ? `<div class="tiktok-tip">
+      ${icon.video}
+      <div>
+        <b>TikTok- oder Reel-Video direkt hochladen (klappt immer)</b>
+        <p>In TikTok auf <em>Teilen → Video speichern</em> tippen und die Datei hier wählen – dann sieht und hört die KI jedes Detail direkt.</p>
+        <button class="btn primary block sm" type="button" data-act="add-video">${icon.video}Gespeichertes Video auswählen</button>
+      </div>
+    </div>` : '';
+  const linkHelp = j.kind === 'link' ? `${videoTip}<form class="paste" data-form="paste">
+      <p>Oder die Videobeschreibung / Zutatenliste aus TikTok bzw. Instagram hier einfügen:</p>
       <textarea name="t" rows="6" placeholder="Beschreibung oder Untertitel einfügen"></textarea>
-      <button class="btn primary block" type="submit">${icon.sparkle}Daraus ein Rezept machen</button></form>` : '';
+      <button class="btn outline block" type="submit">${icon.sparkle}Daraus ein Rezept machen</button></form>` : '';
   return `${top}${what}<div class="status"><h1>${j.status === 'none' ? 'Kein Rezept gefunden' : 'Das hat nicht geklappt'}</h1><p>${esc(j.error)}</p></div>
     ${linkHelp}
     <div class="btn-col">
       <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">Nochmal versuchen</button>
       ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}Neues Foto</button>` : ''}
+      ${j.kind === 'video' ? `<button class="btn outline block" type="button" data-act="add-video">${icon.video}Anderes Video wählen</button>` : ''}
     </div>`;
 }
 
@@ -593,7 +643,7 @@ function viewRecipe(id) {
         <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="Bearbeiten">${icon.edit}</a></div>
     </div>
     <article class="recipe">
-      ${r.isNew ? `<p class="new-note">${icon.sparkle}<span>Neu aus ${src.kind === 'photo' ? 'deinem Foto' : src.kind === 'link' ? 'dem Link' : 'dem Text'}. Schau kurz drüber, ob alles stimmt.</span><button class="link-btn" type="button" data-act="seen">Passt</button></p>` : ''}
+      ${r.isNew ? `<p class="new-note">${icon.sparkle}<span>Neu aus ${src.kind === 'photo' ? 'deinem Foto' : src.kind === 'video' ? 'deinem Video' : src.kind === 'link' ? 'dem Link' : 'dem Text'}. Schau kurz drüber, ob alles stimmt.</span><button class="link-btn" type="button" data-act="seen">Passt</button></p>` : ''}
       <h1 class="r-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((t) => `<span class="chip soft">${esc(t)}</span>`).join('')}</div>` : ''}
@@ -840,32 +890,46 @@ function openAddSheet() {
   openSheet(`<h2 class="sheet-title">Neues Rezept</h2>
     <div class="btn-col">
       <button class="btn primary block" type="button" data-pick="photo">${icon.camera}Kochbuchseite fotografieren</button>
+      <button class="btn outline block" type="button" data-pick="video">${icon.video}TikTok- / Koch-Video wählen</button>
       <button class="btn outline block" type="button" data-pick="link">${icon.link}Video- oder Rezept-Link</button>
       <button class="btn outline block" type="button" data-pick="text">${icon.text}Rezepttext einfügen</button>
     </div>`, (f) => f.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
     closeSheet();
-    ({ photo: pickPhotos, link: openLinkSheet, text: openTextSheet })[b.dataset.pick]();
+    ({ photo: pickPhotos, video: pickVideo, link: openLinkSheet, text: openTextSheet })[b.dataset.pick]();
   }));
 }
 function pickPhotos() {
   if (!AI.hasKey()) { openKeySheet(pickPhotos); return; }
   photoInput.click();
 }
+function pickVideo() {
+  if (!AI.hasKey()) { openKeySheet(pickVideo); return; }
+  videoInput.click();
+}
 function openLinkSheet() {
   openSheet(`<h2 class="sheet-title">Link einfügen</h2>
-    <p class="sheet-sub">YouTube (auch Shorts), TikTok, Instagram oder eine Rezeptseite. YouTube-Videos schaut sich die KI selbst an.</p>
-    <label class="field"><span>Link</span><input name="u" type="url" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
+    <p class="sheet-sub">YouTube (auch Shorts), TikTok, Instagram oder eine Rezeptseite. Du kannst auch den geteilten Text samt Link direkt einfügen.</p>
+    <label class="field"><span>Link oder geteilter Text</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
+    <div class="tiktok-tip compact">
+      ${icon.video}
+      <div>
+        <b>Tipp für TikTok ohne Rezept-Text:</b>
+        <p>In TikTok <em>Teilen → Video speichern</em> wählen und direkt das Video hochladen – die KI sieht &amp; hört alles im Video.</p>
+        <button class="link-btn sm" type="button" data-pick-video>${icon.video}Stattdessen Video aus Fotos wählen</button>
+      </div>
+    </div>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Rezept machen</button></div>`, (f) => {
-    navigator.clipboard?.readText?.().then((t) => { if (/^https?:\/\//.test(t || '') && !f.u.value) f.u.value = t.trim(); }).catch(() => {});
+    navigator.clipboard?.readText?.().then((t) => { if (/https?:\/\/\S+/.test(t || '') && !f.u.value) f.u.value = t.trim(); }).catch(() => {});
     f.u.focus();
+    f.querySelector('[data-pick-video]')?.addEventListener('click', () => { closeSheet(); pickVideo(); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const u = f.u.value.trim();
-      if (!/^https?:\/\/\S+$/i.test(u)) return;
+      const parsed = AI.extractLinkInput(f.u.value);
+      if (!parsed.url) { toast('Bitte einen gültigen Link einfügen.'); return; }
       closeSheet();
-      startJob('link', { link: u });
+      startJob('link', { link: parsed.url, extraText: parsed.extraText });
     });
   });
 }
@@ -1291,10 +1355,11 @@ document.addEventListener('click', async (e) => {
     }
     case 'book-flip': flipBook(el.dataset.id, Number(el.dataset.d) || 0); break;
     case 'add-photo': pickPhotos(); break;
+    case 'add-video': pickVideo(); break;
     case 'add-link': openLinkSheet(); break;
     case 'add-text': openTextSheet(); break;
-    case 'job-cancel': job = null; location.hash = '#/'; break;
-    case 'job-retry': if (job) startJob(job.kind, { files: job.files, link: job.link, text: job.text, source: job.source }); break;
+    case 'job-cancel': clearJobMedia(job); job = null; location.hash = '#/'; break;
+    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source }); break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': if (r) { portions.set(r.id, Math.max(1, (portions.get(r.id) || r.servings) + Number(el.dataset.d))); render(); } break;
     case 'have': case 'step': {
@@ -1397,6 +1462,11 @@ photoInput.addEventListener('change', () => {
   const files = [...(photoInput.files || [])].slice(0, 4);
   photoInput.value = '';
   if (files.length) startJob('photo', { files });
+});
+videoInput.addEventListener('change', () => {
+  const file = videoInput.files?.[0];
+  videoInput.value = '';
+  if (file) startJob('video', { file, link: job?.kind === 'link' ? job.link : '' });
 });
 ownInput.addEventListener('change', async () => {
   const file = ownInput.files?.[0];
