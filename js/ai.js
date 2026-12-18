@@ -70,7 +70,8 @@ async function call(body, signal, model = getModel(), key = getKey()) {
 function explainError(status, msg, model) {
   const m = msg.toLowerCase();
   if (m.includes('api key not valid') || m.includes('api_key_invalid') || status === 401) return 'Der Gemini-Schlüssel ist ungültig. Prüf ihn in den Einstellungen.';
-  if (status === 429) return 'Das kostenlose Kontingent ist gerade aufgebraucht. Versuch es in ein paar Minuten wieder oder wähl in den Einstellungen ein anderes Modell.';
+  if (status === 429 && /\blimit:\s*0\b/i.test(msg)) return 'Dieses Modell oder Werkzeug ist im kostenlosen Gemini-Tarif gerade nicht freigeschaltet. Wähl in den Einstellungen ein anderes Modell (z. B. Gemini 3.5 Flash-Lite).';
+  if (status === 429) return 'Das kostenlose Kontingent ist gerade kurz pausiert oder aufgebraucht. Versuch es in einer Minute nochmal oder wähl in den Einstellungen ein anderes Modell.';
   if (status === 404) return `Das Modell „${model}“ ist nicht verfügbar. Wähl in den Einstellungen ein anderes Modell.`;
   if (status === 403 && m.includes('location')) return 'Die KI ist von deinem Standort aus gerade nicht erreichbar.';
   if (status === 403) return 'Der Gemini-Schlüssel hat keine Berechtigung. Erstell unter aistudio.google.com einen neuen Schlüssel.';
@@ -471,8 +472,8 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
   }
 }
 
-// Video- oder Webseiten-Link. YouTube sieht sich Gemini direkt an; andere Seiten (TikTok, Instagram,
-// Rezeptseiten) liest Gemini über URL-Kontext + Google-Suche und bekannte oEmbed-Metadaten.
+// Video- oder Webseiten-Link. YouTube sieht sich Gemini direkt an; bei TikTok testen wir zuerst die
+// ausgelesene Beschreibung (kostenlos ohne Zusatz-Tool), danach liest Gemini über URL-Kontext.
 export async function recipeFromLink(url, { meta = null, extraText = '', timeoutMs = 180000 } = {}) {
   const yt = youTubeId(url);
   if (yt) {
@@ -480,6 +481,11 @@ export async function recipeFromLink(url, { meta = null, extraText = '', timeout
       { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` } },
       { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ...RULES, 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].join('\n') },
     ], { timeoutMs });
+  }
+  const captionText = [meta?.title, extraText].filter(Boolean).join('\n\n').trim();
+  if (captionText.length >= 60) {
+    const fromTxt = await recipeFromText(captionText, url);
+    if (fromTxt.recipe?.isRecipe) return fromTxt;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -492,43 +498,30 @@ export async function recipeFromLink(url, { meta = null, extraText = '', timeout
   const prompt = [
     `Öffne diesen Link: ${url}`,
     ...metaLines,
-    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus; falls die Seite direkt blockiert, nutze die Google-Suche mit Ersteller, Titel/Stichworten oder URL, um das dazugehörige Rezept zu finden.',
-    'Wichtig: Erfinde KEIN fremdes Rezept, wenn weder die Seite noch die Beschreibung oder Suche konkrete Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Lade stattdessen das gespeicherte Video hoch oder füge die Beschreibung ein.“',
+    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
+    'Wichtig: Erfinde KEIN fremdes Rezept, wenn die Seite und Beschreibung keine konkreten Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf ‚Gespeichertes Video auswählen‘ – dann liest die KI das Rezept direkt aus dem Video.“',
     ...RULES,
     'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
   ].join('\n');
-  const runWithTools = (tools) => withFallback((model) => call({
+  const run = (model) => call({
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    tools,
+    tools: [{ url_context: {} }],
     generationConfig: { temperature: 0.2 },
-  }, controller.signal, model), controller.signal);
-
-  const fallbackText = [meta?.title, extraText].filter(Boolean).join('\n\n').trim();
+  }, controller.signal, model);
   try {
-    let out;
-    try {
-      out = await runWithTools([{ url_context: {} }, { google_search: {} }]);
-    } catch (ex) {
-      if (ex instanceof AiError && ex.status === 400) {
-        out = await runWithTools([{ url_context: {} }]);
-      } else {
-        throw ex;
-      }
-    }
-    const parsed = normRecipe(parseJson(textOf(out.data)));
-    if (parsed.isRecipe) return { recipe: parsed, model: out.model };
-    if (fallbackText.length >= 80) {
-      const fromTxt = await recipeFromText(fallbackText, url);
-      if (fromTxt.recipe?.isRecipe) return fromTxt;
-    }
-    return { recipe: parsed, model: out.model };
+    const { data, model } = await withFallback(run, controller.signal);
+    const parsed = normRecipe(parseJson(textOf(data)));
+    return { recipe: parsed, model };
   } catch (ex) {
-    if (fallbackText.length >= 80) {
-      try {
-        const fromTxt = await recipeFromText(fallbackText, url);
-        if (fromTxt.recipe?.isRecipe) return fromTxt;
-      } catch { /* ursprünglichen Fehler weitergeben */ }
+    if (isTikTokUrl(url) && ex instanceof AiError && (ex.status === 429 || ex.status === 400)) {
+      return {
+        recipe: {
+          isRecipe: false,
+          problem: 'TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf „Gespeichertes Video auswählen“ – dann liest die KI das Rezept direkt aus dem Video.',
+        },
+        model: '',
+      };
     }
     throw ex;
   } finally {

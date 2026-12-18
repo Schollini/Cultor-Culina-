@@ -1,5 +1,5 @@
 // Offline-Fähigkeit: erst das Netz (neue Versionen kommen sofort), sonst der Zwischenspeicher.
-const CACHE = 'culina-0.5.0';
+const CACHE = 'culina-0.5.1';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './css/app.css', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './fonts/bricolage.woff2', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
