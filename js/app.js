@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.3.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -143,9 +143,9 @@ function filterBarHtml({ cat = 'all', cuisine = 'all', sort = 'newest', count = 
   if (cuisine !== 'all') active.push(['cuisine', cuiLbl]);
   if (sort !== 'newest') active.push(['sort', sortLbl]);
   return `<div class="filter-bar" role="group" aria-label="Filter und Sortierung">
-      <button class="fbtn${cat !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}"${idAttr}>${icon.filter}<span>${esc(catLbl)}</span></button>
-      <button class="fbtn${cuisine !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}"${idAttr}>${icon.globe}<span>${esc(cuiLbl)}</span></button>
-      <button class="fbtn${sort !== 'newest' ? ' is-on' : ''}" type="button" data-act="${actOpen}"${idAttr}>${icon.sort}<span>${esc(sortLbl)}</span></button>
+      <button class="fbtn${cat !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}" data-part="cat"${idAttr}>${icon.filter}<span>${esc(catLbl)}</span></button>
+      <button class="fbtn${cuisine !== 'all' ? ' is-on' : ''}" type="button" data-act="${actOpen}" data-part="cuisine"${idAttr}>${icon.globe}<span>${esc(cuiLbl)}</span></button>
+      <button class="fbtn${sort !== 'newest' ? ' is-on' : ''}" type="button" data-act="${actOpen}" data-part="sort"${idAttr}>${icon.sort}<span>${esc(sortLbl)}</span></button>
     </div>
     ${active.length ? `<div class="active-filters">
       <span class="af-count">${plural(count, 'Treffer', 'Treffer')}</span>
@@ -697,16 +697,80 @@ function viewSettings() {
 
 // ---------- Blätter (Sheets)
 function openSheet(html, init) {
-  closeSheet();
+  closeSheet({ immediate: true });
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
-  wrap.innerHTML = `<div class="sheet-bg" data-close></div><form class="sheet" role="dialog" aria-modal="true">${html}</form>`;
+  wrap.innerHTML = `<div class="sheet-bg" data-close></div><form class="sheet" role="dialog" aria-modal="true"><div class="sheet-handle" aria-hidden="true"><span></span></div>${html}</form>`;
   document.body.append(wrap);
-  wrap.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', closeSheet));
+  const sheet = wrap.querySelector('.sheet');
+  const bg = wrap.querySelector('.sheet-bg');
+  wrap.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', () => closeSheet()));
+
+  // Runterwischen zum Schließen (auf Griff/Titel immer, sonst wenn ganz oben gescrollt)
+  let startY = 0; let startX = 0; let startAt = 0; let canDrag = false; let dragging = false; let dy = 0;
+  sheet.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    startY = e.touches[0].clientY;
+    startX = e.touches[0].clientX;
+    startAt = Date.now();
+    const onHandle = !!e.target.closest('.sheet-handle, .sheet-title');
+    canDrag = onHandle || sheet.scrollTop <= 0;
+    dragging = false;
+    dy = 0;
+  }, { passive: true });
+  sheet.addEventListener('touchmove', (e) => {
+    if (!canDrag || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - startX;
+    const deltaY = e.touches[0].clientY - startY;
+    if (!dragging) {
+      if (deltaY < 8 || Math.abs(dx) > deltaY) {
+        if (deltaY < -6) canDrag = false;
+        return;
+      }
+      dragging = true;
+      sheet.style.transition = 'none';
+      bg.style.transition = 'none';
+    }
+    e.preventDefault();
+    dy = Math.max(0, deltaY);
+    sheet.style.transform = `translateY(${dy}px)`;
+    bg.style.opacity = String(Math.max(0, 1 - dy / 300));
+  }, { passive: false });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    sheet.style.transition = '';
+    bg.style.transition = '';
+    const vel = dy / Math.max(1, Date.now() - startAt);
+    if (dy > 80 || (dy > 32 && vel > 0.45)) closeSheet();
+    else {
+      sheet.style.transform = '';
+      bg.style.opacity = '';
+    }
+  };
+  sheet.addEventListener('touchend', endDrag, { passive: true });
+  sheet.addEventListener('touchcancel', endDrag, { passive: true });
+
   requestAnimationFrame(() => wrap.classList.add('open'));
-  init?.(wrap.querySelector('form'));
+  init?.(sheet);
 }
-function closeSheet() { document.querySelector('.sheet-wrap')?.remove(); }
+
+function closeSheet({ immediate = false } = {}) {
+  const wraps = [...document.querySelectorAll('.sheet-wrap')];
+  if (!wraps.length) return;
+  if (immediate) { wraps.forEach((w) => w.remove()); return; }
+  for (const w of wraps) {
+    if (w.dataset.closing) continue;
+    w.dataset.closing = '1';
+    w.style.pointerEvents = 'none';
+    const sh = w.querySelector('.sheet');
+    const bg = w.querySelector('.sheet-bg');
+    if (sh) sh.style.transform = '';
+    if (bg) bg.style.opacity = '';
+    w.classList.remove('open');
+    setTimeout(() => w.remove(), 240);
+  }
+}
 
 function openAddSheet() {
   openSheet(`<h2 class="sheet-title">Neues Rezept</h2>
@@ -788,68 +852,59 @@ function openPagesSheet(r) {
   });
 }
 
-function openFilterSheet({ title = 'Filtern & Sortieren', list = recipes, qText = '', cat = 'all', cuisine = 'all', sort = 'newest', onApply }) {
-  let c = cat;
-  let cui = cuisine;
-  let s = sort;
-  const catCounts = Catalog.categoryCounts(list);
-  const cuiCounts = Catalog.cuisineCounts(list);
-  const chipHtml = (group, id, label, n, active) => `<button class="fchip${n === 0 ? ' is-zero' : ''}" type="button" data-fg="${group}" data-fv="${esc(id)}" aria-pressed="${active}">${esc(label)}${n != null ? ` <small>${n}</small>` : ''}</button>`;
-  openSheet(`
-    <h2 class="sheet-title">${esc(title)}</h2>
-    <div class="fsec">
-      <h3>Zutat &amp; Ernährung</h3>
-      <div class="chip-wrap">
-        ${chipHtml('cat', 'all', 'Alle', list.length, c === 'all')}
-        ${Catalog.CATEGORIES.map((x) => chipHtml('cat', x.id, x.label, catCounts[x.id] || 0, c === x.id)).join('')}
-      </div>
-    </div>
-    <div class="fsec">
-      <h3>Land &amp; Küche</h3>
-      <div class="chip-wrap">
-        ${chipHtml('cuisine', 'all', 'Alle Länder', list.length, cui === 'all')}
-        ${Catalog.CUISINES.map((x) => chipHtml('cuisine', x.id, x.label, cuiCounts[x.id] || 0, cui === x.id)).join('')}
-      </div>
-    </div>
-    <div class="fsec">
-      <h3>Sortierung</h3>
-      <div class="chip-wrap">
-        ${Catalog.SORTS.map((x) => chipHtml('sort', x.id, x.label, null, s === x.id)).join('')}
-      </div>
-    </div>
-    <div class="sheet-actions">
-      <button class="btn outline" type="button" data-freset>Zurücksetzen</button>
-      <button class="btn primary" type="submit" data-fapply></button>
-    </div>`, (f) => {
-    const applyBtn = f.querySelector('[data-fapply]');
-    const refreshCount = () => {
-      const n = Catalog.filterAndSortRecipes(list, { query: qText, category: c, cuisine: cui, sort: s }).length;
-      applyBtn.textContent = n ? `${plural(n, 'Rezept', 'Rezepte')} anzeigen` : 'Keine Treffer';
-    };
-    const syncPressed = () => {
-      f.querySelectorAll('[data-fg="cat"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fv === c)));
-      f.querySelectorAll('[data-fg="cuisine"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fv === cui)));
-      f.querySelectorAll('[data-fg="sort"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.fv === s)));
-      refreshCount();
-    };
-    syncPressed();
-    f.addEventListener('click', (e) => {
-      if (e.target.closest('[data-freset]')) {
-        c = 'all'; cui = 'all'; s = 'newest';
-        syncPressed();
-        return;
-      }
-      const b = e.target.closest('[data-fg]');
-      if (!b) return;
-      if (b.dataset.fg === 'cat') c = b.dataset.fv;
-      else if (b.dataset.fg === 'cuisine') cui = b.dataset.fv;
-      else if (b.dataset.fg === 'sort') s = b.dataset.fv;
-      syncPressed();
+function openSingleFilterSheet({ part = 'cat', list = recipes, qText = '', cat = 'all', cuisine = 'all', sort = 'newest', onPick }) {
+  const chipHtml = (id, label, n, active) => `<button class="fchip${n === 0 ? ' is-zero' : ''}" type="button" data-pick="${esc(id)}" aria-pressed="${active}">${esc(label)}${n != null ? ` <small>${n}</small>` : ''}</button>`;
+
+  if (part === 'sort') {
+    openSheet(`
+      <h2 class="sheet-title">Sortieren nach</h2>
+      <div class="sort-list">
+        ${Catalog.SORTS.map((x) => `<button class="sort-opt" type="button" data-pick="${x.id}" aria-pressed="${sort === x.id}">
+          <span>${esc(x.label)}</span>${sort === x.id ? icon.check : ''}
+        </button>`).join('')}
+      </div>`, (f) => {
+      f.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pick]');
+        if (!b) return;
+        closeSheet();
+        onPick({ sort: b.dataset.pick });
+      });
     });
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
+    return;
+  }
+
+  if (part === 'cuisine') {
+    const baseList = Catalog.filterAndSortRecipes(list, { query: qText, category: cat });
+    const cuiCounts = Catalog.cuisineCounts(baseList);
+    openSheet(`
+      <h2 class="sheet-title">Land &amp; Küche</h2>
+      <div class="chip-wrap">
+        ${chipHtml('all', 'Alle Länder', baseList.length, cuisine === 'all')}
+        ${Catalog.CUISINES.map((x) => chipHtml(x.id, x.label, cuiCounts[x.id] || 0, cuisine === x.id)).join('')}
+      </div>`, (f) => {
+      f.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pick]');
+        if (!b) return;
+        closeSheet();
+        onPick({ cuisine: b.dataset.pick });
+      });
+    });
+    return;
+  }
+
+  const baseList = Catalog.filterAndSortRecipes(list, { query: qText, cuisine });
+  const catCounts = Catalog.categoryCounts(baseList);
+  openSheet(`
+    <h2 class="sheet-title">Zutat &amp; Ernährung</h2>
+    <div class="chip-wrap">
+      ${chipHtml('all', 'Alle', baseList.length, cat === 'all')}
+      ${Catalog.CATEGORIES.map((x) => chipHtml(x.id, x.label, catCounts[x.id] || 0, cat === x.id)).join('')}
+    </div>`, (f) => {
+    f.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
       closeSheet();
-      onApply({ cat: c, cuisine: cui, sort: s });
+      onPick({ cat: b.dataset.pick });
     });
   });
 }
@@ -1080,14 +1135,19 @@ document.addEventListener('click', async (e) => {
   switch (act) {
     case 'add': openAddSheet(); break;
     case 'open-filter':
-      openFilterSheet({
-        title: 'Rezepte filtern',
+      openSingleFilterSheet({
+        part: el.dataset.part || 'cat',
         list: recipes,
         qText: query,
         cat: catFilter,
         cuisine: cuisineFilter,
         sort: sortBy,
-        onApply: (res) => { catFilter = res.cat; cuisineFilter = res.cuisine; sortBy = res.sort; render(); },
+        onPick: (res) => {
+          if ('cat' in res) catFilter = res.cat;
+          if ('cuisine' in res) cuisineFilter = res.cuisine;
+          if ('sort' in res) sortBy = res.sort;
+          render();
+        },
       });
       break;
     case 'clear-one': {
@@ -1123,13 +1183,19 @@ document.addEventListener('click', async (e) => {
       const b = Books.bookById(el.dataset.id);
       if (!b) break;
       const st = getBookState(b.id);
-      openFilterSheet({
-        title: `${b.title} filtern`,
+      openSingleFilterSheet({
+        part: el.dataset.part || 'cat',
         list: Books.recipesForBook(b, recipes),
         cat: st.filter,
         cuisine: st.cuisine,
         sort: st.sort,
-        onApply: (res) => { st.filter = res.cat; st.cuisine = res.cuisine; st.sort = res.sort; st.page = 0; render(); },
+        onPick: (res) => {
+          if ('cat' in res) st.filter = res.cat;
+          if ('cuisine' in res) st.cuisine = res.cuisine;
+          if ('sort' in res) st.sort = res.sort;
+          st.page = 0;
+          render();
+        },
       });
       break;
     }

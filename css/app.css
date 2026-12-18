@@ -94,16 +94,21 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
   border: 0; border-radius: 999px; padding: 4px 10px; font: 600 12.5px var(--font); cursor: pointer;
   background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent);
 }
-.fsec { margin-bottom: 16px; }
-.fsec h3 { margin: 0 0 8px; font-size: 13.5px; color: var(--ink-2); font-weight: 650; }
-.chip-wrap { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .fchip {
-  display: inline-flex; align-items: center; gap: 5px; padding: 7px 12px; border-radius: 999px; border: 0;
-  background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font: 600 13.5px var(--font); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; padding: 8px 13px; border-radius: 999px; border: 0;
+  background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font: 600 14px var(--font); cursor: pointer;
 }
 .fchip small { font-size: 11.5px; opacity: .75; }
 .fchip.is-zero { opacity: .55; }
 .fchip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; opacity: 1; }
+.sort-list { display: grid; gap: 8px; margin-bottom: 4px; }
+.sort-opt {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 13px 16px; border-radius: 14px; border: 0; background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink); font: 600 15.5px var(--font); cursor: pointer; text-align: left;
+}
+.sort-opt[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
 .empty-filter { text-align: center; padding: 34px 12px; display: grid; justify-items: center; gap: 12px; }
 
 /* Rezept-Kacheln */
@@ -207,7 +212,9 @@ textarea { width: 100%; border-radius: 14px; border: 0; padding: 12px 14px; back
 /* Blätter */
 .sheet-wrap { position: fixed; inset: 0; z-index: 40; }
 .sheet-bg { position: absolute; inset: 0; background: rgba(20, 12, 6, .38); opacity: 0; transition: opacity .2s; }
-.sheet { position: absolute; left: 0; right: 0; bottom: 0; max-width: 680px; margin: 0 auto; max-height: 92vh; overflow: auto; background: var(--paper); border-radius: 24px 24px 0 0; padding: 22px 20px calc(22px + var(--safe-b)); transform: translateY(100%); transition: transform .25s ease; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; max-width: 680px; margin: 0 auto; max-height: 92vh; overflow: auto; background: var(--paper); border-radius: 24px 24px 0 0; padding: 10px 20px calc(22px + var(--safe-b)); transform: translateY(100%); transition: transform .25s ease; }
+.sheet-handle { padding: 2px 0 14px; display: grid; place-items: center; touch-action: none; cursor: grab; }
+.sheet-handle span { width: 42px; height: 5px; border-radius: 999px; background: var(--line); }
 .sheet-wrap.open .sheet-bg { opacity: 1; }
 .sheet-wrap.open .sheet { transform: none; }
 .sheet-title { font-size: 24px; margin: 0 0 6px; }
