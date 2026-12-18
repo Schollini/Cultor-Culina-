@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.8.4';
+export const APP_VERSION = '0.9.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -229,6 +229,7 @@ function render() {
   const activeTab = page === 'r' ? 'home' : page === 'buch' ? 'regal' : page;
   document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === activeTab)));
   updateTabbar();
+  updateJobsPill();
   afterRender(page, arg);
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
@@ -564,14 +565,76 @@ function viewBook(id) {
 }
 
 // ---------- Neues Rezept: Fotos, Video, Link oder Text → KI
-let job = null; // { kind, files[], urls[], file, videoUrl, link, extraText, text, status, stage, error, token }
+// Aufträge laufen im Hintergrund weiter: Das X schließt nur die Ansicht, man kann in der App
+// weiter stöbern. Ist ein Rezept fertig, kommt ein Hinweis mit „Ansehen“.
+let job = null; // der Auftrag, der gerade unter #/neu angezeigt wird
+const jobs = new Map(); // token → Auftrag { kind, files[], urls[], file, videoUrl, link, extraText, text, status, stage, error, token }
+const alive = (token) => jobs.has(token);
 function clearJobMedia(j) {
   j?.urls?.forEach((u) => URL.revokeObjectURL(u));
   if (j?.videoUrl) URL.revokeObjectURL(j.videoUrl);
 }
+const viewingJob = (j) => !!j && job === j && route().page === 'neu';
+function discardJob(j) {
+  if (!j) return;
+  jobs.delete(j.token);
+  clearJobMedia(j);
+  if (job === j) job = null;
+  updateJobsPill();
+}
+// Fortschritt anzeigen: in der Auftragsansicht neu zeichnen, sonst nur die kleine Leiste
+function jobUpdate(j) {
+  if (viewingJob(j)) render(); else updateJobsPill();
+}
+function jobDone(j, hash, msg) {
+  const wasViewing = viewingJob(j);
+  jobs.delete(j.token);
+  clearJobMedia(j);
+  if (job === j) job = null;
+  if (wasViewing) {
+    location.hash = hash;
+    if (msg) toast(msg);
+    return;
+  }
+  updateJobsPill();
+  if (['home', 'regal'].includes(route().page)) render();
+  toast(msg || t('job_done'), { label: t('job_open'), run: () => { location.hash = hash; } }, 7000);
+}
+function jobFailed(j) {
+  if (viewingJob(j)) { render(); return; }
+  updateJobsPill();
+  toast(t('job_failed'), { label: t('job_show'), run: () => openJob(j) }, 7000);
+}
+function openJob(j) {
+  if (!j || !jobs.has(j.token)) return;
+  job = j;
+  if (route().page === 'neu') render(); else location.hash = '#/neu';
+}
+function updateJobsPill() {
+  const list = [...jobs.values()].filter((x) => !viewingJob(x));
+  const busy = list.filter((x) => x.status === 'busy');
+  const failed = list.filter((x) => x.status !== 'busy');
+  let el = document.querySelector('.jobs-pill');
+  document.body.classList.toggle('has-jobs', !!list.length);
+  if (!list.length) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'jobs-pill';
+    el.addEventListener('click', () => {
+      const all = [...jobs.values()];
+      openJob(all.find((x) => x.status !== 'busy') || all[0]);
+    });
+    document.body.append(el);
+  }
+  el.classList.toggle('failed', !busy.length);
+  el.innerHTML = busy.length
+    ? `<span class="spinner sm" aria-hidden="true"></span><span>${esc(busy.length === 1 ? t('jobs_busy_one') : t('jobs_busy_many', { n: busy.length }))}${failed.length ? ` · ${esc(t('jobs_failed_short', { n: failed.length }))}` : ''}</span>`
+    : `${icon.info}<span>${esc(t('jobs_failed', { n: failed.length }))}</span>`;
+}
 function startJob(kind, payload) {
   if (kind !== 'import' && !AI.hasKey()) { openKeySheet(() => startJob(kind, payload)); return; }
-  clearJobMedia(job);
+  if (job && job.status !== 'busy') discardJob(job);
   job = {
     kind,
     ...payload,
@@ -582,13 +645,14 @@ function startJob(kind, payload) {
     urls: (payload.files || []).map((f) => URL.createObjectURL(f)),
     videoUrl: payload.file ? URL.createObjectURL(payload.file) : '',
   };
+  jobs.set(job.token, job);
   if (route().page === 'neu') render(); else location.hash = '#/neu';
   if (kind === 'import') runImportPackage(job.token, payload.pkg);
   else runJob(job.token);
 }
 
 async function runImportPackage(token, pkg) {
-  const j = job;
+  const j = jobs.get(token);
   const targetLang = I18n.getLang();
   const targetName = t(`lang_name_${targetLang}`);
   try {
@@ -597,13 +661,13 @@ async function runImportPackage(token, pkg) {
       const srcLang = pkg.lang || AI.recipeLang(rec);
       if (srcLang !== targetLang && AI.hasKey()) {
         j.stage = t('share_import_translating', { lang: targetName });
-        render();
+        jobUpdate(j);
         const res = await AI.translateRecipe(rec, targetLang);
         rec = res.recipe;
       } else if (!rec.textLang) {
         rec.textLang = srcLang;
       }
-      if (job?.token !== token) return;
+      if (!alive(token)) return;
       const r = {
         ...rec,
         id: uuid(),
@@ -622,9 +686,7 @@ async function runImportPackage(token, pkg) {
       }
       await DB.putRecipe(r);
       await loadAll();
-      job = null;
-      location.hash = `#/r/${r.id}`;
-      toast(t('share_import_saved'));
+      jobDone(j, `#/r/${r.id}`, t('share_import_saved'));
       return;
     }
 
@@ -632,20 +694,20 @@ async function runImportPackage(token, pkg) {
     const newIds = [];
     const total = pkg.recipes.length;
     for (let i = 0; i < total; i += 1) {
-      if (job?.token !== token) return;
+      if (!alive(token)) return;
       let rec = { ...pkg.recipes[i] };
       const origIdx = rec._idx != null ? String(rec._idx) : String(i);
       delete rec._idx;
       const srcLang = rec.textLang || pkg.lang || AI.recipeLang(rec);
       if (srcLang !== targetLang && AI.hasKey()) {
         j.stage = t('share_import_book_progress', { n: i + 1, total });
-        render();
+        jobUpdate(j);
         const res = await AI.translateRecipe(rec, targetLang);
         rec = res.recipe;
       } else if (!rec.textLang) {
         rec.textLang = srcLang;
       }
-      if (job?.token !== token) return;
+      if (!alive(token)) return;
       const r = {
         ...rec,
         id: uuid(),
@@ -679,7 +741,7 @@ async function runImportPackage(token, pkg) {
       }
     } else if (pkg.lang && pkg.lang !== targetLang && AI.hasKey() && bookTitle) {
       j.stage = t('share_import_book_meta');
-      render();
+      jobUpdate(j);
       try {
         const meta = await AI.translateBookMeta({ ...pkg.book, textLang: pkg.lang }, targetLang);
         bookTitle = meta.title || bookTitle;
@@ -687,7 +749,7 @@ async function runImportPackage(token, pkg) {
         bookI18n = meta.i18n;
       } catch { /* Originaltitel behalten */ }
     }
-    if (job?.token !== token) return;
+    if (!alive(token)) return;
     const bookId = uuid();
     Books.upsertBook({
       id: bookId,
@@ -703,18 +765,16 @@ async function runImportPackage(token, pkg) {
       i18n: isAutoBook ? undefined : bookI18n,
     });
     await loadAll();
-    job = null;
-    location.hash = `#/buch/${bookId}`;
-    toast(t('share_import_book_saved', { title: bookTitle, count: pl(newIds.length, 'recipe') }));
+    jobDone(j, `#/buch/${bookId}`, t('share_import_book_saved', { title: bookTitle, count: pl(newIds.length, 'recipe') }));
   } catch (ex) {
-    if (job?.token !== token) return;
+    if (!alive(token)) return;
     j.status = 'error';
     j.error = ex.message || 'Unbekannter Fehler';
-    render();
+    jobFailed(j);
   }
 }
 async function runJob(token) {
-  const j = job;
+  const j = jobs.get(token);
   try {
     let res;
     let pages = [];
@@ -728,22 +788,22 @@ async function runJob(token) {
     } else if (j.kind === 'video') {
       framePromise = Img.videoFrame(j.file);
       res = await AI.recipeFromVideo(j.file, {
-        onStage: (s) => { if (job?.token === token) { j.stage = s; render(); } },
+        onStage: (s) => { if (alive(token)) { j.stage = s; jobUpdate(j); } },
       });
     } else if (j.kind === 'link') {
       const yt = AI.youTubeId(j.link);
       if (AI.isTikTokUrl(j.link)) {
         j.stage = t('new_busy_tiktok_load');
-        render();
+        jobUpdate(j);
         meta = await AI.fetchTikTokMeta(j.link);
-        if (job?.token !== token) return;
+        if (!alive(token)) return;
         // Gerichtsfoto direkt parallel zur KI laden (spart Wartezeit nach der KI-Antwort)
         const coverSrc = meta?.cover || meta?.images?.[0] || '';
         if (coverSrc) coverPromise = fetchProxiedImage(coverSrc);
         const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
         if (meta?.isPhoto && meta.images?.length && textLen < 80) {
           j.stage = t('new_busy_tiktok_slides');
-          render();
+          jobUpdate(j);
           const slideBlobs = (await Promise.all(meta.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
           if (slideBlobs.length) {
             pages = await Promise.all(slideBlobs.map((b) => Img.shrink(b, 1600)));
@@ -753,27 +813,27 @@ async function runJob(token) {
         }
         if (!res) {
           j.stage = t('new_busy_tiktok_ai');
-          render();
+          jobUpdate(j);
           res = await AI.recipeFromLink(j.link, {
             meta,
             extraText: j.extraText || '',
             onStage: (st) => {
-              if (job?.token !== token || st !== 'recipe-site') return;
+              if (!alive(token) || st !== 'recipe-site') return;
               j.stage = t('new_busy_site');
-              render();
+              jobUpdate(j);
             },
           });
         }
       } else if (yt) {
         j.stage = t('new_busy_yt');
-        render();
+        jobUpdate(j);
         res = await AI.recipeFromLink(j.link, {
           meta,
           extraText: j.extraText || '',
           onStage: (st) => {
-            if (job?.token !== token) return;
+            if (!alive(token)) return;
             j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : st === 'recipe-site' ? t('new_busy_site') : t('new_busy_yt');
-            render();
+            jobUpdate(j);
           },
         });
       } else {
@@ -782,12 +842,12 @@ async function runJob(token) {
     } else {
       res = await AI.recipeFromText(j.text, j.source || '');
     }
-    if (job?.token !== token) return;
+    if (!alive(token)) return;
     const rec = res.recipe;
     if (!rec.isRecipe) {
       j.status = 'none';
       j.error = rec.problem || 'Darin konnte die KI kein Rezept finden.';
-      render();
+      jobFailed(j);
       return;
     }
     const cleanSourceUrl = meta?.canonicalUrl || j.link || '';
@@ -828,14 +888,12 @@ async function runJob(token) {
     if (!r.imageId && yt) r.imageUrl = `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`;
     await DB.putRecipe(r);
     await loadAll();
-    clearJobMedia(j);
-    job = null;
-    location.hash = `#/r/${r.id}`;
+    jobDone(j, `#/r/${r.id}`, t('job_done_title', { title: r.title }));
   } catch (ex) {
-    if (job?.token !== token) return;
+    if (!alive(token)) return;
     j.status = 'error';
     j.error = ex.message || 'Unbekannter Fehler';
-    render();
+    jobFailed(j);
   }
 }
 
@@ -855,7 +913,7 @@ function viewNew() {
   const j = job;
   if (!j) { location.replace('#/'); return null; }
   document.title = `${t('new_title')} · Cultor Culina`;
-  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="job-cancel" aria-label="${esc(t('btn_cancel'))}">${icon.close}</button></div>`;
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="job-cancel" aria-label="${esc(j.status === 'busy' ? t('job_bg_aria') : t('btn_cancel'))}">${icon.close}</button></div>`;
   const what = j.kind === 'photo' ? `<div class="pages">${j.urls.map((u) => `<img src="${esc(u)}" alt="">`).join('')}</div>`
     : j.kind === 'video' && j.videoUrl ? `<video class="video-preview" src="${esc(j.videoUrl)}" muted playsinline controls></video>`
     : j.kind === 'link' ? `<p class="link-box">${icon.link}<span>${esc(j.link)}</span></p>` : '';
@@ -867,7 +925,11 @@ function viewNew() {
     const busySub = j.kind === 'video' ? t('new_sub_video') : j.kind === 'link' ? t('new_sub_link') : t('new_sub_fast');
     return `${top}${what}<div class="status busy"><span class="spinner" aria-hidden="true"></span>
       <h1>${esc(busyTitle)}</h1>
-      <p>${esc(busySub)}</p></div>`;
+      <p>${esc(busySub)}</p></div>
+      <div class="btn-col">
+        <button class="btn outline block" type="button" data-act="job-bg">${esc(t('job_bg_btn'))}</button>
+        <button class="link-btn" type="button" data-act="job-abort">${esc(t('job_abort'))}</button>
+      </div>`;
   }
   const videoTip = j.kind === 'link' ? `<div class="tiktok-tip">
       ${icon.video}
@@ -1777,7 +1839,18 @@ document.addEventListener('click', async (e) => {
     case 'add-link': openLinkSheet(); break;
     case 'add-shared': shareInput.click(); break;
     case 'add-text': openTextSheet(); break;
-    case 'job-cancel': clearJobMedia(job); job = null; location.hash = '#/'; break;
+    case 'job-cancel':
+    case 'job-bg':
+      if (job?.status === 'busy') {
+        job = null;
+        location.hash = '#/';
+        toast(t('job_bg_toast'));
+      } else {
+        discardJob(job);
+        location.hash = '#/';
+      }
+      break;
+    case 'job-abort': discardJob(job); location.hash = '#/'; break;
     case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg }); break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': if (r) { portions.set(r.id, Math.max(1, (portions.get(r.id) || r.servings) + Number(el.dataset.d))); render(); } break;

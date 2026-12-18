@@ -463,6 +463,50 @@ export function videoMime(file) {
   return 'video/mp4';
 }
 
+// Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI). Liefert das strukturierte
+// Rezept der Seite (schema.org) oder den bereinigten Seitentext. null, wenn es nicht klappt.
+export async function fetchRecipePage(url, { timeoutMs = 15000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(url)}`, { signal: controller.signal });
+    if (!res.ok) return null;
+    const d = await res.json();
+    return d?.ok ? d : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const isoMin = (iso) => {
+  const m = String(iso || '').match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/i);
+  if (!m) return 0;
+  return (Number(m[1] || 0) * 1440) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+};
+// Macht aus dem Seiten-Ergebnis einen Text, aus dem die KI das Rezept baut
+export function pageRecipeText(page) {
+  const r = page?.recipe;
+  if (r?.ingredients?.length) {
+    const total = isoMin(r.totalTime) || (isoMin(r.prepTime) + isoMin(r.cookTime));
+    return [
+      `Titel: ${r.name || page.title || ''}`,
+      r.description ? `Beschreibung: ${r.description}` : '',
+      r.yield ? `Portionen: ${r.yield}` : '',
+      isoMin(r.prepTime) ? `Vorbereitung: ${isoMin(r.prepTime)} Minuten` : '',
+      total ? `Gesamtzeit: ${total} Minuten` : '',
+      '',
+      'Zutaten:',
+      ...r.ingredients.map((x) => `- ${x}`),
+      '',
+      'Zubereitung:',
+      ...r.steps.map((x, i) => (x.startsWith('## ') ? x.slice(3) + ':' : `${i + 1}. ${x}`)),
+    ].filter((l) => l !== null && l !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
+  }
+  const txt = String(page?.text || '').trim();
+  return txt.length > 300 ? `${page.title ? `Seitentitel: ${page.title}\n\n` : ''}${txt}` : '';
+}
+
 // Viele Koch-Videos schreiben das Rezept nicht in die Beschreibung, sondern verlinken es
 // („Recipe in the link below: https://…“). Liefert den ersten Link auf eine Rezept-Webseite.
 const SOCIAL_HOST = /(?:^|\.)(?:tiktok\.com|youtube\.com|youtu\.be|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|threads\.net|pinterest\.[a-z.]+|pin\.it|snapchat\.com|amazon\.[a-z.]+|amzn\.to|ltk\.app|liketk\.it|shopmy\.us|spotify\.com|apple\.com|patreon\.com|discord\.gg|t\.me|wa\.me)$/i;
@@ -620,7 +664,7 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
   if (siteLink && !hasAmounts(descText)) {
     onStage?.('recipe-site');
     try {
-      const viaSite = await recipeFromLink(siteLink, { timeoutMs });
+      const viaSite = await recipeFromLink(siteLink, { timeoutMs: 60000 });
       if (viaSite.recipe?.isRecipe && viaSite.recipe.ingredients?.length) return { ...viaSite, viaLink: siteLink };
     } catch { /* weiter mit Beschreibung bzw. Video */ }
   }
@@ -655,6 +699,13 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
       },
       model: '',
     };
+  }
+  // Webseiten zuerst selbst lesen (Rezept-Block der Seite), erst danach Geminis Seitenleser
+  const page = await fetchRecipePage(url);
+  const pageText = pageRecipeText(page);
+  if (pageText) {
+    const fromPage = await recipeFromText(pageText, page.url || url);
+    if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImage: page.recipe?.image || '' };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

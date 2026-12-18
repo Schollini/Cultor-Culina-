@@ -227,6 +227,115 @@ async function handleImage(request, rawUrl) {
   }
 }
 
+// ---------- Rezept-Webseiten (Blog-Link aus einer Video-Beschreibung oder direkt eingefügt)
+// Gibt NUR das ausgelesene Rezept bzw. den bereinigten Seitentext zurück, nie das rohe HTML.
+const BLOCKED_HOST = /^(?:localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|\d{1,3}(?:\.\d{1,3}){3}|\[[^\]]*\])$/i;
+const BROWSER_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+const decodeEntities = (s) => String(s || '')
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+  .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#039;|&apos;/g, "'")
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const plain = (s) => decodeEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+function instructionLines(node, out = []) {
+  if (!node) return out;
+  if (typeof node === 'string') { const t = plain(node); if (t) out.push(t); return out; }
+  if (Array.isArray(node)) { node.forEach((n) => instructionLines(n, out)); return out; }
+  if (typeof node === 'object') {
+    const type = [].concat(node['@type'] || []);
+    if (type.includes('HowToSection')) {
+      if (node.name) out.push(`## ${plain(node.name)}`);
+      instructionLines(node.itemListElement, out);
+    } else if (node.text || node.name) {
+      out.push(plain(node.text || node.name));
+    } else if (node.itemListElement) {
+      instructionLines(node.itemListElement, out);
+    }
+  }
+  return out;
+}
+
+function findLdRecipe(html) {
+  const re = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const found = [];
+  const walk = (o) => {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== 'object') return;
+    if (o['@graph']) walk(o['@graph']);
+    if ([].concat(o['@type'] || []).includes('Recipe')) found.push(o);
+    if (o.mainEntity) walk(o.mainEntity);
+  };
+  for (const m of html.matchAll(re)) {
+    try { walk(JSON.parse(m[1].trim())); } catch { /* kaputtes JSON überspringen */ }
+  }
+  const r = found.find((x) => Array.isArray(x.recipeIngredient) && x.recipeIngredient.length) || found[0];
+  if (!r) return null;
+  const img = [].concat(r.image || [])[0];
+  return {
+    name: plain(r.name),
+    description: plain(r.description).slice(0, 600),
+    yield: [].concat(r.recipeYield || []).map(plain).filter(Boolean)[0] || '',
+    prepTime: String(r.prepTime || ''),
+    cookTime: String(r.cookTime || ''),
+    totalTime: String(r.totalTime || ''),
+    ingredients: [].concat(r.recipeIngredient || []).map(plain).filter(Boolean).slice(0, 80),
+    steps: instructionLines(r.recipeInstructions).slice(0, 60),
+    image: typeof img === 'string' ? img : String(img?.url || ''),
+  };
+}
+
+function mainText(html) {
+  let s = html
+    .replace(/<(script|style|noscript|svg|nav|header|footer|form|iframe|aside)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+  const main = s.match(/<(article|main)\b[\s\S]*?<\/\1>/i);
+  if (main && main[0].length > 2000) s = main[0];
+  s = s.replace(/<(br|\/p|\/li|\/h[1-6]|\/div|\/tr)\b[^>]*>/gi, '\n');
+  return decodeEntities(s.replace(/<[^>]+>/g, ' '))
+    .split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l.length > 1)
+    .join('\n').slice(0, 15000);
+}
+
+async function handlePage(request, rawUrl) {
+  let u;
+  try { u = new URL(rawUrl); } catch { return json({ ok: false, error: 'Ungültiger Link.' }, request, 400); }
+  if (!/^https?:$/.test(u.protocol) || BLOCKED_HOST.test(u.hostname) || !u.hostname.includes('.')) {
+    return json({ ok: false, error: 'Diese Adresse ist nicht erlaubt.' }, request, 403);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(u.toString(), {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8',
+      },
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !/html|xml/i.test(ct)) {
+      await res.body?.cancel();
+      console.log(JSON.stringify({ event: 'page_http', status: res.status, host: u.hostname, ct }));
+      return json({ ok: false, error: `Die Seite antwortete mit ${res.status}.`, status: res.status }, request, 502);
+    }
+    const html = await readTextBounded(res, 3 * 1024 * 1024);
+    const recipe = findLdRecipe(html);
+    const title = plain((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').slice(0, 200);
+    const text = recipe?.ingredients?.length ? '' : mainText(html);
+    console.log(JSON.stringify({ event: 'page_ok', host: u.hostname, ld: !!recipe, ingr: recipe?.ingredients?.length || 0, textLen: text.length }));
+    return json({ ok: true, url: res.url || u.toString(), title, recipe, text }, request, 200, 'public, max-age=600');
+  } catch (ex) {
+    console.error(JSON.stringify({ event: 'page_err', host: u.hostname, message: String(ex?.message || ex) }));
+    return json({ ok: false, error: 'Die Seite konnte nicht geladen werden.' }, request, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') {
@@ -238,6 +347,7 @@ export default {
     const url = new URL(request.url);
     const target = url.searchParams.get('url') || '';
     if (url.pathname === '/img') return handleImage(request, target);
+    if (url.pathname === '/page') return handlePage(request, target);
     if (!target) return json({ ok: true, service: 'culina-tiktok' }, request, 200, 'public, max-age=60');
     return handleLookup(request, target);
   },
