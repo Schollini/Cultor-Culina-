@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.2';
+export const APP_VERSION = '0.9.3';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -528,7 +528,7 @@ function viewBook(id) {
     const r = list[st.page - 1];
     const im = imageUrl(r);
     const cats = Catalog.classifyRecipe(r).slice(0, 2).map((cid) => Catalog.categoryById(cid)).filter(Boolean);
-    const cuis = Catalog.classifyCuisine(r).slice(0, 2).map((cid) => Catalog.cuisineById(cid)).filter(Boolean);
+    const cuis = Catalog.classifyCuisine(r).slice(0, 1).map((cid) => Catalog.cuisineById(cid)).filter(Boolean);
     const ingrList = (r.ingredients || []).slice(0, 12);
     const stepList = (r.steps || []).slice(0, 5);
     pageHtml = `<div class="book-page is-sheet ${st.anim}">
@@ -1195,6 +1195,11 @@ function viewEdit(id) {
         <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${r.servings || ''}"></label>
         <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${r.totalMinutes || ''}"></label>
       </div>
+      <label class="field"><span>${esc(t('edit_cuisine'))}</span><select name="cuisine">
+        <option value="" ${!r.cuisine ? 'selected' : ''}>${esc(t('edit_cuisine_auto'))}${!r.cuisine && Catalog.primaryCuisine({ ...r, cuisine: '' }) ? ` (${esc(Catalog.cuisineById(Catalog.primaryCuisine({ ...r, cuisine: '' }))?.label || '')})` : ''}</option>
+        ${Catalog.CUISINES.map((c) => `<option value="${esc(c.id)}" ${r.cuisine === c.id ? 'selected' : ''}>${esc(I18n.cuiLabel(c.id))}</option>`).join('')}
+        <option value="none" ${r.cuisine === 'none' ? 'selected' : ''}>${esc(t('edit_cuisine_none'))}</option>
+      </select></label>
       <label class="field"><span>${esc(t('edit_ingr'))}</span><textarea name="ingredients" rows="10">${esc(ingr)}</textarea></label>
       <label class="field"><span>${esc(t('edit_steps'))}</span><textarea name="steps" rows="10">${esc((r.steps || []).map((s) => s.text).join('\n'))}</textarea></label>
       <button class="btn primary block" type="submit">${esc(t('btn_save'))}</button>
@@ -1765,6 +1770,7 @@ document.addEventListener('submit', async (e) => {
       description: el.description.value.trim(),
       servings: num(el.servings.value),
       totalMinutes: num(el.totalMinutes.value),
+      cuisine: el.cuisine ? el.cuisine.value : (r.cuisine || ''),
       ingredients: el.ingredients.value.split('\n').map((l) => l.trim()).filter(Boolean).map(parseIngredientLine),
       steps: el.steps.value.split('\n').map((l) => l.trim()).filter(Boolean).map((text, n) => ({ text, minutes: r.steps?.[n]?.text === text ? r.steps[n].minutes : 0 })),
       textLang: I18n.getLang(),

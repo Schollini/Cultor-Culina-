@@ -5,6 +5,7 @@ export const plain = (s) => String(s || '')
   .normalize('NFKD')
   .replace(/[\u0300-\u036f]/g, '')
   .replace(/ß/g, 'ss')
+  .replace(/ı/g, 'i')
   .replace(/ё/gi, 'е')
   .toLowerCase()
   .trim();
@@ -40,6 +41,7 @@ export const CUISINES = [
   { id: 'mexikanisch', label: 'Mexikanisch', bookTitle: 'Mexikanische Küche', theme: 'ochre' },
   { id: 'indisch', label: 'Indisch', bookTitle: 'Indische Küche', theme: 'burgundy' },
   { id: 'griechisch', label: 'Griechisch', bookTitle: 'Griechische Küche', theme: 'navy' },
+  { id: 'tuerkisch', label: 'Türkisch', bookTitle: 'Türkische Küche', theme: 'burgundy' },
   { id: 'orientalisch', label: 'Orientalisch', bookTitle: 'Orientalische Küche', theme: 'plum' },
   { id: 'franzoesisch', label: 'Französisch', bookTitle: 'Französische Küche', theme: 'plum' },
   { id: 'amerikanisch', label: 'Amerikanisch', bookTitle: 'Amerikanische Küche', theme: 'burgundy' },
@@ -93,23 +95,61 @@ const CUISINE_RULES = [
   ['mexikanisch', wordRe('mexik\\w*|mexican|мексикан[а-я]*|tex-?mex|tacos?|burritos?|quesadillas?|enchiladas?|fajitas?|nachos?|guacamole|salsa|jalapenos?|chipotle|tortillas?|chili con carne|chili sin carne|chimichanga|pico de gallo|elote|schwarze bohnen|тако|буррито|кесадиль[а-я]*|гуакамоле|тортиль[а-я]*')],
   ['indisch', wordRe('indisch\\w*|indian|india\\w*|индийск[а-я]*|tikka|masala|garam masala|tandoori|biryani|naan|chapati|dal|dhal|dahl|paneer|korma|vindaloo|butter chicken|palak|samosas?|chutney|raita|currypulver|карри|масала|наан|самоса|бирьяни')],
   ['griechisch', wordRe('griech\\w*|greek|греческ[а-я]*|gyros|tzatziki|zaziki|souvlaki|moussaka|bifteki|metaxa|kritharaki|bauernsalat|spanakopita|dolmades|stifado|saganaki|гирос|дзадзики|мусака')],
-  ['orientalisch', wordRe('oriental\\w*|middle eastern|turkisch\\w*|turkish|libanes\\w*|arabisch\\w*|persisch\\w*|marokkan\\w*|турецк[а-я]*|восточн[а-я]*|falafel|hummus|tahini|tahina|shakshuka|schakschuka|couscous|bulgur|kofte|lahmacun|pide|borek|menemen|doner|kebap|kebab|shawarma|schawarma|harissa|ras el hanout|baharat|zaatar|sumach|granatapfelsirup|baba ganoush|tabbouleh|taboule|tajine|baklava|sucuk|ayran|фалафел[а-я]*|хумус|шакшук[а-я]*|кус-?кус|булгур|кебаб|пахлав[а-я]*')],
+  ['tuerkisch', wordRe('turkisch\\w*|turkish|turkei|турецк[а-я]*|kunefe|kofte|kofta|lahmacun|pide|borek|burek|gozleme|menemen|doner|kebap|iskender|adana|sucuk|ayran|cacik|ezme|simit|manti|kadayif|baklava|lokum|sutlac|mercimek|karniyarik|imam bayildi|yufka|kumpir|пахлав[а-я]*|кюнефе|лахмаджун|долма')],
+  ['orientalisch', wordRe('oriental\\w*|middle eastern|libanes\\w*|arabisch\\w*|persisch\\w*|marokkan\\w*|syrisch\\w*|восточн[а-я]*|falafel|hummus|tahini|tahina|shakshuka|schakschuka|couscous|bulgur|shawarma|schawarma|harissa|ras el hanout|baharat|zaatar|sumach|granatapfelsirup|baba ganoush|tabbouleh|taboule|tajine|kunafa|knafeh|kanafeh|фалафел[а-я]*|хумус|шакшук[а-я]*|кус-?кус|булгур|кебаб')],
   ['franzoesisch', wordRe('franzos\\w*|french|француз[а-я]*|quiche|ratatouille|crepes?|galette|bouillabaisse|coq au vin|boeuf bourguignon|dauphinois|tarte tatin|croque|baguette|brioche|croissant\\w*|bechamel|dijon|provence|cassoulet|nicoise|vichyssoise|creme brulee|mousse au chocolat|clafoutis|киш|рататуй|круассан[а-я]*|крем-брюле|бриош[а-я]*')],
   ['amerikanisch', wordRe('amerikan\\w*|american|usa|американ[а-я]*|burger|cheeseburger|pulled pork|spareribs|bbq|barbecue|mac and cheese|mac n cheese|coleslaw|pancakes?|brownies?|cheesecake|buffalo wings|chicken wings|cornbread|sloppy joe|bagel|clam chowder|cobb salad|caesar salad|cajun|jambalaya|бургер[а-я]*|панкейк[а-я]*|брауни|чизкейк[а-я]*')],
   ['spanisch', wordRe('spanisch\\w*|spanish|испанск[а-я]*|paella|tapas|gazpacho|patatas bravas|aioli|chorizo|gambas al ajillo|albondigas|empanadas?|pimientos de padron|churros|crema catalana|serrano|manchego|паэль[а-я]*|тапас|гаспачо|чуррос')],
 ];
 
+// Ausdrückliche Herkunft im Titel oder in den Stichworten („türkische Version“) schlägt jede Zutat
+const CUISINE_EXPLICIT = {
+  italienisch: wordRe('italien\\w*|italian\\w*|итальян[а-я]*'),
+  deutsch: wordRe('deutsch\\w*|german|немецк[а-я]*|bayrisch\\w*|bayerisch\\w*|schwabisch\\w*'),
+  osteuropaeisch: wordRe('russisch\\w*|russian|ukrain\\w*|polnisch\\w*|polish|osteurop\\w*|русск[а-я]*|украинск[а-я]*|польск[а-я]*|славянск[а-я]*'),
+  asiatisch: wordRe('asiat\\w*|asian|japan\\w*|chines\\w*|thai\\w*|korean\\w*|koreanisch\\w*|vietnam\\w*|азиат[а-я]*|японск[а-я]*|китайск[а-я]*|тайск[а-я]*|корейск[а-я]*'),
+  mexikanisch: wordRe('mexik\\w*|mexican|мексикан[а-я]*|tex-?mex'),
+  indisch: wordRe('indisch\\w*|indian|индийск[а-я]*'),
+  griechisch: wordRe('griech\\w*|greek|греческ[а-я]*'),
+  tuerkisch: wordRe('turkisch\\w*|turkish|turkei|турецк[а-я]*'),
+  orientalisch: wordRe('oriental\\w*|middle eastern|libanes\\w*|arabisch\\w*|persisch\\w*|marokkan\\w*|syrisch\\w*|восточн[а-я]*'),
+  franzoesisch: wordRe('franzos\\w*|french|француз[а-я]*'),
+  amerikanisch: wordRe('amerikan\\w*|american|американ[а-я]*'),
+  spanisch: wordRe('spanisch\\w*|spanish|испанск[а-я]*'),
+};
+const firstAt = (re, text) => { const m = re.exec(text); return m ? m.index : -1; };
+
+// Eine klare Küche pro Rezept:
+// 1. von der KI bzw. von Hand gesetzt (r.cuisine), 2. ausdrücklich im Titel/Stichwort genannt,
+// 3. typische Gerichte und Zutaten mit Punkten (Titel zählt mehr als eine einzelne Zutat).
 export function classifyCuisine(r) {
   if (!r) return [];
-  const text = plain([r.title, r.description, ...(r.tags || []), ...(r.ingredients || []).map((i) => `${i.name || ''} ${i.note || ''}`)].join(' '));
-  const out = [];
+  if (r.cuisine === 'none') return [];
+  if (r.cuisine && CUISINES.some((c) => c.id === r.cuisine)) return [r.cuisine];
+  const title = plain(r.title);
+  const tags = plain((r.tags || []).join(' '));
+  const head = `${title} ${tags}`;
+  const named = Object.entries(CUISINE_EXPLICIT)
+    .map(([id, re]) => [id, firstAt(re, head)])
+    .filter(([, at]) => at >= 0)
+    .sort((a, b) => a[1] - b[1]);
+  if (named.length) return [named[0][0]];
+  const desc = plain(r.description);
+  const ingr = (r.ingredients || []).map((i) => plain(`${i.name || ''} ${i.note || ''}`));
+  const scored = [];
   for (const [id, re] of CUISINE_RULES) {
-    if (re.test(text)) out.push(id);
+    let score = 0;
+    if (re.test(title)) score += 3;
+    if (re.test(tags)) score += 2;
+    if (re.test(desc)) score += 1;
+    score += ingr.filter((x) => re.test(x)).length;
+    if (score >= 2) scored.push([id, score]);
   }
-  if (!out.includes('griechisch') && wordRe('feta|фета').test(text) && wordRe('oliven\\w*|olives?|oregano|pita|orzo|оливк[а-я]*|орегано').test(text)) {
-    out.push('griechisch');
+  const all = `${head} ${desc} ${ingr.join(' ')}`;
+  if (!scored.some(([id]) => id === 'griechisch') && wordRe('feta|фета').test(all) && wordRe('oliven\\w*|olives?|oregano|pita|orzo|оливк[а-я]*|орегано').test(all)) {
+    scored.push(['griechisch', 2.5]);
   }
-  return out;
+  return scored.sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, 1);
 }
 
 export const primaryCuisine = (r) => classifyCuisine(r)[0] || '';

@@ -261,6 +261,9 @@ const NUTRITION_SCHEMA = {
   required: ['per100g', 'perServing', 'note'],
 };
 
+// Küchen wie in js/catalog.js (CUISINES) plus „none“
+export const CUISINE_IDS = ['italienisch', 'deutsch', 'osteuropaeisch', 'asiatisch', 'mexikanisch', 'indisch', 'griechisch', 'tuerkisch', 'orientalisch', 'franzoesisch', 'amerikanisch', 'spanisch', 'none'];
+
 const RECIPE_SCHEMA = {
   type: 'object',
   properties: {
@@ -275,6 +278,11 @@ const RECIPE_SCHEMA = {
     steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Wartezeit oder Garzeit dieses Schritts in Minuten, sonst 0' } }, required: ['text', 'minutes'] } },
     tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Kategorie & Land/Küche, z. B. „italienisch“, „Dessert“, „Backen“, „Plätzchen“, „Pasta“, „vegetarisch“, „schnell“' },
     nutrition: NUTRITION_SCHEMA,
+    cuisine: {
+      type: 'string',
+      enum: CUISINE_IDS,
+      description: 'Genau EINE Herkunftsküche des Gerichts. Nennt Titel, Video oder Seite eine Herkunft (z. B. „türkische Version“), gilt diese. Einzelne Zutaten wie Mozzarella oder Sojasauce bestimmen die Küche nicht. „none“, wenn keine eindeutig passt.',
+    },
     language: { type: 'string', description: 'Sprache der Vorlage als Kürzel' },
     dishPhoto: {
       type: 'object',
@@ -284,7 +292,7 @@ const RECIPE_SCHEMA = {
     },
     problem: { type: 'string', description: 'Was nicht lesbar war oder fehlt, sonst leer' },
   },
-  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'language', 'dishPhoto', 'problem'],
+  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'cuisine', 'language', 'dishPhoto', 'problem'],
 };
 
 const LANG_RULE = {
@@ -353,6 +361,7 @@ function normRecipe(r) {
     steps,
     tags: (Array.isArray(r?.tags) ? r.tags : []).map(str).filter(Boolean).slice(0, 4),
     nutrition: normNutrition(r?.nutrition),
+    cuisine: CUISINE_IDS.includes(str(r?.cuisine)) ? str(r.cuisine) : '',
     textLang: getLang(),
     language: str(r?.language).toLowerCase().slice(0, 2),
     dishPhoto: dp && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number) } : null,
