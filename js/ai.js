@@ -809,11 +809,12 @@ const FRAME_SCHEMA = {
           index: { type: 'integer' },
           finishedDish: { type: 'boolean', description: 'Zeigt das fertige Gericht (nicht rohe Zutaten oder Zwischenschritte)' },
           box: { type: 'array', items: { type: 'number' }, description: '[ymin, xmin, ymax, xmax] 0–1000: bester Ausschnitt des Gerichts auf diesem Bild' },
+          dishComplete: { type: 'boolean', description: 'Ist das Gericht vollständig im Ausschnitt, an keiner Seite angeschnitten?' },
           textInBox: { type: 'boolean', description: 'Ist im Ausschnitt eingeblendete Schrift, Untertitel, Logo oder Sticker zu sehen, auch nur teilweise?' },
           personInBox: { type: 'boolean', description: 'Ist im Ausschnitt ein Gesicht, Mund, Kinn, Bart, Kopf oder Oberkörper zu sehen?' },
           score: { type: 'integer', description: '1–10: wie schön, scharf und appetitlich das Gericht im Ausschnitt aussieht' },
         },
-        required: ['index', 'finishedDish', 'box', 'textInBox', 'personInBox', 'score'],
+        required: ['index', 'finishedDish', 'box', 'dishComplete', 'textInBox', 'personInBox', 'score'],
       },
     },
   },
@@ -826,9 +827,9 @@ export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const prompt = [
     `Das sind ${list.length} Bilder (Nummer 0 bis ${list.length - 1}) aus einem Koch-Video zum Rezept „${title}“. Bewerte JEDES Bild einzeln.`,
-    'box: der beste Ausschnitt des Gerichts auf diesem Bild, [ymin, xmin, ymax, xmax] von 0 bis 1000, möglichst groß (mindestens 40 % der Bildbreite), so wie man es als Titelbild in ein Kochbuch setzen würde.',
+    'box: der beste Ausschnitt des Gerichts auf diesem Bild, [ymin, xmin, ymax, xmax] von 0 bis 1000, so wie man es als Titelbild in ein Kochbuch setzen würde. Das GANZE Gericht (Teller, Schüssel, Wrap, Blech) muss vollständig hinein, mit etwas Rand rundherum (etwa 8 % der Bildgröße); nichts vom Gericht darf angeschnitten sein. Lieber etwas mehr Hintergrund als zu knapp. Nicht unnötig hineinzoomen. Seitenverhältnis des Ausschnitts möglichst zwischen 4:5 (leicht hochkant) und 16:9 (quer).',
     'Lege den Ausschnitt so, dass KEINE eingeblendete Schrift, kein Untertitel, kein Logo und kein Sticker darin ist (nimm z. B. nur den Teil über oder unter der Schrift). Lege ihn so, dass KEIN Gesicht, Mund, Kinn, Bart, Kopf und kein Oberkörper eines Menschen darin ist. Hände oder Finger am Gericht sind in Ordnung.',
-    'Sag danach ehrlich, ob trotzdem Schrift (textInBox) oder eine Person (personInBox) im Ausschnitt bleibt.',
+    'Sag danach ehrlich, ob das Gericht vollständig drin ist (dishComplete) und ob trotzdem Schrift (textInBox) oder eine Person (personInBox) im Ausschnitt bleibt.',
     'Ist auf einem Bild gar kein Gericht zu sehen, gib box [0,0,0,0] und score 1.',
   ].join('\n');
   const parts = [];
@@ -853,6 +854,7 @@ export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
       .filter((x) => Number.isInteger(x.index) && x.index >= 0 && x.index < list.length && !x.personInBox
         && x.box.length === 4 && x.box.every(Number.isFinite) && (x.box[2] - x.box[0]) >= 250 && (x.box[3] - x.box[1]) >= 250)
       .sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
+        || (Number(b.dishComplete) - Number(a.dishComplete))
         || (Number(b.finishedDish) - Number(a.finishedDish))
         || ((b.score || 0) - (a.score || 0))
         || (((b.box[2] - b.box[0]) * (b.box[3] - b.box[1])) - ((a.box[2] - a.box[0]) * (a.box[3] - a.box[1]))));

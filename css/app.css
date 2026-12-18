@@ -136,13 +136,13 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
 .empty p { color: var(--ink-2); max-width: 34ch; margin: 0 auto; }
 
 /* Rezeptseite */
-.hero { position: relative; margin: calc(-18px - env(safe-area-inset-top, 0px)) -20px 0; aspect-ratio: 4 / 3.4; max-height: 62vh; overflow: hidden; background: var(--surface); }
+.hero { position: relative; margin: calc(-18px - env(safe-area-inset-top, 0px)) -20px 0; aspect-ratio: 4 / 3.4; max-height: 72vh; overflow: hidden; background: var(--surface); }
 .hero img { width: 100%; height: 100%; object-fit: cover; }
-.hero::after { content: ''; position: absolute; inset: auto 0 0 0; height: 40%; background: linear-gradient(transparent, var(--paper)); }
+.hero::after { content: ''; position: absolute; inset: auto 0 0 0; height: 22%; background: linear-gradient(transparent, var(--paper)); }
 .hero.no-img { aspect-ratio: 16 / 9; }
 .hero-ph svg { width: 22%; height: auto; opacity: .6; }
 .hero-bar { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 16px; right: 16px; display: flex; justify-content: space-between; z-index: 2; }
-.recipe { position: relative; margin-top: -40px; z-index: 1; }
+.recipe { position: relative; margin-top: -24px; z-index: 1; }
 .r-title { font-size: 36px; line-height: 1.05; letter-spacing: -.03em; margin: 0 0 8px; overflow-wrap: anywhere; }
 .r-desc { color: var(--ink-2); margin: 0 0 14px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }

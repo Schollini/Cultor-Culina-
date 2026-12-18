@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.8';
+export const APP_VERSION = '0.9.9';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -934,6 +934,7 @@ async function runJob(token) {
 // Speichert ein Gerichtsbild am Rezept (offline in IndexedDB)
 async function storeDishImage(r, blob, credit = null) {
   if (!blob) return;
+  try { const bm = await createImageBitmap(blob); r.imageAspect = +(bm.width / bm.height).toFixed(3); bm.close?.(); } catch { delete r.imageAspect; }
   r.imageId = `${r.id}-img`;
   await DB.putPhoto(r.imageId, blob);
   photos.set(r.imageId, blob);
@@ -1059,6 +1060,28 @@ function openFramePicker(r, frames) {
     if (route().page === 'r') render();
   }));
 }
+// Ausschnitt auf ein Format bringen, das die Rezeptseite ganz zeigen kann (4:5 bis 16:9):
+// nur VERGRÖSSERN (nie etwas vom Gericht wegnehmen), gleichmäßig um die Mitte, im Bild bleibend
+async function fitBox(blob, box) {
+  try {
+    const bm = await createImageBitmap(blob);
+    const W = bm.width; const H = bm.height;
+    bm.close?.();
+    let [y0, x0, y1, x1] = box.map((v) => Math.min(1000, Math.max(0, v)) / 1000);
+    let w = (x1 - x0) * W; let h = (y1 - y0) * H;
+    const grow = (a0, a1, need) => {
+      let lo = a0 - need / 2; let hi = a1 + need / 2;
+      if (lo < 0) { hi -= lo; lo = 0; }
+      if (hi > 1) { lo -= hi - 1; hi = 1; }
+      return [Math.max(0, lo), Math.min(1, hi)];
+    };
+    if (w / h < 0.8) [x0, x1] = grow(x0, x1, (h * 0.8 - w) / W);
+    else if (w / h > 16 / 9) [y0, y1] = grow(y0, y1, (w / (16 / 9) - h) / H);
+    return [y0, x0, y1, x1].map((v) => Math.round(v * 1000));
+  } catch {
+    return box;
+  }
+}
 // Gerichtsbild NUR aus dem Video bzw. Beitrag selbst (nie ein fremdes Foto):
 // Die KI wählt unter den Bildern das schönste mit dem fertigen Gericht und schneidet es ohne
 // Personen zu. Gibt es kein passendes Bild, nur das Foto der verlinkten Rezeptseite des Erstellers.
@@ -1067,7 +1090,7 @@ async function safeDishImage(frames, title, { siteImage = '', siteUrl = '' } = {
   if (list.length) {
     try {
       const { index, box } = await AI.pickDishImage(list, title);
-      if (index >= 0 && box) return { blob: await Img.shrink(list[index], DISH_MAX, box, DISH_Q) };
+      if (index >= 0 && box) return { blob: await Img.shrink(list[index], DISH_MAX, await fitBox(list[index], box), DISH_Q) };
     } catch { /* weiter mit der Rezeptseite */ }
   }
   if (siteImage?.length) {
@@ -1232,8 +1255,8 @@ function viewRecipe(id) {
       ${isAutoTranslating ? '' : `<button class="btn outline sm" type="button" data-act="translate-recipe">${icon.sparkle}${esc(t('translate_btn', { to: t(`lang_name_${appLang}`) }))}</button>`}
     </div>` : '';
   return `
-    <div class="hero ${img ? '' : 'no-img'}">
-      ${img ? `<img src="${esc(img)}" alt="">` : `<span class="hero-ph">${icon.pot}</span>`}
+    <div class="hero ${img ? '' : 'no-img'}"${img && r.imageAspect ? ` style="aspect-ratio:${heroAspect(r.imageAspect)}"` : ''}>
+      ${img ? `<img src="${esc(img)}" alt="" data-hero-img>` : `<span class="hero-ph">${icon.pot}</span>`}
       <div class="hero-bar"><a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
         <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="${esc(t('edit_title'))}">${icon.edit}</a></div>
     </div>
@@ -1833,7 +1856,17 @@ function openBookFormSheet(existing = null) {
 }
 
 // ---------- Nach dem Zeichnen
+// Rezeptbild in seinem eigenen Format zeigen (zwischen 4:5 hochkant und 16:9), damit nichts vom
+// Gericht abgeschnitten wird
+const heroAspect = (a) => Math.min(16 / 9, Math.max(4 / 5, Number(a) || 1.18)).toFixed(3);
+function fitHeroImage() {
+  const im = document.querySelector('[data-hero-img]');
+  if (!im) return;
+  const apply = () => { if (im.naturalWidth && im.naturalHeight) im.closest('.hero').style.aspectRatio = heroAspect(im.naturalWidth / im.naturalHeight); };
+  if (im.complete) apply(); else im.addEventListener('load', apply, { once: true });
+}
 function afterRender(page) {
+  if (page === 'r') fitHeroImage();
   if (page === 'home') {
     const q = document.getElementById('q');
     q?.addEventListener('input', () => {
@@ -2209,6 +2242,7 @@ async function handleShareFile(file) {
 
 async function setRecipeImage(r, blob) {
   const small = await Img.shrink(blob, DISH_MAX, null, DISH_Q);
+  try { const bm = await createImageBitmap(small); r.imageAspect = +(bm.width / bm.height).toFixed(3); bm.close?.(); } catch { delete r.imageAspect; }
   if (r.imageId) Img.forget(r.imageId);
   r.imageId = r.imageId || `${r.id}-img`;
   await DB.putPhoto(r.imageId, small);
