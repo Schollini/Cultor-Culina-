@@ -68,6 +68,8 @@ export function upsertBook(book) {
     recipeIds: Array.isArray(book.recipeIds) ? [...new Set(book.recipeIds)] : [],
     createdAt: book.createdAt || new Date().toISOString(),
   };
+  if (book.textLang) next.textLang = String(book.textLang).toLowerCase().slice(0, 2);
+  if (book.i18n && typeof book.i18n === 'object') next.i18n = book.i18n;
   const idx = list.findIndex((b) => b.id === next.id);
   if (idx >= 0) list[idx] = next;
   else list.unshift(next);

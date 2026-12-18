@@ -645,6 +645,116 @@ export function recipeLang(r) {
   return 'de';
 }
 
+// Erkennt die Sprache eines selbst benannten Kochbuchs (de | en | ru)
+export function bookLang(book) {
+  const explicit = String(book?.textLang || '').toLowerCase().trim();
+  if (explicit === 'de' || explicit === 'en' || explicit === 'ru') return explicit;
+  const sample = `${book?.title || ''} ${book?.subtitle || ''}`.trim();
+  if (/[А-Яа-яЁё]/.test(sample)) return 'ru';
+  if (/[äöüßÄÖÜ]|\b(kochbuch|rezepte?|küche|erstes?|meine?s?|lieblings\w*|sonntag\w*|familie\w*|oma\w*|mama\w*|backen|kochen|gerichte?|frühstück|abendessen|kuchen|plätzchen|nudeln|kartoffel\w*|und|für|mit|von|aus|zum|zur)\b/i.test(sample)) return 'de';
+  if (/\b(cookbook|recipes?|kitchen|first|my|favorites?|favourites?|sunday|family|baking|cooking|dishes?|breakfast|dinner|desserts?|cookies?|pasta|chicken|with|and|for)\b/i.test(sample)) return 'en';
+  return 'de';
+}
+
+function recipeTextSnapshot(r) {
+  return {
+    title: String(r?.title || ''),
+    description: String(r?.description || ''),
+    ingredients: (r?.ingredients || []).map((i) => ({
+      unit: String(i?.unit || ''),
+      name: String(i?.name || ''),
+      note: String(i?.note || ''),
+      group: String(i?.group || ''),
+    })),
+    steps: (r?.steps || []).map((s) => String(s?.text || '')),
+    tags: Array.isArray(r?.tags) ? r.tags.map((x) => String(x || '')).filter(Boolean).slice(0, 4) : [],
+    nutritionNote: String(r?.nutrition?.note || ''),
+    problem: String(r?.problem || ''),
+  };
+}
+
+function mergeRecipeSnapshot(recipe, snap, targetLang, i18n) {
+  const str = (v) => String(v ?? '').trim();
+  const origIngr = recipe?.ingredients || [];
+  const trIngr = Array.isArray(snap?.ingredients) ? snap.ingredients : [];
+  const ingredients = origIngr.map((orig, idx) => {
+    const ti = trIngr[idx];
+    return {
+      amount: orig.amount || 0,
+      unit: ti ? str(ti.unit) : (orig.unit || ''),
+      name: ti && str(ti.name) ? str(ti.name) : (orig.name || ''),
+      note: ti ? str(ti.note) : (orig.note || ''),
+      group: ti ? str(ti.group) : (orig.group || ''),
+    };
+  });
+  const origSteps = recipe?.steps || [];
+  const trSteps = Array.isArray(snap?.steps) ? snap.steps : [];
+  const steps = origSteps.map((orig, idx) => ({
+    text: str(trSteps[idx]) || orig.text,
+    minutes: orig.minutes || 0,
+  }));
+  const nutrition = recipe?.nutrition
+    ? { ...recipe.nutrition, note: snap?.nutritionNote !== undefined ? str(snap.nutritionNote).slice(0, 180) : (recipe.nutrition.note || '') }
+    : null;
+  return {
+    ...recipe,
+    title: str(snap?.title) || recipe.title,
+    description: snap?.description !== undefined ? str(snap.description) : (recipe.description || ''),
+    ingredients,
+    steps,
+    tags: Array.isArray(snap?.tags) && snap.tags.length ? snap.tags.map(str).filter(Boolean).slice(0, 4) : (recipe.tags || []),
+    nutrition,
+    problem: snap?.problem !== undefined ? str(snap.problem) : (recipe.problem || ''),
+    textLang: targetLang,
+    i18n,
+  };
+}
+
+const TARGET_LANG_NAME = {
+  de: 'Deutsch (natürliches, idiomatisches Küchendeutsch)',
+  en: 'English (natural culinary English)',
+  ru: 'Русский (естественный кулинарный русский язык)',
+};
+
+// Wendet eine bereits zwischengespeicherte Übersetzung sofort ohne KI-Anfrage an
+export function applyRecipeTranslation(recipe, targetLang = getLang()) {
+  const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
+  const curLang = recipeLang(recipe);
+  const i18n = { ...(recipe?.i18n && typeof recipe.i18n === 'object' ? recipe.i18n : {}) };
+  if (!i18n[curLang]) i18n[curLang] = recipeTextSnapshot(recipe);
+  if (curLang === target) {
+    const changed = recipe?.textLang !== target || !recipe?.i18n?.[curLang];
+    return { recipe: { ...recipe, textLang: target, i18n }, fromCache: true, changed };
+  }
+  const cached = i18n[target];
+  if (cached && cached.title) {
+    return { recipe: mergeRecipeSnapshot(recipe, cached, target, i18n), fromCache: true, changed: true };
+  }
+  return { recipe: { ...recipe, i18n }, fromCache: false, changed: false };
+}
+
+export function applyBookTranslation(book, targetLang = getLang()) {
+  const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
+  const curLang = bookLang(book);
+  const i18n = { ...(book?.i18n && typeof book.i18n === 'object' ? book.i18n : {}) };
+  if (!i18n[curLang] && book?.title) {
+    i18n[curLang] = { title: String(book.title || ''), subtitle: String(book.subtitle || '') };
+  }
+  if (curLang === target) {
+    const changed = book?.textLang !== target || !book?.i18n?.[curLang];
+    return { book: { ...book, textLang: target, i18n }, fromCache: true, changed };
+  }
+  const cached = i18n[target];
+  if (cached && cached.title) {
+    return {
+      book: { ...book, title: cached.title, subtitle: cached.subtitle || '', textLang: target, i18n },
+      fromCache: true,
+      changed: true,
+    };
+  }
+  return { book: { ...book, i18n }, fromCache: false, changed: false };
+}
+
 const TRANSLATE_SCHEMA = {
   type: 'object',
   properties: {
@@ -671,29 +781,17 @@ const TRANSLATE_SCHEMA = {
   required: ['title', 'description', 'ingredients', 'steps', 'tags', 'nutritionNote', 'problem'],
 };
 
-const TARGET_LANG_NAME = {
-  de: 'Deutsch (natürliches, idiomatisches Küchendeutsch)',
-  en: 'English (natural culinary English)',
-  ru: 'Русский (естественный кулинарный русский язык)',
-};
-
-// Übersetzt ein bestehendes oder geteiltes Rezept sauber in die Zielsprache (behält Mengen, Zeiten, Nährwerte & Fotos)
+// Übersetzt ein bestehendes oder geteiltes Rezept sauber in die Zielsprache (mit Cache pro Sprache)
 export async function translateRecipe(recipe, targetLang = getLang(), { timeoutMs = 90000 } = {}) {
   const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
-  const payload = {
-    title: recipe?.title || '',
-    description: recipe?.description || '',
-    ingredients: (recipe?.ingredients || []).map((i) => ({
-      unit: i.unit || '',
-      name: i.name || '',
-      note: i.note || '',
-      group: i.group || '',
-    })),
-    steps: (recipe?.steps || []).map((s) => s.text || ''),
-    tags: recipe?.tags || [],
-    nutritionNote: recipe?.nutrition?.note || '',
-    problem: recipe?.problem || '',
-  };
+  const hit = applyRecipeTranslation(recipe, target);
+  if (hit.fromCache) return { recipe: hit.recipe, model: 'cache' };
+
+  const origLang = recipeLang(recipe);
+  const i18n = { ...(hit.recipe.i18n || {}) };
+  if (!i18n[origLang]) i18n[origLang] = recipeTextSnapshot(recipe);
+
+  const payload = recipeTextSnapshot(recipe);
   const prompt = [
     `Übersetze das folgende Kochrezept vollständig und natürlich in: ${TARGET_LANG_NAME[target]}.`,
     'Wichtig:',
@@ -713,39 +811,8 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
   try {
     const { data, model } = await withFallback(run, controller.signal);
     const tr = parseJson(textOf(data));
-    const str = (v) => String(v ?? '').trim();
-    const origIngr = recipe?.ingredients || [];
-    const trIngr = Array.isArray(tr?.ingredients) ? tr.ingredients : [];
-    const ingredients = origIngr.map((orig, idx) => {
-      const ti = trIngr[idx];
-      return {
-        amount: orig.amount || 0,
-        unit: ti ? str(ti.unit) : (orig.unit || ''),
-        name: ti && str(ti.name) ? str(ti.name) : (orig.name || ''),
-        note: ti ? str(ti.note) : (orig.note || ''),
-        group: ti ? str(ti.group) : (orig.group || ''),
-      };
-    });
-    const origSteps = recipe?.steps || [];
-    const trSteps = Array.isArray(tr?.steps) ? tr.steps : [];
-    const steps = origSteps.map((orig, idx) => ({
-      text: str(trSteps[idx]) || orig.text,
-      minutes: orig.minutes || 0,
-    }));
-    const nutrition = recipe?.nutrition
-      ? { ...recipe.nutrition, note: tr?.nutritionNote !== undefined ? str(tr.nutritionNote).slice(0, 180) : (recipe.nutrition.note || '') }
-      : null;
-    const translated = {
-      ...recipe,
-      title: str(tr?.title) || recipe.title,
-      description: tr?.description !== undefined ? str(tr.description) : (recipe.description || ''),
-      ingredients,
-      steps,
-      tags: Array.isArray(tr?.tags) && tr.tags.length ? tr.tags.map(str).filter(Boolean).slice(0, 4) : (recipe.tags || []),
-      nutrition,
-      problem: tr?.problem !== undefined ? str(tr.problem) : (recipe.problem || ''),
-      textLang: target,
-    };
+    const translated = mergeRecipeSnapshot(recipe, tr, target, i18n);
+    translated.i18n = { ...i18n, [target]: recipeTextSnapshot(translated) };
     return { recipe: translated, model };
   } finally {
     clearTimeout(timer);
@@ -763,6 +830,16 @@ const BOOK_META_SCHEMA = {
 
 export async function translateBookMeta(book, targetLang = getLang(), { timeoutMs = 45000 } = {}) {
   const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
+  const hit = applyBookTranslation(book, target);
+  if (hit.fromCache) {
+    return {
+      title: hit.book.title || '',
+      subtitle: hit.book.subtitle || '',
+      textLang: target,
+      i18n: hit.book.i18n,
+    };
+  }
+  const i18n = { ...(hit.book.i18n || {}) };
   const prompt = [
     `Übersetze Titel und Untertitel dieses Kochbuchs natürlich in: ${TARGET_LANG_NAME[target]}. Lass einen leeren Untertitel leer.`,
     JSON.stringify({ title: book?.title || '', subtitle: book?.subtitle || '' }),
@@ -776,10 +853,10 @@ export async function translateBookMeta(book, targetLang = getLang(), { timeoutM
   try {
     const { data } = await withFallback(run, controller.signal);
     const tr = parseJson(textOf(data));
-    return {
-      title: String(tr?.title || '').trim() || book?.title || '',
-      subtitle: String(tr?.subtitle || '').trim(),
-    };
+    const title = String(tr?.title || '').trim() || book?.title || '';
+    const subtitle = String(tr?.subtitle || '').trim();
+    i18n[target] = { title, subtitle };
+    return { title, subtitle, textLang: target, i18n };
   } finally {
     clearTimeout(timer);
   }

@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.8.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -64,6 +64,127 @@ function toast(text, action = null, ms = 3500) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+let langSync = null; // { token, targetLang, done, total }
+let activeSyncToken = '';
+function updateSyncBanner() {
+  let el = document.querySelector('.sync-banner');
+  if (!langSync) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'sync-banner';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    document.body.append(el);
+  }
+  const langName = t(`lang_name_${langSync.targetLang}`);
+  el.innerHTML = `<span class="spinner sm" aria-hidden="true"></span><span>${esc(t('sync_translating', { lang: langName, done: langSync.done, total: langSync.total }))}</span>`;
+}
+
+async function syncLibraryToLanguage(targetLang, { silentIfEmpty = false } = {}) {
+  const token = uuid();
+  activeSyncToken = token;
+  let restoredAny = false;
+
+  // 1) Bereits zwischengespeicherte Übersetzungen sofort ohne KI-Anfrage wiederherstellen
+  for (const r of recipes) {
+    const hit = AI.applyRecipeTranslation(r, targetLang);
+    if (hit.changed) {
+      Object.assign(r, hit.recipe);
+      await DB.putRecipe(r);
+      restoredAny = true;
+    }
+  }
+  const allBooks = Books.getBooks();
+  let booksChanged = false;
+  for (let i = 0; i < allBooks.length; i += 1) {
+    const b = allBooks[i];
+    if (b.mode === 'auto' && !b.customTitle) continue;
+    const hit = AI.applyBookTranslation(b, targetLang);
+    if (hit.changed) {
+      allBooks[i] = hit.book;
+      booksChanged = true;
+      restoredAny = true;
+    }
+  }
+  if (booksChanged) Books.saveBooks(allBooks);
+  if (activeSyncToken !== token) return;
+  if (restoredAny) render();
+
+  // 2) Alle noch unübersetzten eigenen Kochbücher & Rezepte sammeln
+  const pendingBooks = Books.getBooks().filter((b) => (b.mode !== 'auto' || b.customTitle) && AI.bookLang(b) !== targetLang);
+  const pendingRecipes = recipes.filter((r) => AI.recipeLang(r) !== targetLang);
+  const total = pendingBooks.length + pendingRecipes.length;
+
+  if (!total) {
+    langSync = null;
+    updateSyncBanner();
+    if (!silentIfEmpty) toast(t('lang_saved_toast'));
+    return;
+  }
+  if (!AI.hasKey()) {
+    langSync = null;
+    updateSyncBanner();
+    if (!silentIfEmpty) toast(t('sync_need_key'), null, 5000);
+    return;
+  }
+
+  langSync = { token, targetLang, done: 0, total };
+  updateSyncBanner();
+  render();
+
+  let failed = 0;
+  const pause = () => new Promise((res) => setTimeout(res, 350));
+
+  for (const b of pendingBooks) {
+    if (activeSyncToken !== token) return;
+    try {
+      const tr = await AI.translateBookMeta(b, targetLang);
+      if (activeSyncToken !== token) return;
+      const fresh = Books.bookById(b.id);
+      if (fresh) {
+        Books.upsertBook({ ...fresh, title: tr.title, subtitle: tr.subtitle, textLang: tr.textLang, i18n: tr.i18n });
+      }
+    } catch {
+      failed += 1;
+    }
+    if (activeSyncToken !== token) return;
+    langSync.done += 1;
+    updateSyncBanner();
+    render();
+    if (langSync.done < total) await pause();
+  }
+
+  for (const rec of pendingRecipes) {
+    if (activeSyncToken !== token) return;
+    try {
+      const { recipe: tr } = await AI.translateRecipe(rec, targetLang);
+      if (activeSyncToken !== token) return;
+      const live = byId(rec.id);
+      if (live) {
+        Object.assign(live, tr);
+        await DB.putRecipe(live);
+      }
+    } catch {
+      failed += 1;
+    }
+    if (activeSyncToken !== token) return;
+    langSync.done += 1;
+    updateSyncBanner();
+    render();
+    if (langSync.done < total) await pause();
+  }
+
+  if (activeSyncToken !== token) return;
+  langSync = null;
+  updateSyncBanner();
+  render();
+  const langName = t(`lang_name_${targetLang}`);
+  toast(failed ? t('sync_partial') : t('sync_done', { lang: langName }), null, failed ? 5500 : 4000);
 }
 
 // ---------- Daten im Speicher
@@ -548,6 +669,7 @@ async function runImportPackage(token, pkg) {
 
     let bookTitle = pkg.book.title || '';
     let bookSub = pkg.book.subtitle || '';
+    let bookI18n;
     const isAutoBook = pkg.book.mode === 'auto' && !!(pkg.book.category || pkg.book.cuisine);
     if (isAutoBook) {
       const topic = pkg.book.cuisine ? Catalog.cuisineById(pkg.book.cuisine) : Catalog.categoryById(pkg.book.category);
@@ -559,9 +681,10 @@ async function runImportPackage(token, pkg) {
       j.stage = t('share_import_book_meta');
       render();
       try {
-        const meta = await AI.translateBookMeta(pkg.book, targetLang);
+        const meta = await AI.translateBookMeta({ ...pkg.book, textLang: pkg.lang }, targetLang);
         bookTitle = meta.title || bookTitle;
         bookSub = meta.subtitle || bookSub;
+        bookI18n = meta.i18n;
       } catch { /* Originaltitel behalten */ }
     }
     if (job?.token !== token) return;
@@ -576,6 +699,8 @@ async function runImportPackage(token, pkg) {
       category: isAutoBook ? pkg.book.category : '',
       cuisine: isAutoBook ? pkg.book.cuisine : '',
       recipeIds: isAutoBook ? [] : newIds,
+      textLang: isAutoBook ? undefined : (bookI18n ? targetLang : (pkg.lang || targetLang)),
+      i18n: isAutoBook ? undefined : bookI18n,
     });
     await loadAll();
     job = null;
@@ -829,9 +954,10 @@ function viewRecipe(id) {
   const srcName = src.kind === 'photo' ? t('src_photo') : src.kind === 'video' ? t('src_video') : src.kind === 'link' ? t('src_link') : src.kind === 'share' ? t('src_share') : t('src_text');
   const rLang = AI.recipeLang(r);
   const appLang = I18n.getLang();
+  const isAutoTranslating = langSync && langSync.targetLang === appLang;
   const translateBanner = rLang !== appLang ? `<div class="translate-bar">
-      <span>${icon.globe}${esc(t('translate_banner', { from: t(`lang_name_${rLang}`) }))}</span>
-      <button class="btn outline sm" type="button" data-act="translate-recipe">${icon.sparkle}${esc(t('translate_btn', { to: t(`lang_name_${appLang}`) }))}</button>
+      <span>${isAutoTranslating ? '<span class="spinner sm" aria-hidden="true"></span>' : icon.globe}${esc(isAutoTranslating ? t('translate_busy') : t('translate_banner', { from: t(`lang_name_${rLang}`) }))}</span>
+      ${isAutoTranslating ? '' : `<button class="btn outline sm" type="button" data-act="translate-recipe">${icon.sparkle}${esc(t('translate_btn', { to: t(`lang_name_${appLang}`) }))}</button>`}
     </div>` : '';
   return `
     <div class="hero ${img ? '' : 'no-img'}">
@@ -997,6 +1123,7 @@ function viewSettings() {
       <div class="seg tri" role="group" aria-label="${esc(t('set_lang_title'))}">
         ${I18n.LANGS.map((l) => `<button type="button" data-act="set-lang" data-lang="${l.id}" aria-pressed="${l.id === curLang}">${esc(l.native)}</button>`).join('')}
       </div>
+      ${langSync ? `<p class="sync-inline"><span class="spinner sm" aria-hidden="true"></span><span>${esc(t('sync_translating', { lang: t(`lang_name_${langSync.targetLang}`), done: langSync.done, total: langSync.total }))}</span></p>` : ''}
     </section>
     <section class="sec">
       <h2>${esc(t('set_ai_title'))}</h2>
@@ -1373,11 +1500,13 @@ function openBookFormSheet(existing = null) {
       if (!title) return;
       const rids = [...f.querySelectorAll('input[name="rid"]:checked')].map((i) => i.value);
       const savedId = existing?.id || uuid();
+      const subtitle = f.subtitle.value.trim();
       const keptAutoTitle = existing && bmode !== 'manual' && !existing.customTitle && title === Books.displayTitle(existing);
+      const textChanged = !existing || title !== Books.displayTitle(existing) || subtitle !== Books.displaySubtitle(existing);
       Books.upsertBook({
         id: savedId,
         title,
-        subtitle: f.subtitle.value.trim(),
+        subtitle,
         customTitle: bmode === 'manual' ? true : !keptAutoTitle,
         theme: themeId,
         mode: bmode === 'manual' ? 'manual' : 'auto',
@@ -1385,6 +1514,8 @@ function openBookFormSheet(existing = null) {
         cuisine: bmode === 'cuisine' ? f.cuisine.value : '',
         recipeIds: rids,
         createdAt: existing?.createdAt,
+        textLang: bmode === 'manual' || !keptAutoTitle ? (textChanged ? I18n.getLang() : (existing?.textLang || I18n.getLang())) : undefined,
+        i18n: bmode === 'manual' || !keptAutoTitle ? (textChanged ? undefined : existing?.i18n) : undefined,
       });
       closeSheet();
       toast(existing ? t('book_saved_toast') : t('book_created_toast'));
@@ -1457,8 +1588,10 @@ document.addEventListener('submit', async (e) => {
       totalMinutes: num(el.totalMinutes.value),
       ingredients: el.ingredients.value.split('\n').map((l) => l.trim()).filter(Boolean).map(parseIngredientLine),
       steps: el.steps.value.split('\n').map((l) => l.trim()).filter(Boolean).map((text, n) => ({ text, minutes: r.steps?.[n]?.text === text ? r.steps[n].minutes : 0 })),
+      textLang: I18n.getLang(),
       isNew: false,
     });
+    delete r.i18n;
     await DB.putRecipe(r);
     portions.delete(r.id);
     location.hash = `#/r/${r.id}`;
@@ -1639,6 +1772,8 @@ document.addEventListener('click', async (e) => {
       try {
         const { nutrition } = await AI.estimateNutrition(r);
         r.nutrition = nutrition;
+        const curL = I18n.getLang();
+        if (r.i18n?.[curL]) r.i18n[curL].nutritionNote = nutrition.note || '';
         await DB.putRecipe(r);
         toast(t('nutr_done'));
       } catch (ex) { toast(ex.message || t('nutr_err'), null, 6000); }
@@ -1678,11 +1813,12 @@ document.addEventListener('click', async (e) => {
     case 'shop-clear-done': setShopping(shopping().filter((x) => !x.done)); render(); break;
     case 'shop-clear': if (confirm(t('shop_clear_confirm'))) { setShopping([]); render(); } break;
     case 'shop-share': share(t('shop_title'), shoppingText()); break;
-    case 'set-lang':
-      I18n.setLang(el.dataset.lang);
+    case 'set-lang': {
+      const nextLang = I18n.setLang(el.dataset.lang);
       render();
-      toast(t('lang_saved_toast'));
+      syncLibraryToLanguage(nextLang);
       break;
+    }
     case 'key': openKeySheet(); break;
     case 'key-take': AI.setKey(AI.otherKey()); toast(t('key_taken_toast')); render(); break;
     case 'export': exportBackup(); break;
@@ -1819,4 +1955,5 @@ importInput.addEventListener('change', async () => {
   render();
   document.getElementById('splash')?.classList.add('gone');
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  syncLibraryToLanguage(I18n.getLang(), { silentIfEmpty: true });
 })();
