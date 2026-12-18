@@ -1,0 +1,325 @@
+// Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
+// Der Schlüssel liegt nur auf diesem Gerät.
+
+const KEY_STORE = 'culina.geminiKey';
+const MODEL_STORE = 'culina.geminiModel';
+// Cultor Flora und Cultor TCG laufen unter derselben Adresse: deren Schlüssel kann man übernehmen
+const OTHER_KEYS = ['pflanzen.geminiKey', 'karten.geminiKey'];
+const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
+
+export const MODELS = [
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (empfohlen)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (neuer, öfter überlastet)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (schneller, einfacher)' },
+];
+export const modelName = (id) => (MODELS.find((m) => m.id === id)?.label || id).replace(/\s*\(.*\)$/, '');
+
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* Speicher nicht verfügbar */ } },
+};
+
+export const getKey = () => store.get(KEY_STORE);
+export const setKey = (v) => store.set(KEY_STORE, (v || '').trim());
+export const hasKey = () => !!getKey();
+export const getModel = () => store.get(MODEL_STORE) || MODELS[0].id;
+export const setModel = (v) => store.set(MODEL_STORE, (v || '').trim());
+export const otherKey = () => OTHER_KEYS.map((k) => store.get(k)).find((k) => k && k !== getKey()) || '';
+
+export class AiError extends Error {}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1]);
+    r.onerror = () => reject(new AiError('Das Foto konnte nicht gelesen werden.'));
+    r.readAsDataURL(blob);
+  });
+}
+
+async function call(body, signal, model = getModel(), key = getKey()) {
+  if (!key) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du trägst ihn unter Einstellungen ein.');
+  let res;
+  try {
+    res = await fetch(`${ENDPOINT}${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (ex) {
+    if (ex.name === 'AbortError') throw new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.');
+    throw new AiError('Keine Verbindung zur KI. Prüf deine Internetverbindung.');
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* leere Antwort */ }
+  if (!res.ok) {
+    const msg = data?.error?.message || '';
+    const err = new AiError(explainError(res.status, msg, model));
+    err.status = res.status;
+    err.raw = msg;
+    // Google nennt bei „Kontingent aufgebraucht“ oft, wie lange man warten soll (z. B. "34s")
+    const delay = (data?.error?.details || []).map((d) => d?.retryDelay).find(Boolean);
+    const sec = parseFloat(String(delay || ''));
+    if (Number.isFinite(sec)) err.retryAfter = sec;
+    throw err;
+  }
+  return data;
+}
+
+function explainError(status, msg, model) {
+  const m = msg.toLowerCase();
+  if (m.includes('api key not valid') || m.includes('api_key_invalid') || status === 401) return 'Der Gemini-Schlüssel ist ungültig. Prüf ihn in den Einstellungen.';
+  if (status === 429) return 'Das kostenlose Kontingent ist gerade aufgebraucht. Versuch es in ein paar Minuten wieder oder wähl in den Einstellungen ein anderes Modell.';
+  if (status === 404) return `Das Modell „${model}“ ist nicht verfügbar. Wähl in den Einstellungen ein anderes Modell.`;
+  if (status === 403 && m.includes('location')) return 'Die KI ist von deinem Standort aus gerade nicht erreichbar.';
+  if (status === 403) return 'Der Gemini-Schlüssel hat keine Berechtigung. Erstell unter aistudio.google.com einen neuen Schlüssel.';
+  if (status >= 500) return 'Bei Google gibt es gerade eine Störung. Versuch es gleich noch einmal.';
+  return `Die KI-Anfrage ist fehlgeschlagen (${status}). ${msg.slice(0, 200)}`.trim();
+}
+
+function textOf(data) {
+  const cand = data?.candidates?.[0];
+  const text = (cand?.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('');
+  if (!text) {
+    const reason = cand?.finishReason || data?.promptFeedback?.blockReason;
+    throw new AiError(reason === 'SAFETY' ? 'Die KI hat dieses Foto abgelehnt. Versuch ein anderes Foto.' : 'Die KI hat keine Antwort geliefert. Versuch es noch einmal.');
+  }
+  return text;
+}
+
+function parseJson(text) {
+  const clean = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try {
+    return JSON.parse(clean);
+  } catch {
+    const start = clean.indexOf('{');
+    const end = clean.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try { return JSON.parse(clean.slice(start, end + 1)); } catch { /* unten */ }
+    }
+    throw new AiError('Die Antwort der KI war unvollständig. Versuch es noch einmal.');
+  }
+}
+
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  const t = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); reject(new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.')); }, { once: true });
+});
+
+const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
+
+// Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
+// strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das schlechter liest.
+const isLite = (id) => /lite/i.test(id);
+async function withFallback(run, signal, { strong = false } = {}) {
+  const first = getModel();
+  const order = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+  let lastErr;
+  for (const model of order) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return { data: await run(model), model };
+      } catch (ex) {
+        lastErr = ex;
+        if (!retryable(ex)) throw ex;
+        if (ex.status === 404 || ex.status === 429) break;
+        if (attempt === 0) await sleep(2000, signal);
+      }
+    }
+  }
+  if (lastErr instanceof AiError) lastErr.message = `Keines der KI-Modelle hat geantwortet. ${lastErr.message}`;
+  throw lastErr;
+}
+
+export async function testKey(key) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const { model } = await withFallback(
+      (m) => call({ contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit dem Wort: bereit' }] }] }, controller.signal, m, key),
+      controller.signal,
+    );
+    return model;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- Sealed-Produkte (Booster, Display, Elite-Trainer-Box, Tin …)
+
+
+// ---------- Rezepte
+
+const INGREDIENT = {
+  type: 'object',
+  properties: {
+    amount: { type: 'number', description: 'Menge als Zahl (0,5 für ½); 0, wenn keine Menge angegeben ist („Salz nach Geschmack“)' },
+    unit: { type: 'string', description: 'Einheit kurz: g, kg, ml, l, EL, TL, Prise, Stück, Bund, Dose, Zehe … oder leer' },
+    name: { type: 'string', description: 'Zutat, z. B. „Mehl (Type 405)“' },
+    note: { type: 'string', description: 'Zusatz wie „fein gehackt“ oder „zimmerwarm“, sonst leer' },
+    group: { type: 'string', description: 'Gruppe, falls das Rezept die Zutaten gliedert (z. B. „Für den Teig“), sonst leer' },
+  },
+  required: ['amount', 'unit', 'name', 'note', 'group'],
+};
+
+const RECIPE_SCHEMA = {
+  type: 'object',
+  properties: {
+    isRecipe: { type: 'boolean', description: 'Ist ein Rezept zu erkennen?' },
+    title: { type: 'string' },
+    description: { type: 'string', description: 'Ein bis zwei Sätze, worum es geht und wie es schmeckt' },
+    servings: { type: 'integer', description: 'Portionen laut Rezept; 0, wenn unbekannt' },
+    prepMinutes: { type: 'integer', description: 'Vorbereitung in Minuten; 0, wenn unbekannt' },
+    totalMinutes: { type: 'integer', description: 'Gesamtzeit in Minuten (mit Garen, ohne lange Kühlzeiten); 0, wenn unbekannt' },
+    difficulty: { type: 'string', enum: ['leicht', 'mittel', 'anspruchsvoll', ''] },
+    ingredients: { type: 'array', items: INGREDIENT },
+    steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Wartezeit oder Garzeit dieses Schritts in Minuten, sonst 0' } }, required: ['text', 'minutes'] } },
+    tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, z. B. „vegetarisch“, „Pasta“, „schnell“' },
+    language: { type: 'string', description: 'Sprache der Vorlage als Kürzel' },
+    dishPhoto: {
+      type: 'object',
+      description: 'Foto des fertigen Gerichts auf den Seiten, falls vorhanden',
+      properties: { page: { type: 'integer', description: 'Nummer des Fotos (ab 0), auf dem es ist; -1, wenn keins' }, box: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] 0–1000' } },
+      required: ['page', 'box'],
+    },
+    problem: { type: 'string', description: 'Was nicht lesbar war oder fehlt, sonst leer' },
+  },
+  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'language', 'dishPhoto', 'problem'],
+};
+
+const RULES = [
+  'Schreib alles auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze sie und rechne amerikanische Maße (cups, oz, °F) in Gramm, Milliliter und °C um.',
+  'Übernimm Mengen genau so wie angegeben, erfinde keine. Fehlen Mengen, lass amount 0.',
+  'Schritte kurz und klar, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne Temperaturen und Zeiten.',
+  'Ist kein Rezept zu erkennen, setze isRecipe auf false und beschreib in problem, warum.',
+];
+
+function normRecipe(r) {
+  const str = (v) => String(v ?? '').trim();
+  const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+  const ingredients = (Array.isArray(r?.ingredients) ? r.ingredients : []).map((i) => ({
+    amount: Number(i?.amount) > 0 ? Number(i.amount) : 0, unit: str(i?.unit), name: str(i?.name), note: str(i?.note), group: str(i?.group),
+  })).filter((i) => i.name);
+  const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s) => (typeof s === 'string' ? { text: str(s), minutes: 0 } : { text: str(s?.text), minutes: int(s?.minutes) })).filter((s) => s.text);
+  const dp = r?.dishPhoto;
+  return {
+    isRecipe: r?.isRecipe !== false && !!str(r?.title) && (ingredients.length > 0 || steps.length > 0),
+    title: str(r?.title),
+    description: str(r?.description),
+    servings: int(r?.servings),
+    prepMinutes: int(r?.prepMinutes),
+    totalMinutes: int(r?.totalMinutes),
+    difficulty: str(r?.difficulty),
+    ingredients,
+    steps,
+    tags: (Array.isArray(r?.tags) ? r.tags : []).map(str).filter(Boolean).slice(0, 4),
+    language: str(r?.language).toLowerCase().slice(0, 2),
+    dishPhoto: dp && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number) } : null,
+    problem: str(r?.problem),
+  };
+}
+
+async function structured(parts, { timeoutMs = 120000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = (model) => call({
+    contents: [{ role: 'user', parts }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: RECIPE_SCHEMA, temperature: 0.2 },
+  }, controller.signal, model);
+  try {
+    const { data, model } = await withFallback(run, controller.signal);
+    return { recipe: normRecipe(parseJson(textOf(data))), model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Eine oder mehrere Fotos von Kochbuchseiten
+export async function recipeFromPhotos(blobs) {
+  const parts = [];
+  for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(b) } });
+  parts.push({ text: [
+    `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten, die zusammen ein Rezept ergeben` : 'ein Foto einer Kochbuch- oder Rezeptseite'}. Lies das Rezept vollständig ab.`,
+    ...RULES,
+    'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Sonst page -1 und box leer.',
+  ].join('\n') });
+  return structured(parts);
+}
+
+// Rezept aus Text (z. B. eingefügte Videobeschreibung)
+export async function recipeFromText(text, source = '') {
+  return structured([{ text: [
+    `Hier ist ein Text${source ? ` (aus ${source})` : ''}, der ein Rezept enthält oder beschreibt. Mach daraus ein vollständiges Rezept.`,
+    ...RULES,
+    'Fehlen Mengen im Text, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
+    '',
+    String(text).slice(0, 20000),
+  ].join('\n') }]);
+}
+
+export const youTubeId = (url) => {
+  const m = String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/i);
+  return m ? m[1] : '';
+};
+
+// Video- oder Webseiten-Link. YouTube sieht sich Gemini direkt an; andere Seiten (TikTok, Instagram,
+// Rezeptseiten) liest Gemini über das Werkzeug „URL-Kontext“. Werkzeug und JSON-Schema gehen nicht
+// zusammen, darum hier JSON im Text verlangen.
+export async function recipeFromLink(url, { timeoutMs = 180000 } = {}) {
+  const yt = youTubeId(url);
+  if (yt) {
+    return structured([
+      { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` } },
+      { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ...RULES, 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].join('\n') },
+    ], { timeoutMs });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const prompt = [
+    `Öffne diesen Link: ${url}`,
+    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Mach aus Beschreibung, Untertiteln und Seiteninhalt ein Rezept zum Nachkochen.',
+    ...RULES,
+    'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). Kannst du den Link nicht öffnen, setze isRecipe auf false und schreib in problem „Link nicht lesbar“.',
+    `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
+  ].join('\n');
+  const run = (model) => call({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    tools: [{ url_context: {} }],
+    generationConfig: { temperature: 0.2 },
+  }, controller.signal, model);
+  try {
+    const { data, model } = await withFallback(run, controller.signal);
+    return { recipe: normRecipe(parseJson(textOf(data))), model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Bild vom Gericht von der KI malen lassen. Mit dem kostenlosen Schlüssel geht das oft nicht
+// (Bildmodelle brauchen meist ein Bezahlkonto); dann kommt eine verständliche Meldung.
+export const IMAGE_MODEL = 'gemini-2.5-flash-image';
+export async function dishImage(recipe, { timeoutMs = 90000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const data = await call({
+      contents: [{ role: 'user', parts: [{ text: `Appetitliches, realistisches Food-Foto von „${recipe.title}“, fertig angerichtet, von schräg oben, natürliches Tageslicht, ruhiger Hintergrund, ohne Text und ohne Menschen. ${recipe.description || ''} Hauptzutaten: ${recipe.ingredients.slice(0, 8).map((i) => i.name).join(', ')}.` }] }],
+      generationConfig: { responseModalities: ['IMAGE'] },
+    }, controller.signal, IMAGE_MODEL);
+    const part = (data?.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData || p.inline_data);
+    const inline = part?.inlineData || part?.inline_data;
+    if (!inline?.data) throw new AiError('Die KI hat kein Bild geliefert.');
+    const bin = atob(inline.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: inline.mimeType || inline.mime_type || 'image/png' });
+  } catch (ex) {
+    if (ex instanceof AiError && (ex.status === 429 || ex.status === 403 || ex.status === 400)) {
+      throw new AiError('Bilder malen kann die KI mit dem kostenlosen Schlüssel gerade nicht (Google bietet das meist nur mit Bezahlkonto an). Nimm stattdessen ein eigenes Foto.');
+    }
+    throw ex;
+  } finally {
+    clearTimeout(timer);
+  }
+}
