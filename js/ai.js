@@ -360,13 +360,25 @@ function normRecipe(r) {
   };
 }
 
-async function structured(parts, { timeoutMs = 120000 } = {}) {
+// Gemini 3.6/3.8 Flash denkt standardmäßig auf MEDIUM (~20–60 s pro Anfrage).
+// Für Rezepte/Übersetzungen reicht MINIMAL bzw. LOW → 3–6x schneller bei voller Genauigkeit.
+export function thinkingConfigFor(model, level = 'MINIMAL') {
+  const m = String(model || '').toLowerCase();
+  if (!/^gemini-[34]/.test(m)) return undefined;
+  const lvl = (m.includes('3.8-flash') || m.includes('gemini-4')) && level === 'MINIMAL' ? 'LOW' : level;
+  return { thinkingLevel: lvl };
+}
+
+async function structured(parts, { timeoutMs = 120000, thinking = 'MINIMAL', mediaResolution = '' } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => call({
-    contents: [{ role: 'user', parts }],
-    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: RECIPE_SCHEMA, temperature: 0.2 },
-  }, controller.signal, model);
+  const run = (model) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: RECIPE_SCHEMA, temperature: 0.2 };
+    const tc = thinkingConfigFor(model, thinking);
+    if (tc) generationConfig.thinkingConfig = tc;
+    if (mediaResolution) generationConfig.mediaResolution = mediaResolution;
+    return call({ contents: [{ role: 'user', parts }], generationConfig }, controller.signal, model);
+  };
   try {
     const { data, model } = await withFallback(run, controller.signal);
     return { recipe: normRecipe(parseJson(textOf(data))), model };
@@ -384,7 +396,7 @@ export async function recipeFromPhotos(blobs) {
     ...rulesForLang(),
     'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Sonst page -1 und box leer.',
   ].join('\n') });
-  return structured(parts);
+  return structured(parts, { thinking: 'LOW' });
 }
 
 // Rezept aus Text (z. B. eingefügte Videobeschreibung)
@@ -395,7 +407,7 @@ export async function recipeFromText(text, source = '') {
     'Fehlen Mengen im Text, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
     '',
     String(text).slice(0, 20000),
-  ].join('\n') }]);
+  ].join('\n') }], { thinking: 'MINIMAL' });
 }
 
 export const TIKTOK_WORKER = 'https://culina-tiktok.alexschollenberger.workers.dev';
@@ -449,6 +461,15 @@ export function videoMime(file) {
   if (/\.avi$/i.test(n)) return 'video/avi';
   if (/\.mpe?g$/i.test(n)) return 'video/mpeg';
   return 'video/mp4';
+}
+
+// Prüft schnell lokal, ob mitgesendeter Text wahrscheinlich bereits Zutaten/Mengen enthält
+export function looksLikeRecipeText(text) {
+  const s = String(text || '').trim();
+  if (s.length < 60) return false;
+  const hasUnits = /(?:^|[^\p{L}\p{N}])\d+(?:[.,/½¼¾]\d*)?\s*(?:g|kg|ml|l|el|tl|prise|stück|stk|cup|cups|tbsp|tsp|oz|lb|г|кг|мл|л|ст\.?\s*л|ч\.?\s*л|шт\.?)(?=$|[^\p{L}\p{N}])/iu.test(s);
+  const hasKeywords = /(?:zutaten|zubereitung|backofen|ingredients|directions|instructions|recipe|ингредиенты|приготовление|рецепт|выпекать)/iu.test(s);
+  return hasUnits || hasKeywords;
 }
 
 // TikTok-Beitragsdaten (Foto & Video) über den eigenen kostenlosen Cloudflare Worker auslesen
@@ -517,7 +538,7 @@ async function waitFileActive(name, signal, key = getKey()) {
     const state = d?.state || d?.file?.state;
     if (state === 'ACTIVE') return d?.file || d;
     if (state === 'FAILED') throw new AiError('Gemini konnte dieses Videoformat nicht verarbeiten.');
-    await sleep(2000, signal);
+    await sleep(1000, signal);
   }
   throw new AiError('Die Videoverarbeitung bei Gemini hat zu lange gedauert.');
 }
@@ -544,7 +565,10 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
   if (file.size <= MAX_INLINE_VIDEO_BYTES) {
     onStage?.('Die KI schaut sich das Koch-Video an …');
     const data = await blobToBase64(file);
-    return structured([{ inline_data: { mime_type: mime, data } }, { text: prompt }], { timeoutMs });
+    return structured(
+      [{ inline_data: { mime_type: mime, data }, videoMetadata: { fps: 0.5 } }, { text: prompt }],
+      { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' },
+    );
   }
 
   const controller = new AbortController();
@@ -560,24 +584,34 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
     }
     onStage?.('Die KI schaut sich das Koch-Video an …');
     return await structured([
-      { file_data: { mime_type: uploaded.mimeType || mime, file_uri: uploaded.uri } },
+      { file_data: { mime_type: uploaded.mimeType || mime, file_uri: uploaded.uri }, videoMetadata: { fps: 0.5 } },
       { text: prompt },
-    ], { timeoutMs });
+    ], { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
   } finally {
     clearTimeout(timer);
     deleteUploadedFile(uploadedName);
   }
 }
 
-// Video- oder Webseiten-Link. YouTube sieht sich Gemini direkt an; bei TikTok testen wir zuerst die
-// ausgelesene Beschreibung (kostenlos ohne Zusatz-Tool), danach liest Gemini über URL-Kontext.
-export async function recipeFromLink(url, { meta = null, extraText = '', timeoutMs = 180000 } = {}) {
+// Video- oder Webseiten-Link. YouTube prüft zuerst blitzschnell die Videobeschreibung (3–5 s),
+// und schaut sich das Video nur bei Bedarf mit kompakter Auflösung (0,5 fps + LOW) an.
+export async function recipeFromLink(url, { meta = null, extraText = '', onStage = null, timeoutMs = 180000 } = {}) {
   const yt = youTubeId(url);
   if (yt) {
+    const ytText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
+    if (looksLikeRecipeText(ytText)) {
+      onStage?.('fast-text');
+      const fromDesc = await recipeFromText(ytText, `https://www.youtube.com/watch?v=${yt}`);
+      if (fromDesc.recipe?.isRecipe && fromDesc.recipe.ingredients.length >= 2 && fromDesc.recipe.steps.length >= 2) {
+        return fromDesc;
+      }
+    }
+    onStage?.('yt-video');
+    const ctxHint = [meta?.title ? `Videotitel: ${meta.title}` : '', meta?.desc ? `Videobeschreibung:\n${meta.desc.slice(0, 2000)}` : ''].filter(Boolean).join('\n');
     return structured([
-      { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` } },
-      { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ...rulesForLang(), 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].join('\n') },
-    ], { timeoutMs });
+      { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` }, videoMetadata: { fps: 0.5 } },
+      { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ctxHint, ...rulesForLang(), 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].filter(Boolean).join('\n') },
+    ], { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
   }
   const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
   if (captionText.length >= 40) {
@@ -610,11 +644,16 @@ export async function recipeFromLink(url, { meta = null, extraText = '', timeout
     'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
   ].join('\n');
-  const run = (model) => call({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    tools: [{ url_context: {} }],
-    generationConfig: { temperature: 0.2 },
-  }, controller.signal, model);
+  const run = (model) => {
+    const generationConfig = { temperature: 0.2 };
+    const tc = thinkingConfigFor(model, 'LOW');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return call({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      tools: [{ url_context: {} }],
+      generationConfig,
+    }, controller.signal, model);
+  };
   try {
     const { data, model } = await withFallback(run, controller.signal);
     const parsed = normRecipe(parseJson(textOf(data)));
@@ -679,10 +718,12 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
   ].filter(Boolean).join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => call({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: NUTRITION_SCHEMA, temperature: 0.2 },
-  }, controller.signal, model);
+  const run = (model) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: NUTRITION_SCHEMA, temperature: 0.2 };
+    const tc = thinkingConfigFor(model, 'MINIMAL');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, controller.signal, model);
+  };
   try {
     const { data, model } = await withFallback(run, controller.signal);
     const nutrition = normNutrition(parseJson(textOf(data)));
@@ -868,10 +909,12 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => call({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: TRANSLATE_SCHEMA, temperature: 0.15 },
-  }, controller.signal, model);
+  const run = (model) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: TRANSLATE_SCHEMA, temperature: 0.15 };
+    const tc = thinkingConfigFor(model, 'MINIMAL');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, controller.signal, model);
+  };
   try {
     const { data, model } = await withFallback(run, controller.signal);
     const tr = parseJson(textOf(data));
@@ -910,10 +953,12 @@ export async function translateBookMeta(book, targetLang = getLang(), { timeoutM
   ].join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => call({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: BOOK_META_SCHEMA, temperature: 0.15 },
-  }, controller.signal, model);
+  const run = (model) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: BOOK_META_SCHEMA, temperature: 0.15 };
+    const tc = thinkingConfigFor(model, 'MINIMAL');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, controller.signal, model);
+  };
   try {
     const { data } = await withFallback(run, controller.signal);
     const tr = parseJson(textOf(data));

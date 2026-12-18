@@ -45,11 +45,13 @@ function canonicalizeTikTokUrl(raw) {
   return `https://${u.hostname}${u.pathname}`;
 }
 
-async function readTextBounded(res, maxBytes) {
+async function readTextBounded(res, maxBytes, stopAfter = '') {
   if (!res.body) return '';
   const reader = res.body.getReader();
   const chunks = [];
+  const decoder = new TextDecoder('utf-8', { fatal: false });
   let total = 0;
+  let scanned = '';
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -61,10 +63,22 @@ async function readTextBounded(res, maxBytes) {
         break;
       }
       chunks.push(value);
+      if (stopAfter) {
+        scanned += decoder.decode(value, { stream: true });
+        const idx = scanned.indexOf(stopAfter);
+        if (idx >= 0) {
+          const endScript = scanned.indexOf('</script>', idx);
+          if (endScript >= 0) {
+            await reader.cancel();
+            return scanned.slice(0, endScript + 9);
+          }
+        }
+      }
     }
   } finally {
     reader.releaseLock();
   }
+  if (stopAfter) return scanned + decoder.decode();
   const merged = new Uint8Array(Math.min(total, maxBytes));
   let offset = 0;
   for (const c of chunks) {
@@ -77,23 +91,32 @@ async function readTextBounded(res, maxBytes) {
 async function resolveTikTokUrl(raw) {
   let clean = canonicalizeTikTokUrl(raw);
   if (!clean) return '';
-  // Kurzlinks (vm.tiktok.com, vt.tiktok.com, /t/...) erst auflösen
+  // Kurzlinks (vm.tiktok.com, vt.tiktok.com, /t/...) per leichtgewichtigem Redirect-Header auflösen (spart 1 vollen Seitenabruf)
   if (!/\/video\/\d+$/.test(clean)) {
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), 10000);
-    try {
-      const r = await fetch(clean, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: { 'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8' },
-      });
-      await r.body?.cancel();
-      const finalUrl = canonicalizeTikTokUrl(r.url || clean);
-      if (finalUrl) clean = finalUrl;
-    } catch { /* unverändert probieren */ } finally {
-      clearTimeout(t);
+    let cur = clean;
+    for (let hop = 0; hop < 3 && !/\/video\/\d+$/.test(cur); hop += 1) {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 8000);
+      try {
+        const r = await fetch(cur, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { 'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8' },
+        });
+        await r.body?.cancel();
+        const loc = r.headers.get('location');
+        if (!loc) break;
+        const resolved = canonicalizeTikTokUrl(new URL(loc, cur).toString());
+        if (!resolved || resolved === cur) break;
+        cur = resolved;
+      } catch {
+        break;
+      } finally {
+        clearTimeout(t);
+      }
     }
+    clean = cur;
   }
   return clean;
 }
@@ -149,7 +172,7 @@ async function handleLookup(request, rawUrl) {
       console.error(JSON.stringify({ event: 'tiktok_lookup_http', status: res.status, canonicalUrl }));
       return json({ ok: false, error: `TikTok antwortete mit ${res.status}.` }, request, 502);
     }
-    const html = await readTextBounded(res, MAX_HTML_BYTES);
+    const html = await readTextBounded(res, MAX_HTML_BYTES, '__UNIVERSAL_DATA_FOR_REHYDRATION__');
     const post = extractPost(html, canonicalUrl);
     if (!post) {
       console.log(JSON.stringify({ event: 'tiktok_lookup_empty', canonicalUrl, htmlLen: html.length }));

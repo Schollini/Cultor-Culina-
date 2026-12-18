@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.8.2';
+export const APP_VERSION = '0.8.3';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -720,6 +720,7 @@ async function runJob(token) {
     let pages = [];
     let meta = null;
     let framePromise = null;
+    let coverPromise = null;
     let coverBlob = null;
     if (j.kind === 'photo') {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 1600)));
@@ -730,11 +731,15 @@ async function runJob(token) {
         onStage: (s) => { if (job?.token === token) { j.stage = s; render(); } },
       });
     } else if (j.kind === 'link') {
+      const yt = AI.youTubeId(j.link);
       if (AI.isTikTokUrl(j.link)) {
         j.stage = t('new_busy_tiktok_load');
         render();
         meta = await AI.fetchTikTokMeta(j.link);
         if (job?.token !== token) return;
+        // Gerichtsfoto direkt parallel zur KI laden (spart Wartezeit nach der KI-Antwort)
+        const coverSrc = meta?.cover || meta?.images?.[0] || '';
+        if (coverSrc) coverPromise = fetchProxiedImage(coverSrc);
         const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
         if (meta?.isPhoto && meta.images?.length && textLen < 80) {
           j.stage = t('new_busy_tiktok_slides');
@@ -751,6 +756,18 @@ async function runJob(token) {
           render();
           res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
         }
+      } else if (yt) {
+        j.stage = t('new_busy_yt');
+        render();
+        res = await AI.recipeFromLink(j.link, {
+          meta,
+          extraText: j.extraText || '',
+          onStage: (st) => {
+            if (job?.token !== token) return;
+            j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : t('new_busy_yt');
+            render();
+          },
+        });
       } else {
         res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
       }
@@ -790,8 +807,8 @@ async function runJob(token) {
         photos.set(r.imageId, frame);
       }
     }
-    if (!r.imageId && (coverBlob || meta?.cover || meta?.images?.[0])) {
-      const imgBlob = coverBlob || await fetchProxiedImage(meta.cover || meta.images[0]);
+    if (!r.imageId && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
+      const imgBlob = coverBlob || (coverPromise ? await coverPromise : await fetchProxiedImage(meta.cover || meta.images[0]));
       if (imgBlob) {
         const small = await Img.shrink(imgBlob, 1400);
         r.imageId = `${r.id}-img`;
