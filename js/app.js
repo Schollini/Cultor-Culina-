@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.4';
+export const APP_VERSION = '0.9.5';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -815,11 +815,12 @@ async function runJob(token) {
     let framePromise = null;
     let coverPromise = null;
     let coverBlob = null;
+    let slideOriginals = [];
     if (j.kind === 'photo') {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 1600)));
       res = await AI.recipeFromPhotos(pages);
     } else if (j.kind === 'video') {
-      framePromise = Img.videoFrame(j.file);
+      framePromise = Img.videoFrame(j.file, 0.82, DISH_MAX, DISH_Q);
       res = await AI.recipeFromVideo(j.file, {
         onStage: (s) => { if (alive(token)) { j.stage = s; jobUpdate(j); } },
       });
@@ -831,8 +832,8 @@ async function runJob(token) {
         meta = await AI.fetchTikTokMeta(j.link);
         if (!alive(token)) return;
         // Gerichtsfoto direkt parallel zur KI laden (spart Wartezeit nach der KI-Antwort)
-        const coverSrc = meta?.cover || meta?.images?.[0] || '';
-        if (coverSrc) coverPromise = fetchProxiedImage(coverSrc);
+        const coverSrcs = [...(meta?.covers || []), meta?.cover, meta?.images?.[0]].filter(Boolean);
+        if (coverSrcs.length) coverPromise = firstImage(coverSrcs, fetchProxiedImage);
         const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
         if (meta?.isPhoto && meta.images?.length && textLen < 80) {
           j.stage = t('new_busy_tiktok_slides');
@@ -840,7 +841,8 @@ async function runJob(token) {
           const slideBlobs = (await Promise.all(meta.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
           if (slideBlobs.length) {
             pages = await Promise.all(slideBlobs.map((b) => Img.shrink(b, 1600)));
-            coverBlob = pages[0];
+            slideOriginals = slideBlobs;
+            coverBlob = slideBlobs[0];
             res = await AI.recipeFromPhotos(pages);
           }
         }
@@ -901,19 +903,21 @@ async function runJob(token) {
     if (j.kind === 'photo' && rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
       // Eigene Kochbuch-Fotos: Bild des Gerichts direkt ausschneiden
       const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
-      await storeDishImage(r, await Img.shrink(srcBlob, 1400, rec.dishPhoto.box));
+      await storeDishImage(r, await Img.shrink(srcBlob, DISH_MAX, rec.dishPhoto.box, DISH_Q));
     } else if (j.kind !== 'photo' && j.kind !== 'text') {
       // Bilder aus Videos und Beiträgen fremder Leute: nur das Gericht, nie Personen
       j.stage = t('new_busy_image');
       jobUpdate(j);
       let candidate = null;
-      if (rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) candidate = await Img.shrink(pages[rec.dishPhoto.page], 1400, rec.dishPhoto.box);
+      // Immer das Original nehmen (volle Auflösung); den Ausschnitt macht die Bildprüfung
+      if (rec.dishPhoto && Img.usableBox(rec.dishPhoto.box)) candidate = slideOriginals[rec.dishPhoto.page] || null;
       if (!candidate && framePromise) candidate = await framePromise;
       if (!candidate && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
-        candidate = coverBlob || (coverPromise ? await coverPromise : await fetchProxiedImage(meta.cover || meta.images[0]));
+        candidate = coverBlob || (coverPromise ? await coverPromise : await firstImage([...(meta.covers || []), meta.cover, meta.images?.[0]].filter(Boolean), fetchProxiedImage));
       }
-      if (!candidate && yt) candidate = await fetchBlob(`https://i.ytimg.com/vi/${yt}/hqdefault.jpg`);
-      const pick = await safeDishImage(candidate, r.title);
+      // YouTube: HD-Vorschau (1280 px), sonst 640 px, zuletzt 480 px
+      if (!candidate && yt) candidate = await firstImage(['maxresdefault', 'sddefault', 'hqdefault'].map((q) => `https://i.ytimg.com/vi/${yt}/${q}.jpg`), fetchBlob, 200);
+      const pick = await safeDishImage(candidate, r.title, { siteImage: res?.pageImage || '', siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
       if (pick) await storeDishImage(r, pick.blob, pick.credit);
     }
     await DB.putRecipe(r);
@@ -947,19 +951,62 @@ async function fetchBlob(url) {
     return null;
   }
 }
-// Datenschutz: Aus einem fremden Vorschaubild nur das Gericht ausschneiden. Geht das nicht
-// ohne Gesicht/Person, ein freies Foto des Gerichts aus Wikipedia nehmen, sonst gar keins.
-async function safeDishImage(candidate, title) {
+// ---------- Gerichtsbild: Qualität vor allem, und nie Personen
+const DISH_MAX = 2400; // lange Seite in Pixeln
+const DISH_Q = 0.93; // JPEG-Qualität
+const SHARP_PX = 1000; // ab dieser langen Seite wirkt ein Bild auch auf dem iPhone scharf
+async function imgPx(blob) {
+  try {
+    const bm = await createImageBitmap(blob);
+    const px = Math.max(bm.width, bm.height);
+    bm.close?.();
+    return px;
+  } catch {
+    return 0;
+  }
+}
+// Erstes Bild aus einer Liste, das sich laden lässt (und groß genug ist)
+async function firstImage(urls, load, minPx = 0) {
+  for (const u of urls) {
+    const b = await load(u);
+    if (b && (!minPx || await imgPx(b) > minPx)) return b;
+  }
+  return null;
+}
+// Bild einer Rezeptseite: direkt, sonst über den Worker
+async function fetchAnyImage(url) {
+  return (await fetchBlob(url)) || (await fetchProxiedImage(url));
+}
+// 1. Aus dem Video-/Beitragsbild nur das Gericht ausschneiden (ohne Gesicht/Person).
+// 2. Ist der Ausschnitt nicht scharf genug, das Foto der Rezeptseite nehmen, wenn es größer ist,
+//    sonst ein freies Foto des Gerichts aus Wikipedia, wenn es deutlich größer ist.
+async function safeDishImage(candidate, title, { siteImage = '', siteUrl = '' } = {}) {
   let wiki = [];
+  let crop = null;
   if (candidate) {
     try {
       const chk = await AI.checkDishImage(candidate, title);
       wiki = chk.wikiTitles;
-      if (chk.box) return { blob: await Img.shrink(candidate, 1400, chk.box) };
-    } catch { /* weiter mit Wikipedia */ }
+      if (chk.box) crop = await Img.shrink(candidate, DISH_MAX, chk.box, DISH_Q);
+    } catch { /* weiter mit anderen Quellen */ }
+  }
+  const cropPx = crop ? await imgPx(crop) : 0;
+  if (crop && cropPx >= SHARP_PX) return { blob: crop };
+  if (siteImage) {
+    const b = await fetchAnyImage(siteImage);
+    const px = b ? await imgPx(b) : 0;
+    if (b && px >= 600 && px > cropPx) {
+      let host = '';
+      try { host = new URL(siteUrl || siteImage).hostname.replace(/^www\./, ''); } catch { /* leer */ }
+      return { blob: await Img.shrink(b, DISH_MAX, null, DISH_Q), credit: { source: host || 'Rezeptseite', url: siteUrl || siteImage } };
+    }
   }
   const w = await AI.wikiDishImage([...wiki, title]);
-  return w ? { blob: await Img.shrink(w.blob, 1400), credit: w.credit } : null;
+  if (w) {
+    const px = await imgPx(w.blob);
+    if (!crop || px >= cropPx * 1.5) return { blob: await Img.shrink(w.blob, DISH_MAX, null, DISH_Q), credit: w.credit };
+  }
+  return crop ? { blob: crop } : null;
 }
 
 async function fetchProxiedImage(cdnUrl) {
@@ -1967,7 +2014,17 @@ document.addEventListener('click', async (e) => {
       el.innerHTML = `${icon.image}${esc(t('safe_image_busy'))}`;
       try {
         const current = r.imageId ? (photos.get(r.imageId) || await DB.getPhoto(r.imageId)) : null;
-        const pick = await safeDishImage(current, r.title);
+        // Möglichst das Original in voller Auflösung neu holen statt des gespeicherten Ausschnitts
+        const srcUrl = r.source?.url || '';
+        const ytId = AI.youTubeId(srcUrl);
+        let original = null;
+        if (AI.isTikTokUrl(srcUrl)) {
+          const m = await AI.fetchTikTokMeta(srcUrl);
+          if (m) original = await firstImage([...(m.covers || []), m.cover, m.images?.[0]].filter(Boolean), fetchProxiedImage);
+        } else if (ytId) {
+          original = await firstImage(['maxresdefault', 'sddefault', 'hqdefault'].map((q) => `https://i.ytimg.com/vi/${ytId}/${q}.jpg`), fetchBlob, 200);
+        }
+        const pick = await safeDishImage(original || current, r.title);
         if (pick) {
           await storeDishImage(r, pick.blob, pick.credit);
           await DB.putRecipe(r);
@@ -2093,7 +2150,7 @@ async function handleShareFile(file) {
 }
 
 async function setRecipeImage(r, blob) {
-  const small = await Img.shrink(blob, 1400);
+  const small = await Img.shrink(blob, DISH_MAX, null, DISH_Q);
   if (r.imageId) Img.forget(r.imageId);
   r.imageId = r.imageId || `${r.id}-img`;
   await DB.putPhoto(r.imageId, small);

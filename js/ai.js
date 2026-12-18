@@ -845,7 +845,7 @@ export async function wikiDishImage(titles) {
       if (!title || tried.has(key)) continue;
       tried.add(key);
       try {
-        const api = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=1200&titles=${encodeURIComponent(title)}`;
+        const api = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=2400&titles=${encodeURIComponent(title)}`;
         const res = await fetch(api);
         if (!res.ok) continue;
         const page = Object.values((await res.json())?.query?.pages || {})[0];

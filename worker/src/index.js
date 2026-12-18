@@ -138,7 +138,15 @@ function extractPost(html, canonicalUrl) {
     .map((img) => img?.imageURL?.urlList?.[0] || '')
     .filter((u) => /^https:\/\//i.test(u))
     .slice(0, 8);
-  const cover = String(item.video?.originCover || item.video?.cover || images[0] || '').trim();
+  // Vorschaubilder nach Qualität: zoomCover (bis 960 px), dann cover, zuletzt originCover (oft nur ~500 px)
+  const zoom = item.video?.zoomCover && typeof item.video.zoomCover === 'object'
+    ? Object.entries(item.video.zoomCover).sort((a, b) => Number(b[0]) - Number(a[0])).map(([, u]) => u)
+    : [];
+  const covers = [...zoom, item.video?.cover, item.video?.originCover, images[0]]
+    .map((u) => String(u || '').trim())
+    .filter((u, i, all) => /^https:\/\//i.test(u) && all.indexOf(u) === i)
+    .slice(0, 5);
+  const cover = covers[0] || '';
   return {
     ok: true,
     desc,
@@ -149,6 +157,7 @@ function extractPost(html, canonicalUrl) {
     isPhoto: !!item.imagePost,
     images,
     cover,
+    covers,
     canonicalUrl,
   };
 }
@@ -196,7 +205,10 @@ async function handleLookup(request, rawUrl) {
 async function handleImage(request, rawUrl) {
   let u;
   try { u = new URL(rawUrl); } catch { return json({ ok: false, error: 'Ungültige Bild-URL.' }, request, 400); }
-  if (u.protocol !== 'https:' || !IMG_HOST.test(u.hostname)) {
+  const isTikTok = IMG_HOST.test(u.hostname);
+  const fromApp = /^https:\/\/schollini\.github\.io$/i.test(request.headers.get('Origin') || '')
+    || /^https:\/\/schollini\.github\.io\//i.test(request.headers.get('Referer') || '');
+  if (u.protocol !== 'https:' || (!isTikTok && (!fromApp || BLOCKED_HOST.test(u.hostname) || !u.hostname.includes('.')))) {
     return json({ ok: false, error: 'Bild-Domain nicht erlaubt.' }, request, 403);
   }
   const controller = new AbortController();
@@ -204,7 +216,7 @@ async function handleImage(request, rawUrl) {
   try {
     const res = await fetch(u.toString(), {
       signal: controller.signal,
-      headers: { Referer: 'https://www.tiktok.com/' },
+      headers: isTikTok ? { Referer: 'https://www.tiktok.com/' } : { 'User-Agent': BROWSER_UA, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     });
     const ct = res.headers.get('content-type') || '';
     const len = Number(res.headers.get('content-length') || 0);
