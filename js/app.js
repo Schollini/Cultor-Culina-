@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.7';
+export const APP_VERSION = '0.9.8';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -1010,6 +1010,54 @@ async function youTubeFrames(id) {
   if (vertical.length) good = vertical;
   const maxPx = Math.max(0, ...good.map((x) => x.px));
   return good.filter((x) => x.px >= maxPx * 0.8).map((x) => x.b).slice(0, 5);
+}
+// Alle Bilder aus dem Originalvideo bzw. -beitrag eines Rezepts (volle Auflösung)
+async function sourceFrames(r) {
+  const srcUrl = r.source?.url || '';
+  const ytId = AI.youTubeId(srcUrl);
+  let frames = [];
+  if (AI.isTikTokUrl(srcUrl)) {
+    const m = await AI.fetchTikTokMeta(srcUrl);
+    if (m?.isPhoto && m.images?.length) frames = (await Promise.all(m.images.slice(0, 6).map(fetchProxiedImage))).filter(Boolean);
+    else if (m) frames = [await bestImage([...(m.covers || []), m.cover, m.images?.[0]], fetchProxiedImage)].filter(Boolean);
+  } else if (ytId) {
+    frames = await youTubeFrames(ytId);
+  }
+  if (!frames.length && r.imageId) {
+    const current = photos.get(r.imageId) || await DB.getPhoto(r.imageId);
+    if (current) frames = [current];
+  }
+  return frames;
+}
+// Bilder aus dem Video zur Auswahl zeigen: antippen → die KI schneidet das Gericht ohne Personen aus
+let pickerUrls = [];
+function openFramePicker(r, frames) {
+  pickerUrls.forEach((u) => URL.revokeObjectURL(u));
+  pickerUrls = frames.map((b) => URL.createObjectURL(b));
+  openSheet(`<h2 class="sheet-title">${esc(t('pick_frame_title'))}</h2>
+    <p class="sheet-sub">${esc(t('pick_frame_sub'))}</p>
+    <div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-frame="${i}" aria-label="${esc(t('pick_frame_n', { n: i + 1 }))}"><img src="${u}" alt=""></button>`).join('')}</div>
+    <div class="btn-col"><button class="btn outline block" type="button" data-frame="auto">${icon.sparkle}${esc(t('pick_frame_auto'))}</button></div>`,
+  (f) => f.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-frame]');
+    if (!b) return;
+    const chosen = b.dataset.frame === 'auto' ? frames : [frames[Number(b.dataset.frame)]];
+    closeSheet();
+    toast(t('safe_image_busy'));
+    try {
+      const pick = await safeDishImage(chosen, r.title);
+      if (pick) {
+        await storeDishImage(r, pick.blob, pick.credit);
+        await DB.putRecipe(r);
+        toast(t('safe_image_done'));
+      } else {
+        toast(t('pick_frame_none'), null, 6000);
+      }
+    } catch (ex) { toast(ex.message, null, 7000); }
+    pickerUrls.forEach((u) => URL.revokeObjectURL(u));
+    pickerUrls = [];
+    if (route().page === 'r') render();
+  }));
 }
 // Gerichtsbild NUR aus dem Video bzw. Beitrag selbst (nie ein fremdes Foto):
 // Die KI wählt unter den Bildern das schönste mit dem fertigen Gericht und schneidet es ohne
@@ -2036,31 +2084,14 @@ document.addEventListener('click', async (e) => {
       if (!r) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
       el.disabled = true;
-      el.innerHTML = `${icon.image}${esc(t('safe_image_busy'))}`;
+      el.innerHTML = `${icon.image}${esc(t('safe_image_loading'))}`;
       try {
-        const current = r.imageId ? (photos.get(r.imageId) || await DB.getPhoto(r.imageId)) : null;
-        // Bilder aus dem Originalvideo neu holen (volle Auflösung) statt des gespeicherten Ausschnitts
-        const srcUrl = r.source?.url || '';
-        const ytId = AI.youTubeId(srcUrl);
-        let frames = [];
-        if (AI.isTikTokUrl(srcUrl)) {
-          const m = await AI.fetchTikTokMeta(srcUrl);
-          if (m?.isPhoto && m.images?.length) frames = (await Promise.all(m.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
-          else if (m) frames = [await bestImage([...(m.covers || []), m.cover, m.images?.[0]], fetchProxiedImage)].filter(Boolean);
-        } else if (ytId) {
-          frames = await youTubeFrames(ytId);
-        }
-        if (!frames.length && current) frames = [current];
-        const pick = await safeDishImage(frames, r.title);
-        if (pick) {
-          await storeDishImage(r, pick.blob, pick.credit);
-          await DB.putRecipe(r);
-          toast(pick.credit ? t('safe_image_wiki') : t('safe_image_done'));
-        } else {
-          toast(t('safe_image_none'), null, 6000);
-        }
+        const frames = await sourceFrames(r);
+        if (frames.length) openFramePicker(r, frames);
+        else toast(t('safe_image_none'), null, 6000);
       } catch (ex) { toast(ex.message, null, 7000); }
-      render();
+      el.disabled = false;
+      el.innerHTML = `${icon.image}${esc(t('btn_safe_image'))}`;
       break;
     }
     case 'nutr-mode':

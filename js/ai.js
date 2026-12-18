@@ -800,10 +800,24 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
 const FRAME_SCHEMA = {
   type: 'object',
   properties: {
-    index: { type: 'integer', description: 'Nummer des besten Bildes ab 0; -1, wenn keins passt' },
-    box: { type: 'array', items: { type: 'number' } },
+    images: {
+      type: 'array',
+      description: 'Eine Bewertung für JEDES Bild, in derselben Reihenfolge',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer' },
+          finishedDish: { type: 'boolean', description: 'Zeigt das fertige Gericht (nicht rohe Zutaten oder Zwischenschritte)' },
+          box: { type: 'array', items: { type: 'number' }, description: '[ymin, xmin, ymax, xmax] 0–1000: bester Ausschnitt des Gerichts auf diesem Bild' },
+          textInBox: { type: 'boolean', description: 'Ist im Ausschnitt eingeblendete Schrift, Untertitel, Logo oder Sticker zu sehen, auch nur teilweise?' },
+          personInBox: { type: 'boolean', description: 'Ist im Ausschnitt ein Gesicht, Mund, Kinn, Bart, Kopf oder Oberkörper zu sehen?' },
+          score: { type: 'integer', description: '1–10: wie schön, scharf und appetitlich das Gericht im Ausschnitt aussieht' },
+        },
+        required: ['index', 'finishedDish', 'box', 'textInBox', 'personInBox', 'score'],
+      },
+    },
   },
-  required: ['index', 'box'],
+  required: ['images'],
 };
 export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
   const list = (blobs || []).filter(Boolean).slice(0, 6);
@@ -811,12 +825,11 @@ export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const prompt = [
-    `Das sind ${list.length} Bilder (Nummer 0 bis ${list.length - 1}) aus einem Koch-Video zum Rezept „${title}“.`,
-    'Wähle das Bild, auf dem das FERTIGE Gericht am schönsten, größten und schärfsten zu sehen ist, so wie man es auf ein Kochbuch-Titelbild setzen würde. Zwischenschritte (rohe Zutaten, Teig auf dem Blech) nur, wenn es kein Bild vom fertigen Gericht gibt.',
-    'box = [ymin, xmin, ymax, xmax] von 0 bis 1000 auf diesem Bild: das Gericht mit etwas Rand, möglichst groß (mindestens 40 % der Bildbreite).',
-    'Datenschutz: Im Ausschnitt darf KEIN Gesicht, kein Mund, kein Kinn, kein Bart, kein Kopf und kein Oberkörper eines Menschen sein. Hände oder Finger am Gericht sind in Ordnung.',
-    'Eingeblendete Schrift, Untertitel, Logos und Sticker möglichst aus dem Ausschnitt lassen; ein Bild ohne Schrift auf dem Gericht ist besser.',
-    'index = -1, wenn auf keinem Bild ein Gericht ohne Gesicht/Kopf/Oberkörper auszuschneiden ist.',
+    `Das sind ${list.length} Bilder (Nummer 0 bis ${list.length - 1}) aus einem Koch-Video zum Rezept „${title}“. Bewerte JEDES Bild einzeln.`,
+    'box: der beste Ausschnitt des Gerichts auf diesem Bild, [ymin, xmin, ymax, xmax] von 0 bis 1000, möglichst groß (mindestens 40 % der Bildbreite), so wie man es als Titelbild in ein Kochbuch setzen würde.',
+    'Lege den Ausschnitt so, dass KEINE eingeblendete Schrift, kein Untertitel, kein Logo und kein Sticker darin ist (nimm z. B. nur den Teil über oder unter der Schrift). Lege ihn so, dass KEIN Gesicht, Mund, Kinn, Bart, Kopf und kein Oberkörper eines Menschen darin ist. Hände oder Finger am Gericht sind in Ordnung.',
+    'Sag danach ehrlich, ob trotzdem Schrift (textInBox) oder eine Person (personInBox) im Ausschnitt bleibt.',
+    'Ist auf einem Bild gar kein Gericht zu sehen, gib box [0,0,0,0] und score 1.',
   ].join('\n');
   const parts = [];
   for (let i = 0; i < list.length; i += 1) {
@@ -833,10 +846,17 @@ export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
   try {
     const { data } = await withFallback(run, controller.signal);
     const d = parseJson(textOf(data)) || {};
-    const idx = Number.isInteger(d.index) ? d.index : -1;
-    const bx = Array.isArray(d.box) ? d.box.map(Number) : [];
-    const ok = idx >= 0 && idx < list.length && bx.length === 4 && bx.every(Number.isFinite) && (bx[2] - bx[0]) >= 250 && (bx[3] - bx[1]) >= 250;
-    return ok ? { index: idx, box: bx } : { index: -1, box: null };
+    // Feste Regeln: nie eine Person; ohne Schrift vor mit Schrift; fertiges Gericht vor Zwischenschritt;
+    // dann die schönere Bewertung, dann der größere Ausschnitt
+    const ok = (Array.isArray(d.images) ? d.images : [])
+      .map((x) => ({ ...x, box: Array.isArray(x?.box) ? x.box.map(Number) : [] }))
+      .filter((x) => Number.isInteger(x.index) && x.index >= 0 && x.index < list.length && !x.personInBox
+        && x.box.length === 4 && x.box.every(Number.isFinite) && (x.box[2] - x.box[0]) >= 250 && (x.box[3] - x.box[1]) >= 250)
+      .sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
+        || (Number(b.finishedDish) - Number(a.finishedDish))
+        || ((b.score || 0) - (a.score || 0))
+        || (((b.box[2] - b.box[0]) * (b.box[3] - b.box[1])) - ((a.box[2] - a.box[0]) * (a.box[3] - a.box[1]))));
+    return ok.length ? { index: ok[0].index, box: ok[0].box, textInBox: !!ok[0].textInBox } : { index: -1, box: null };
   } finally {
     clearTimeout(timer);
   }
