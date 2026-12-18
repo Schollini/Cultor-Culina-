@@ -1,0 +1,129 @@
+// Kochbücher fürs Bücherregal: eigene Sammlungen, Einband-Farben & automatische Erstellung nach Zutaten.
+import { CATEGORIES, categoryById, classifyRecipe } from './catalog.js';
+
+const STORAGE_KEY = 'culina.books';
+
+export const BOOK_THEMES = [
+  { id: 'terracotta', label: 'Paprika', bg: '#A84227', dark: '#7C2B16', ink: '#FFF4E6', trim: '#E7BA73' },
+  { id: 'olive', label: 'Kräuter', bg: '#4F6D34', dark: '#374E22', ink: '#F6F4E8', trim: '#D6C88B' },
+  { id: 'navy', label: 'Mitternacht', bg: '#2B4360', dark: '#1B2D44', ink: '#F3F6FA', trim: '#D8B979' },
+  { id: 'plum', label: 'Pflaume', bg: '#6A3550', dark: '#4B2237', ink: '#FAF0F5', trim: '#E0B995' },
+  { id: 'ochre', label: 'Safran', bg: '#B27C28', dark: '#835815', ink: '#FFF9EC', trim: '#F6DFAB' },
+  { id: 'espresso', label: 'Espresso', bg: '#4A3528', dark: '#2E1F16', ink: '#F7EFE6', trim: '#D5AE78' },
+  { id: 'sage', label: 'Salbei', bg: '#4B7A69', dark: '#33584B', ink: '#F2FAF6', trim: '#DAE5CE' },
+  { id: 'burgundy', label: 'Bordeaux', bg: '#7E2931', dark: '#57191F', ink: '#FDF1EE', trim: '#E3BE86' },
+];
+
+export const themeById = (id) => BOOK_THEMES.find((t) => t.id === id) || BOOK_THEMES[0];
+
+export function getBooks() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((b) => b && b.id && b.title) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBooks(list) {
+  const clean = Array.isArray(list) ? list : [];
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch { /* voll */ }
+  return clean;
+}
+
+export const bookById = (id) => getBooks().find((b) => b.id === id) || null;
+
+export function upsertBook(book) {
+  const list = getBooks();
+  const next = {
+    id: book.id,
+    title: String(book.title || 'Mein Kochbuch').trim(),
+    subtitle: String(book.subtitle || '').trim(),
+    theme: themeById(book.theme).id,
+    mode: book.mode === 'auto' && book.category ? 'auto' : 'manual',
+    category: book.mode === 'auto' ? (book.category || '') : '',
+    recipeIds: Array.isArray(book.recipeIds) ? [...new Set(book.recipeIds)] : [],
+    createdAt: book.createdAt || new Date().toISOString(),
+  };
+  const idx = list.findIndex((b) => b.id === next.id);
+  if (idx >= 0) list[idx] = next;
+  else list.unshift(next);
+  return saveBooks(list);
+}
+
+export function deleteBook(id) {
+  return saveBooks(getBooks().filter((b) => b.id !== id));
+}
+
+export function recipesForBook(book, allRecipes = []) {
+  if (!book) return [];
+  const byId = new Map(allRecipes.map((r) => [r.id, r]));
+  const out = [];
+  const seen = new Set();
+  if (book.mode === 'auto' && book.category) {
+    for (const r of allRecipes) {
+      if (classifyRecipe(r).includes(book.category)) {
+        out.push(r);
+        seen.add(r.id);
+      }
+    }
+  }
+  for (const rid of book.recipeIds || []) {
+    if (!seen.has(rid) && byId.has(rid)) {
+      out.push(byId.get(rid));
+      seen.add(rid);
+    }
+  }
+  return out;
+}
+
+export function suggestAutoBooks(allRecipes = [], existingBooks = getBooks()) {
+  const out = [];
+  for (const cat of CATEGORIES) {
+    const count = allRecipes.filter((r) => classifyRecipe(r).includes(cat.id)).length;
+    if (!count) continue;
+    const exists = existingBooks.some((b) => b.mode === 'auto' && b.category === cat.id);
+    out.push({
+      category: cat.id,
+      title: cat.bookTitle,
+      subtitle: `Alle ${cat.label}-Rezepte`,
+      theme: cat.theme,
+      count,
+      exists,
+    });
+  }
+  return out.sort((a, b) => b.count - a.count);
+}
+
+export function createAutoBooks(categoryIds, allRecipes = [], makeId) {
+  const list = getBooks();
+  const added = [];
+  for (const catId of categoryIds || []) {
+    const cat = categoryById(catId);
+    if (!cat) continue;
+    if (list.some((b) => b.mode === 'auto' && b.category === cat.id)) continue;
+    if (!allRecipes.some((r) => classifyRecipe(r).includes(cat.id))) continue;
+    const book = {
+      id: makeId(),
+      title: cat.bookTitle,
+      subtitle: `Automatisch nach ${cat.label}`,
+      theme: cat.theme,
+      mode: 'auto',
+      category: cat.id,
+      recipeIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    list.push(book);
+    added.push(book);
+  }
+  if (added.length) saveBooks(list);
+  return { added, books: list };
+}
+
+export function shelfRows(books = [], perRow = 5) {
+  if (!books.length) return [];
+  const size = Math.max(1, perRow);
+  const rows = [];
+  for (let i = 0; i < books.length; i += size) rows.push(books.slice(i, i + size));
+  return rows;
+}

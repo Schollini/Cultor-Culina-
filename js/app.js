@@ -3,8 +3,10 @@ import * as DB from './db.js';
 import * as AI from './ai.js';
 import * as Img from './images.js';
 import { icon } from './icons.js';
+import * as Catalog from './catalog.js';
+import * as Books from './books.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -20,7 +22,7 @@ const ls = {
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} Std${m % 60 ? ` ${m % 60} Min` : ''}` : `${m} Min`);
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' }) : '');
-const plain = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const plain = Catalog.plain;
 
 // Mengen schön: 0,5 → ½, 1,25 → 1¼
 const FRAC = [[0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾']];
@@ -76,13 +78,23 @@ function route() {
 }
 function render() {
   const { page, arg } = route();
-  const views = { home: viewHome, r: () => viewRecipe(arg), neu: viewNew, einkauf: viewShopping, einstellungen: viewSettings, bearbeiten: () => viewEdit(arg) };
+  const views = {
+    home: viewHome,
+    regal: viewShelf,
+    buch: () => viewBook(arg),
+    r: () => viewRecipe(arg),
+    neu: viewNew,
+    einkauf: viewShopping,
+    einstellungen: viewSettings,
+    bearbeiten: () => viewEdit(arg),
+  };
   const html = (views[page] || viewHome)();
   if (html == null) return;
   app.innerHTML = html;
-  document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten');
-  document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === (page === 'r' ? 'home' : page))));
-  afterRender(page);
+  document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten' || page === 'buch');
+  const activeTab = page === 'r' ? 'home' : page === 'buch' ? 'regal' : page;
+  document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === activeTab)));
+  afterRender(page, arg);
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
 // Lädt ein Vorschaubild aus dem Netz nicht (offline, Video gelöscht), zeigen wir den Topf statt eines kaputten Bildes.
@@ -99,19 +111,27 @@ document.addEventListener('error', (e) => {
 
 // ---------- Startseite: alle Rezepte
 let query = '';
+let catFilter = 'all';
+let sortBy = 'newest';
+
 function card(r) {
   const img = imageUrl(r);
-  const meta = [r.totalMinutes ? fmtMin(r.totalMinutes) : '', r.servings ? plural(r.servings, 'Portion', 'Portionen') : ''].filter(Boolean).join(' · ');
+  const cat = Catalog.categoryById(Catalog.primaryCategory(r));
+  const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
+  const meta = [r.servings ? plural(r.servings, 'Portion', 'Portionen') : '', r.difficulty ? r.difficulty[0].toUpperCase() + r.difficulty.slice(1) : ''].filter(Boolean).join(' · ');
   return `<a class="rcard" href="#/r/${esc(r.id)}">
-    <span class="rc-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}</span>
-    <span class="rc-title">${esc(r.title)}</span>
-    ${meta ? `<span class="rc-meta">${esc(meta)}</span>` : ''}
+    <span class="rc-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
+      ${cat || time ? `<span class="rc-badges">${cat ? `<span class="rc-cat">${esc(cat.label)}</span>` : '<span></span>'}${time ? `<span class="rc-time">${esc(time)}</span>` : ''}</span>` : ''}
+    </span>
+    <span class="rc-body">
+      <span class="rc-title">${esc(r.title)}</span>
+      <span class="rc-meta">${esc(meta || (r.tags || []).slice(0, 2).join(' · ') || 'Rezept')}</span>
+    </span>
   </a>`;
 }
+
 function viewHome() {
   document.title = 'Cultor Culina';
-  const words = plain(query).split(/\s+/).filter(Boolean);
-  const list = recipes.filter((r) => words.every((w) => plain([r.title, ...(r.tags || []), ...(r.ingredients || []).map((i) => i.name)].join(' ')).includes(w)));
   if (!recipes.length) {
     return `<header class="page-hero"><h1 class="display">Rezepte</h1><p class="hero-sub">Dein digitales Kochbuch.</p></header>
       <div class="empty">
@@ -124,10 +144,262 @@ function viewHome() {
         </div>
       </div>`;
   }
+  const counts = Catalog.categoryCounts(recipes);
+  const list = Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, sort: sortBy });
+  const catPills = `<div class="cat-strip" role="group" aria-label="Nach Zutat oder Ernährung filtern">
+    <button class="cat-pill" type="button" data-act="cat-filter" data-c="all" aria-pressed="${catFilter === 'all'}">Alle <span>${recipes.length}</span></button>
+    ${Catalog.CATEGORIES.map((c) => {
+      const n = counts[c.id] || 0;
+      return `<button class="cat-pill${n === 0 ? ' is-zero' : ''}" type="button" data-act="cat-filter" data-c="${c.id}" aria-pressed="${catFilter === c.id}">${esc(c.label)}${n > 0 ? ` <span>${n}</span>` : ''}</button>`;
+    }).join('')}
+  </div>`;
   return `<header class="page-hero"><h1 class="display">Rezepte</h1><p class="hero-sub">${plural(recipes.length, 'Rezept', 'Rezepte')} in deinem Kochbuch</p></header>
-    <label class="search">${icon.search}<span class="visually-hidden">Rezepte durchsuchen</span><input type="search" id="q" placeholder="Rezept oder Zutat suchen" value="${esc(query)}" autocomplete="off"></label>
-    ${list.length ? `<div class="rgrid">${list.map(card).join('')}</div>` : '<p class="muted center">Nichts gefunden.</p>'}
+    <div class="search-row">
+      <label class="search">${icon.search}<span class="visually-hidden">Rezepte durchsuchen</span><input type="search" id="q" placeholder="Rezept oder Zutat suchen" value="${esc(query)}" autocomplete="off"></label>
+      <label class="sort-wrap"><span class="visually-hidden">Sortieren nach</span>
+        <select class="sort-select" data-act="home-sort" aria-label="Sortierung">${Catalog.SORTS.map((s) => `<option value="${s.id}" ${s.id === sortBy ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+      </label>
+    </div>
+    ${catPills}
+    ${list.length
+      ? `<div class="rgrid">${list.map(card).join('')}</div>`
+      : `<div class="empty-filter"><p class="muted">Keine Rezepte gefunden${catFilter !== 'all' ? ` für „${esc(Catalog.categoryById(catFilter)?.label || catFilter)}“` : ''}.</p>
+          ${catFilter !== 'all' || query ? '<button class="btn outline sm" type="button" data-act="reset-filters">Alle Rezepte zeigen</button>' : ''}</div>`}
     <button class="fab" type="button" data-act="add" aria-label="Rezept hinzufügen">${icon.plus}</button>`;
+}
+
+// ---------- Bücherregal (eigene & automatische Kochbücher)
+let shelfMode = ls.get('culina.shelfMode', 'spines') || 'spines';
+let pulledBookId = '';
+const bookState = new Map(); // bookId -> { page, filter, sort, anim }
+
+function bookCollageHtml(list) {
+  const imgs = list.map((r) => imageUrl(r)).filter(Boolean).slice(0, 4);
+  if (!imgs.length) return `<span class="bc-art">${icon.pot}</span>`;
+  if (imgs.length === 1) return `<img src="${esc(imgs[0])}" alt="" loading="lazy">`;
+  return `<span class="bc-mosaic">${imgs.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</span>`;
+}
+
+function pulledBookPreviewHtml(book, list) {
+  const t = Books.themeById(book.theme);
+  const cat = book.mode === 'auto' && book.category ? Catalog.categoryById(book.category) : null;
+  const sub = book.subtitle || (cat ? `Automatisch nach ${cat.label}` : 'Eigenes Kochbuch');
+  return `<div class="book-pull-preview" style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim}">
+    <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(book.title)} aufschlagen">
+      <span class="bc-spine"></span>
+      <span class="bpp-media">${bookCollageHtml(list)}</span>
+    </a>
+    <div class="bpp-info">
+      ${cat ? `<span class="bpp-tag">${esc(cat.label)}</span>` : ''}
+      <b>${esc(book.title)}</b>
+      <p>${esc(sub)} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
+      <div class="bpp-actions">
+        <a class="btn primary sm" href="#/buch/${esc(book.id)}">${icon.bookOpen}Aufschlagen</a>
+        <button class="icon-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="Kochbuch bearbeiten">${icon.edit}</button>
+        <button class="icon-btn" type="button" data-act="spine-close" aria-label="Zurückstellen">${icon.close}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function spineHtml(book, list, idx) {
+  const t = Books.themeById(book.theme);
+  const pulled = pulledBookId === book.id;
+  const w = Math.max(44, Math.min(62, 44 + list.length * 2));
+  const h = 166 + ((idx * 17) % 24);
+  return `<button class="book-spine${pulled ? ' pulled' : ''}" type="button" data-act="spine-tap" data-id="${esc(book.id)}"
+    style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim};--b-w:${w}px;--b-h:${h}px"
+    aria-pressed="${pulled}" title="${esc(book.title)}">
+    <span class="sp-top"></span>
+    <span class="sp-band"></span>
+    <span class="sp-title">${esc(book.title)}</span>
+    <span class="sp-meta">${list.length}</span>
+    <span class="sp-band"></span>
+  </button>`;
+}
+
+function coverCardHtml(book, list) {
+  const t = Books.themeById(book.theme);
+  const cat = book.mode === 'auto' && book.category ? Catalog.categoryById(book.category) : null;
+  return `<div class="book-cover-wrap">
+    <a class="book-cover-card" href="#/buch/${esc(book.id)}" style="--b-bg:${t.bg};--b-dark:${t.dark};--b-ink:${t.ink};--b-trim:${t.trim}">
+      <span class="bc-spine"></span>
+      <span class="bc-photo">${bookCollageHtml(list)}</span>
+      <span class="bc-plate">
+        ${cat ? `<small>${esc(cat.label)}</small>` : ''}
+        <b>${esc(book.title)}</b>
+        <span>${plural(list.length, 'Rezept', 'Rezepte')}</span>
+      </span>
+      <span class="bc-pages"></span>
+    </a>
+    <button class="bc-edit" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(book.title)} bearbeiten">${icon.edit}</button>
+  </div>`;
+}
+
+function viewShelf() {
+  document.title = 'Bücherregal · Cultor Culina';
+  const books = Books.getBooks();
+  const suggestions = Books.suggestAutoBooks(recipes, books);
+  const pendingAuto = suggestions.filter((s) => !s.exists);
+  if (pulledBookId && !books.some((b) => b.id === pulledBookId)) pulledBookId = '';
+
+  const bar = `<div class="shelf-bar">
+    <div class="shelf-bar-btns">
+      <button class="btn primary sm" type="button" data-act="books-auto">${icon.sparkle}Nach Zutaten erstellen${pendingAuto.length ? ` (${pendingAuto.length})` : ''}</button>
+      <button class="btn outline sm" type="button" data-act="book-new">${icon.plus}Eigenes Buch</button>
+    </div>
+    <div class="seg" role="group" aria-label="Regal-Ansicht">
+      <button type="button" data-act="shelf-mode" data-m="spines" aria-pressed="${shelfMode === 'spines'}">Buchrücken</button>
+      <button type="button" data-act="shelf-mode" data-m="covers" aria-pressed="${shelfMode === 'covers'}">Cover</button>
+    </div>
+  </div>`;
+
+  if (!books.length) {
+    return `<header class="page-hero"><h1 class="display">Bücherregal</h1><p class="hero-sub">Deine eigenen Kochbücher – geordnet wie im Küchenregal.</p></header>
+      ${recipes.length ? bar : ''}
+      <div class="bookshelf empty-shelf">
+        <div class="shelf-tier">
+          <div class="shelf-wall empty-wall">
+            <span class="empty-art">${icon.shelf}</span>
+            <p>${recipes.length
+              ? `Noch steht kein Buch im Regal. Aus deinen ${plural(recipes.length, 'Rezept', 'Rezepten')} lassen sich ${pendingAuto.length ? `${plural(pendingAuto.length, 'Themen-Kochbuch', 'Themen-Kochbücher')} automatisch zusammenstellen` : 'direkt Kochbücher erstellen'}.`
+              : 'Füge zuerst ein paar Rezepte hinzu. Danach sortiert sie das Regal automatisch in passende Kochbücher.'}</p>
+            <div class="btn-col">
+              ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}Automatisch nach Zutaten füllen</button>
+                <button class="btn outline block" type="button" data-act="book-new">${icon.plus}Eigenes Kochbuch anlegen</button>`
+                : `<button class="btn primary block" type="button" data-act="add-photo">${icon.camera}Erstes Rezept scannen</button>`}
+            </div>
+          </div>
+          <div class="shelf-plank"></div>
+        </div>
+      </div>`;
+  }
+
+  const rows = Books.shelfRows(books, shelfMode === 'covers' ? 2 : 5);
+  const shelfHtml = rows.map((row, rIdx) => {
+    const pulled = shelfMode === 'spines' ? row.find((b) => b.id === pulledBookId) : null;
+    return `<div class="shelf-tier">
+      <div class="shelf-wall">
+        <div class="shelf-row ${shelfMode === 'covers' ? 'is-covers' : 'is-spines'}">
+          ${row.map((b, i) => {
+            const list = Books.recipesForBook(b, recipes);
+            return shelfMode === 'covers' ? coverCardHtml(b, list) : spineHtml(b, list, rIdx * 5 + i);
+          }).join('')}
+        </div>
+      </div>
+      <div class="shelf-plank"></div>
+      ${pulled ? pulledBookPreviewHtml(pulled, Books.recipesForBook(pulled, recipes)) : ''}
+    </div>`;
+  }).join('');
+
+  return `<header class="page-hero"><h1 class="display">Bücherregal</h1><p class="hero-sub">${plural(books.length, 'Kochbuch', 'Kochbücher')} im Regal${shelfMode === 'spines' ? ' · Tipp auf einen Buchrücken zum Herausziehen' : ''}</p></header>
+    ${bar}
+    <div class="bookshelf">${shelfHtml}</div>`;
+}
+
+// ---------- Aufgeschlagenes Kochbuch (Umblättern + Sortieren nach Zutaten)
+function getBookState(id) {
+  let st = bookState.get(id);
+  if (!st) {
+    st = { page: 0, filter: 'all', sort: 'newest', anim: '' };
+    bookState.set(id, st);
+  }
+  return st;
+}
+
+function viewBook(id) {
+  const book = Books.bookById(id);
+  if (!book) {
+    return `<div class="top-bar"><a class="glass-btn" href="#/regal" aria-label="Zurück">${icon.back}</a></div>
+      <div class="empty"><h2>Kochbuch nicht gefunden</h2><p>Vielleicht wurde es gelöscht.</p></div>`;
+  }
+  document.title = `${book.title} · Cultor Culina`;
+  const st = getBookState(book.id);
+  const rawList = Books.recipesForBook(book, recipes);
+  const counts = Catalog.categoryCounts(rawList);
+  const activeCats = Catalog.CATEGORIES.filter((c) => counts[c.id] > 0 && c.id !== book.category);
+  if (st.filter !== 'all' && !(counts[st.filter] > 0)) st.filter = 'all';
+
+  const list = Catalog.filterAndSortRecipes(rawList, { category: st.filter, sort: st.sort });
+  const totalPages = list.length;
+  st.page = Math.max(0, Math.min(totalPages, st.page));
+  const theme = Books.themeById(book.theme);
+  const cat = book.mode === 'auto' && book.category ? Catalog.categoryById(book.category) : null;
+
+  const controls = rawList.length ? `<div class="book-controls">
+    ${activeCats.length ? `<div class="cat-strip compact" role="group" aria-label="Im Buch filtern">
+      <button class="cat-pill" type="button" data-act="book-filter" data-id="${esc(book.id)}" data-c="all" aria-pressed="${st.filter === 'all'}">Alle <span>${rawList.length}</span></button>
+      ${activeCats.map((c) => `<button class="cat-pill" type="button" data-act="book-filter" data-id="${esc(book.id)}" data-c="${c.id}" aria-pressed="${st.filter === c.id}">${esc(c.label)} <span>${counts[c.id]}</span></button>`).join('')}
+    </div>` : ''}
+    <label class="book-sort-row"><span>Sortieren</span>
+      <select class="sort-select" data-act="book-sort" data-id="${esc(book.id)}" aria-label="Im Kochbuch sortieren">
+        ${Catalog.SORTS.map((s) => `<option value="${s.id}" ${s.id === st.sort ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+      </select>
+    </label>
+  </div>` : '';
+
+  let pageHtml = '';
+  if (st.page === 0 || !list.length) {
+    pageHtml = `<div class="book-page is-cover ${st.anim}" style="--b-bg:${theme.bg};--b-dark:${theme.dark};--b-ink:${theme.ink};--b-trim:${theme.trim}">
+      <div class="book-cover-hero">
+        <span class="bc-spine"></span>
+        <div class="bch-photo">${bookCollageHtml(rawList)}</div>
+        <div class="bch-title">
+          ${cat ? `<span class="bch-eyebrow">${esc(cat.label)}</span>` : ''}
+          <h1>${esc(book.title)}</h1>
+          <p>${esc(book.subtitle || (cat ? `Automatisch nach ${cat.label}` : 'Persönliche Rezeptsammlung'))} · ${plural(list.length, 'Rezept', 'Rezepte')}</p>
+        </div>
+      </div>
+      ${list.length ? `<div class="book-toc">
+        <h2>Inhaltsverzeichnis</h2>
+        <div class="toc-list">${list.map((r, idx) => {
+          const im = imageUrl(r);
+          const rc = Catalog.categoryById(Catalog.primaryCategory(r));
+          return `<button class="toc-row" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="${idx + 1}">
+            <span class="toc-num">${idx + 1}.</span>
+            <span class="toc-thumb">${im ? `<img src="${esc(im)}" alt="">` : icon.pot}</span>
+            <span class="toc-txt"><b>${esc(r.title)}</b><span>${esc([rc?.label, r.totalMinutes ? fmtMin(r.totalMinutes) : ''].filter(Boolean).join(' · ') || 'Rezept')}</span></span>
+            <span class="toc-arrow">${icon.next}</span>
+          </button>`;
+        }).join('')}</div>
+        <button class="btn primary block" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="1">${icon.bookOpen}Erstes Rezept aufschlagen</button>
+      </div>` : `<div class="empty"><p>Dieses Kochbuch enthält noch keine Rezepte.</p>
+        <button class="btn outline sm" type="button" data-act="book-edit" data-id="${esc(book.id)}">Rezepte hinzufügen</button></div>`}
+    </div>`;
+  } else {
+    const r = list[st.page - 1];
+    const im = imageUrl(r);
+    const cats = Catalog.classifyRecipe(r).slice(0, 3).map((cid) => Catalog.categoryById(cid)).filter(Boolean);
+    const ingrList = (r.ingredients || []).slice(0, 12);
+    const stepList = (r.steps || []).slice(0, 5);
+    pageHtml = `<div class="book-page is-sheet ${st.anim}">
+      <div class="bp-folio"><span>${esc(book.title)}</span><span>Seite ${st.page} / ${list.length}</span></div>
+      <a class="bp-hero" href="#/r/${esc(r.id)}">
+        ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
+      </a>
+      ${cats.length || r.totalMinutes || r.servings ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${plural(r.servings, 'Portion', 'Portionen')}</span>` : ''}${cats.map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
+      <h1 class="bp-title">${esc(r.title)}</h1>
+      ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
+      ${ingrList.length ? `<div class="bp-sec"><h3>Zutaten</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">+ ${r.ingredients.length - ingrList.length} weitere</li>` : ''}</ul></div>` : ''}
+      ${stepList.length ? `<div class="bp-sec"><h3>Zubereitung</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(s.text)}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">… und ${r.steps.length - stepList.length} weitere Schritte</li>` : ''}</ol></div>` : ''}
+      <a class="btn primary block" href="#/r/${esc(r.id)}">Rezept zum Kochen öffnen</a>
+    </div>`;
+  }
+  st.anim = '';
+
+  return `
+    <div class="top-bar book-topbar">
+      <a class="glass-btn" href="#/regal" aria-label="Zurück zum Regal">${icon.back}</a>
+      <span class="book-pos">${st.page === 0 ? 'Titelseite' : `Rezept ${st.page} von ${list.length}`}</span>
+      <button class="glass-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="Kochbuch bearbeiten">${icon.edit}</button>
+    </div>
+    ${controls}
+    <div class="book-stage" data-book-stage data-id="${esc(book.id)}">${pageHtml}</div>
+    ${list.length ? `<div class="book-nav">
+      <button class="btn outline sm" type="button" data-act="book-flip" data-id="${esc(book.id)}" data-d="-1" ${st.page <= 0 ? 'disabled' : ''}>${icon.back}Zurück</button>
+      <span class="book-dots">${st.page === 0 ? 'Inhalt' : `${st.page} / ${list.length}`}</span>
+      <button class="btn primary sm" type="button" data-act="book-flip" data-id="${esc(book.id)}" data-d="1" ${st.page >= list.length ? 'disabled' : ''}>Blättern${icon.next}</button>
+    </div>` : ''}`;
 }
 
 // ---------- Neues Rezept: Fotos, Link oder Text → KI
@@ -505,6 +777,123 @@ function openPagesSheet(r) {
   });
 }
 
+function openAutoBooksSheet() {
+  const books = Books.getBooks();
+  const suggestions = Books.suggestAutoBooks(recipes, books);
+  if (!suggestions.length) {
+    toast('Füge zuerst ein Rezept mit Zutaten hinzu.');
+    return;
+  }
+  const hasNew = suggestions.some((s) => !s.exists);
+  openSheet(`<h2 class="sheet-title">Kochbücher nach Zutaten</h2>
+    <p class="sheet-sub">Die App erkennt automatisch deine Hauptzutaten und stellt passende Kochbücher ins Regal – neue Rezepte landen später von selbst darin.</p>
+    <div class="pick-list">
+      ${suggestions.map((s) => {
+        const t = Books.themeById(s.theme);
+        return `<label class="pick-row${s.exists ? ' is-done' : ''}">
+          <input type="checkbox" name="cat" value="${esc(s.category)}" ${s.exists ? 'disabled' : 'checked'}>
+          <span class="pick-dot" style="background:${t.bg}"></span>
+          <span class="pick-txt"><b>${esc(s.title)}</b><span>${plural(s.count, 'Rezept', 'Rezepte')}${s.exists ? ' · Schon im Regal' : ''}</span></span>
+        </label>`;
+      }).join('')}
+    </div>
+    <div class="sheet-actions">
+      <button class="btn outline" type="button" data-close>Abbrechen</button>
+      <button class="btn primary" type="submit" ${hasNew ? '' : 'disabled'}>Ins Regal stellen</button>
+    </div>`, (f) => {
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const chosen = [...f.querySelectorAll('input[name="cat"]:checked')].map((i) => i.value);
+      const res = Books.createAutoBooks(chosen, recipes, uuid);
+      closeSheet();
+      if (res.added.length) {
+        pulledBookId = '';
+        toast(`${plural(res.added.length, 'Kochbuch', 'Kochbücher')} ins Regal gestellt`);
+      }
+      render();
+    });
+  });
+}
+
+function openBookFormSheet(existing = null) {
+  let mode = existing?.mode || 'manual';
+  let cat = existing?.category || Catalog.CATEGORIES[0].id;
+  let themeId = existing?.theme || Books.BOOK_THEMES[0].id;
+  const chosenIds = new Set(existing?.recipeIds || []);
+  openSheet(`<h2 class="sheet-title">${existing ? 'Kochbuch bearbeiten' : 'Neues Kochbuch'}</h2>
+    <label class="field"><span>Titel</span><input name="title" value="${esc(existing?.title || '')}" placeholder="z. B. Meine Sonntagsküche" required></label>
+    <label class="field"><span>Untertitel (optional)</span><input name="subtitle" value="${esc(existing?.subtitle || '')}" placeholder="z. B. Lieblingsgerichte für Freunde"></label>
+    <div class="field"><span>Einbandfarbe</span>
+      <div class="swatch-row">${Books.BOOK_THEMES.map((t) => `<button class="swatch" type="button" data-sw="${t.id}" style="background:${t.bg}" aria-pressed="${t.id === themeId}" aria-label="${esc(t.label)}"></button>`).join('')}</div>
+    </div>
+    <div class="field"><span>Zusammenstellung</span>
+      <div class="seg full"><button type="button" data-bmode="manual" aria-pressed="${mode === 'manual'}">Selbst wählen</button>
+        <button type="button" data-bmode="auto" aria-pressed="${mode === 'auto'}">Automatisch nach Zutat</button></div>
+    </div>
+    <div data-bauto ${mode === 'auto' ? '' : 'hidden'}>
+      <label class="field"><span>Hauptzutat / Ernährung</span><select name="category">${Catalog.CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === cat ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+    </div>
+    <div data-bmanual ${mode === 'manual' ? '' : 'hidden'}>
+      <p class="sheet-sub" style="margin-bottom:8px">Rezepte für dieses Buch:</p>
+      <div class="pick-list compact">
+        ${recipes.length ? recipes.map((r) => `<label class="pick-row">
+          <input type="checkbox" name="rid" value="${esc(r.id)}" ${chosenIds.has(r.id) ? 'checked' : ''}>
+          <span class="pick-txt"><b>${esc(r.title)}</b><span>${esc(Catalog.categoryById(Catalog.primaryCategory(r))?.label || 'Rezept')}</span></span>
+        </label>`).join('') : '<p class="muted small">Noch keine Rezepte gespeichert.</p>'}
+      </div>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn outline" type="button" data-close>Abbrechen</button>
+      <button class="btn primary" type="submit">Speichern</button>
+    </div>
+    ${existing ? '<button class="link-btn danger block" type="button" data-bdel>Kochbuch aus dem Regal nehmen</button>' : ''}`, (f) => {
+    f.title.focus();
+    f.addEventListener('click', (e) => {
+      const sw = e.target.closest('[data-sw]');
+      if (sw) {
+        themeId = sw.dataset.sw;
+        f.querySelectorAll('[data-sw]').forEach((b) => b.setAttribute('aria-pressed', String(b === sw)));
+      }
+      const bm = e.target.closest('[data-bmode]');
+      if (bm) {
+        mode = bm.dataset.bmode;
+        f.querySelectorAll('[data-bmode]').forEach((b) => b.setAttribute('aria-pressed', String(b === bm)));
+        f.querySelector('[data-bauto]').hidden = mode !== 'auto';
+        f.querySelector('[data-bmanual]').hidden = mode !== 'manual';
+      }
+    });
+    f.querySelector('[data-bdel]')?.addEventListener('click', () => {
+      if (!confirm(`Kochbuch „${existing.title}“ löschen? Deine Rezepte bleiben alle erhalten.`)) return;
+      Books.deleteBook(existing.id);
+      if (pulledBookId === existing.id) pulledBookId = '';
+      closeSheet();
+      if (route().page === 'buch') location.hash = '#/regal';
+      else render();
+      toast('Kochbuch entfernt');
+    });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const title = f.title.value.trim();
+      if (!title) return;
+      const rids = [...f.querySelectorAll('input[name="rid"]:checked')].map((i) => i.value);
+      const savedId = existing?.id || uuid();
+      Books.upsertBook({
+        id: savedId,
+        title,
+        subtitle: f.subtitle.value.trim(),
+        theme: themeId,
+        mode,
+        category: mode === 'auto' ? f.category.value : '',
+        recipeIds: rids,
+        createdAt: existing?.createdAt,
+      });
+      closeSheet();
+      toast(existing ? 'Kochbuch gespeichert' : 'Kochbuch ins Regal gestellt');
+      render();
+    });
+  });
+}
+
 // ---------- Nach dem Zeichnen
 function afterRender(page) {
   if (page === 'home') {
@@ -517,7 +906,31 @@ function afterRender(page) {
       q2?.focus();
       q2?.setSelectionRange(pos, pos);
     });
+  } else if (page === 'buch') {
+    const stage = document.querySelector('[data-book-stage]');
+    if (!stage) return;
+    let sx = 0; let sy = 0;
+    stage.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      flipBook(stage.dataset.id, dx < 0 ? 1 : -1);
+    }, { passive: true });
   }
+}
+
+function flipBook(id, delta) {
+  const book = Books.bookById(id);
+  if (!book) return;
+  const st = getBookState(id);
+  const list = Catalog.filterAndSortRecipes(Books.recipesForBook(book, recipes), { category: st.filter, sort: st.sort });
+  const next = Math.max(0, Math.min(list.length, st.page + delta));
+  if (next === st.page) return;
+  st.anim = delta > 0 ? 'flip-next' : 'flip-prev';
+  st.page = next;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 // ---------- Aktionen
@@ -559,6 +972,13 @@ document.addEventListener('submit', async (e) => {
 
 document.addEventListener('change', async (e) => {
   if (e.target.matches?.('[data-act="model"]')) { AI.setModel(e.target.value); toast('Modell gespeichert'); }
+  else if (e.target.matches?.('[data-act="home-sort"]')) { sortBy = e.target.value; render(); }
+  else if (e.target.matches?.('[data-act="book-sort"]')) {
+    const st = getBookState(e.target.dataset.id);
+    st.sort = e.target.value;
+    st.page = 0;
+    render();
+  }
 });
 
 document.addEventListener('click', async (e) => {
@@ -569,6 +989,46 @@ document.addEventListener('click', async (e) => {
   const r = byId(arg);
   switch (act) {
     case 'add': openAddSheet(); break;
+    case 'cat-filter': catFilter = el.dataset.c || 'all'; render(); break;
+    case 'reset-filters': query = ''; catFilter = 'all'; sortBy = 'newest'; render(); break;
+    case 'shelf-mode':
+      shelfMode = el.dataset.m || 'spines';
+      ls.set('culina.shelfMode', shelfMode);
+      pulledBookId = '';
+      render();
+      break;
+    case 'spine-tap': {
+      const bid = el.dataset.id;
+      if (pulledBookId === bid) location.hash = `#/buch/${bid}`;
+      else { pulledBookId = bid; render(); }
+      break;
+    }
+    case 'spine-close': pulledBookId = ''; render(); break;
+    case 'books-auto': openAutoBooksSheet(); break;
+    case 'book-new': openBookFormSheet(); break;
+    case 'book-edit': {
+      const b = Books.bookById(el.dataset.id || arg);
+      if (b) openBookFormSheet(b);
+      break;
+    }
+    case 'book-filter': {
+      const st = getBookState(el.dataset.id);
+      st.filter = el.dataset.c || 'all';
+      st.page = 0;
+      render();
+      break;
+    }
+    case 'book-go': {
+      const bid = el.dataset.id;
+      const st = getBookState(bid);
+      const target = Number(el.dataset.p) || 0;
+      st.anim = target >= st.page ? 'flip-next' : 'flip-prev';
+      st.page = target;
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      break;
+    }
+    case 'book-flip': flipBook(el.dataset.id, Number(el.dataset.d) || 0); break;
     case 'add-photo': pickPhotos(); break;
     case 'add-link': openLinkSheet(); break;
     case 'add-text': openTextSheet(); break;
@@ -671,7 +1131,7 @@ ownInput.addEventListener('change', async () => {
 // ---------- Sicherung
 async function exportBackup() {
   const all = await DB.allPhotos();
-  const data = { app: 'cultor-culina', version: 1, at: new Date().toISOString(), recipes: await DB.allRecipes(), shopping: shopping(), photos: {} };
+  const data = { app: 'cultor-culina', version: 1, at: new Date().toISOString(), recipes: await DB.allRecipes(), shopping: shopping(), books: Books.getBooks(), photos: {} };
   for (const p of all) data.photos[p.id] = await Img.toDataUrl(p.blob);
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const name = `Cultor-Culina-Sicherung-${new Date().toISOString().slice(0, 10)}.json`;
@@ -695,6 +1155,11 @@ importInput.addEventListener('change', async () => {
     if (Array.isArray(data.shopping) && data.shopping.length) {
       const have = new Set(shopping().map((x) => x.id));
       setShopping([...shopping(), ...data.shopping.filter((x) => !have.has(x.id))]);
+    }
+    if (Array.isArray(data.books) && data.books.length) {
+      const cur = Books.getBooks();
+      const haveB = new Set(cur.map((b) => b.id));
+      Books.saveBooks([...cur, ...data.books.filter((b) => b?.id && !haveB.has(b.id))]);
     }
     await loadAll();
     toast(`${plural((data.recipes || []).length, 'Rezept', 'Rezepte')} geladen`);
