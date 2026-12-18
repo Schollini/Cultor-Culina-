@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -860,32 +860,25 @@ async function runJob(token) {
       await DB.putPhoto(pid, await Img.shrink(p, 1400, null, 0.8));
       r.source.pageIds.push(pid);
     }
-    if (rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
-      const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
-      const blob = await Img.shrink(srcBlob, 1400, rec.dishPhoto.box);
-      r.imageId = `${r.id}-img`;
-      await DB.putPhoto(r.imageId, blob);
-      photos.set(r.imageId, blob);
-    }
-    if (!r.imageId && framePromise) {
-      const frame = await framePromise;
-      if (frame) {
-        r.imageId = `${r.id}-img`;
-        await DB.putPhoto(r.imageId, frame);
-        photos.set(r.imageId, frame);
-      }
-    }
-    if (!r.imageId && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
-      const imgBlob = coverBlob || (coverPromise ? await coverPromise : await fetchProxiedImage(meta.cover || meta.images[0]));
-      if (imgBlob) {
-        const small = await Img.shrink(imgBlob, 1400);
-        r.imageId = `${r.id}-img`;
-        await DB.putPhoto(r.imageId, small);
-        photos.set(r.imageId, small);
-      }
-    }
     const yt = j.kind === 'link' ? AI.youTubeId(j.link) : '';
-    if (!r.imageId && yt) r.imageUrl = `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`;
+    if (j.kind === 'photo' && rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
+      // Eigene Kochbuch-Fotos: Bild des Gerichts direkt ausschneiden
+      const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
+      await storeDishImage(r, await Img.shrink(srcBlob, 1400, rec.dishPhoto.box));
+    } else if (j.kind !== 'photo' && j.kind !== 'text') {
+      // Bilder aus Videos und Beiträgen fremder Leute: nur das Gericht, nie Personen
+      j.stage = t('new_busy_image');
+      jobUpdate(j);
+      let candidate = null;
+      if (rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) candidate = await Img.shrink(pages[rec.dishPhoto.page], 1400, rec.dishPhoto.box);
+      if (!candidate && framePromise) candidate = await framePromise;
+      if (!candidate && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
+        candidate = coverBlob || (coverPromise ? await coverPromise : await fetchProxiedImage(meta.cover || meta.images[0]));
+      }
+      if (!candidate && yt) candidate = await fetchBlob(`https://i.ytimg.com/vi/${yt}/hqdefault.jpg`);
+      const pick = await safeDishImage(candidate, r.title);
+      if (pick) await storeDishImage(r, pick.blob, pick.credit);
+    }
     await DB.putRecipe(r);
     await loadAll();
     jobDone(j, `#/r/${r.id}`, t('job_done_title', { title: r.title }));
@@ -895,6 +888,41 @@ async function runJob(token) {
     j.error = ex.message || 'Unbekannter Fehler';
     jobFailed(j);
   }
+}
+
+// Speichert ein Gerichtsbild am Rezept (offline in IndexedDB)
+async function storeDishImage(r, blob, credit = null) {
+  if (!blob) return;
+  r.imageId = `${r.id}-img`;
+  await DB.putPhoto(r.imageId, blob);
+  photos.set(r.imageId, blob);
+  Img.forget(r.imageId);
+  delete r.imageUrl;
+  if (credit) r.imageCredit = credit; else delete r.imageCredit;
+}
+async function fetchBlob(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const b = await res.blob();
+    return b.type.startsWith('image/') ? b : null;
+  } catch {
+    return null;
+  }
+}
+// Datenschutz: Aus einem fremden Vorschaubild nur das Gericht ausschneiden. Geht das nicht
+// ohne Gesicht/Person, ein freies Foto des Gerichts aus Wikipedia nehmen, sonst gar keins.
+async function safeDishImage(candidate, title) {
+  let wiki = [];
+  if (candidate) {
+    try {
+      const chk = await AI.checkDishImage(candidate, title);
+      wiki = chk.wikiTitles;
+      if (chk.box) return { blob: await Img.shrink(candidate, 1400, chk.box) };
+    } catch { /* weiter mit Wikipedia */ }
+  }
+  const w = await AI.wikiDishImage([...wiki, title]);
+  return w ? { blob: await Img.shrink(w.blob, 1400), credit: w.credit } : null;
 }
 
 async function fetchProxiedImage(cdnUrl) {
@@ -1090,11 +1118,13 @@ function viewRecipe(id) {
         <h2>${esc(t('sec_source'))}</h2>
         ${src.url ? `<a class="src-link" href="${esc(src.url)}" target="_blank" rel="noopener">${icon.external}<span>${esc(src.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</span></a>` : ''}
         ${(src.pageIds || []).length ? `<button class="btn outline block" type="button" data-act="pages">${icon.book}${esc(src.pageIds.length > 1 ? t('btn_orig_many') : t('btn_orig_one'))}</button>` : ''}
+        ${r.imageCredit?.url ? `<p class="muted small img-credit">${esc(t('img_credit'))} <a href="${esc(r.imageCredit.url)}" target="_blank" rel="noopener">${esc(r.imageCredit.source || 'Wikimedia Commons')}${r.imageCredit.article ? ` (${esc(r.imageCredit.article)})` : ''}</a></p>` : ''}
         <p class="muted small">${esc(t('added_on', { date: fmtDate(r.createdAt) }))}</p>
       </section>
 
       <div class="btn-col">
         <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
+        ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="safe-image">${icon.image}${esc(t('btn_safe_image'))}</button>` : ''}
         <button class="btn outline block" type="button" data-act="ai-image">${icon.sparkle}${esc(t('btn_ai_image'))}</button>
         <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
@@ -1887,6 +1917,25 @@ document.addEventListener('click', async (e) => {
       render();
       break;
     }
+    case 'safe-image': {
+      if (!r) break;
+      if (!AI.hasKey()) { openKeySheet(); break; }
+      el.disabled = true;
+      el.innerHTML = `${icon.image}${esc(t('safe_image_busy'))}`;
+      try {
+        const current = r.imageId ? (photos.get(r.imageId) || await DB.getPhoto(r.imageId)) : null;
+        const pick = await safeDishImage(current, r.title);
+        if (pick) {
+          await storeDishImage(r, pick.blob, pick.credit);
+          await DB.putRecipe(r);
+          toast(pick.credit ? t('safe_image_wiki') : t('safe_image_done'));
+        } else {
+          toast(t('safe_image_none'), null, 6000);
+        }
+      } catch (ex) { toast(ex.message, null, 7000); }
+      render();
+      break;
+    }
     case 'nutr-mode':
       nutritionMode = el.dataset.m === 'serving' ? 'serving' : '100g';
       render();
@@ -2007,6 +2056,7 @@ async function setRecipeImage(r, blob) {
   await DB.putPhoto(r.imageId, small);
   photos.set(r.imageId, small);
   delete r.imageUrl;
+  delete r.imageCredit;
   await DB.putRecipe(r);
 }
 

@@ -534,8 +534,17 @@ export function looksLikeRecipeText(text) {
 }
 
 // TikTok-Beitragsdaten (Foto & Video) über den eigenen kostenlosen Cloudflare Worker auslesen
-export async function fetchTikTokMeta(url, { timeoutMs = 15000 } = {}) {
+export async function fetchTikTokMeta(url, opts = {}) {
   if (!isTikTokUrl(url)) return null;
+  // TikTok liefert die Beitragsdaten nicht jedes Mal mit; ein zweiter Abruf klappt meist.
+  for (let i = 0; i < 3; i += 1) {
+    const meta = await fetchTikTokMetaOnce(url, opts);
+    if (meta) return meta;
+    await new Promise((r) => setTimeout(r, 700 + i * 600));
+  }
+  return null;
+}
+async function fetchTikTokMetaOnce(url, { timeoutMs = 15000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -755,6 +764,82 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ---------- Datenschutz beim Gerichtsbild
+// Vorschaubilder von Koch-Videos zeigen oft die Person, die kocht. Die KI sucht darin nur das
+// Gericht; der Ausschnitt darf kein Gesicht, keinen Kopf und keinen Oberkörper enthalten.
+const COVER_SCHEMA = {
+  type: 'object',
+  properties: {
+    usable: { type: 'boolean' },
+    box: { type: 'array', items: { type: 'number' } },
+    wikiTitles: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['usable', 'box', 'wikiTitles'],
+};
+export async function checkDishImage(blob, title, { timeoutMs = 30000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const prompt = [
+    `Das ist ein Vorschaubild oder Standbild aus einem Koch-Video zum Rezept „${title}“.`,
+    'Suche das fertige Gericht (Teller, Schüssel, Blech). box = [ymin, xmin, ymax, xmax] von 0 bis 1000, eng um das Gericht mit etwas Rand.',
+    'Datenschutz: Im Ausschnitt darf KEIN Gesicht, kein Mund, kein Kinn, kein Bart, kein Kopf und kein Oberkörper eines Menschen zu sehen sein. Hände oder Finger am Rand sind in Ordnung. Wenn nötig, schneide das Gericht enger aus.',
+    'Eingeblendete Texte möglichst weglassen. Der Ausschnitt muss mindestens ein Viertel der Bildbreite und -höhe groß sein.',
+    'usable = false, wenn kein Gericht zu sehen ist oder es sich nicht ohne Gesicht/Kopf/Oberkörper ausschneiden lässt (dann box leer).',
+    'wikiTitles: bis zu 3 Wikipedia-Artikeltitel, unter denen dieses Gericht am ehesten zu finden ist (erst deutsch, dann englisch, z. B. „Künefe“, „Knafeh“).',
+  ].join('\n');
+  const data64 = await blobToBase64(blob);
+  const run = (model) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: COVER_SCHEMA, temperature: 0 };
+    const tc = thinkingConfigFor(model, 'LOW');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return call({ contents: [{ role: 'user', parts: [{ inline_data: { mime_type: blob.type || 'image/jpeg', data: data64 } }, { text: prompt }] }], generationConfig }, controller.signal, model);
+  };
+  try {
+    const { data } = await withFallback(run, controller.signal);
+    const d = parseJson(textOf(data)) || {};
+    const b = Array.isArray(d.box) ? d.box.map(Number) : [];
+    const ok = d.usable === true && b.length === 4 && b.every(Number.isFinite) && (b[2] - b[0]) >= 250 && (b[3] - b[1]) >= 250;
+    return { box: ok ? b : null, wikiTitles: (Array.isArray(d.wikiTitles) ? d.wikiTitles : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Freies Foto des Gerichts aus Wikipedia (Wikimedia Commons), als Ersatz ohne Personen
+export async function wikiDishImage(titles) {
+  const tried = new Set();
+  for (const raw of titles) {
+    const title = String(raw || '').replace(/\(.*?\)/g, '').trim();
+    for (const lang of ['de', 'en']) {
+      const key = `${lang}:${title.toLowerCase()}`;
+      if (!title || tried.has(key)) continue;
+      tried.add(key);
+      try {
+        const api = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=1200&titles=${encodeURIComponent(title)}`;
+        const res = await fetch(api);
+        if (!res.ok) continue;
+        const page = Object.values((await res.json())?.query?.pages || {})[0];
+        const thumb = page?.thumbnail?.source;
+        const file = page?.pageimage || '';
+        if (!thumb || /\.(svg|png|gif)$/i.test(file)) continue;
+        const img = await fetch(thumb);
+        if (!img.ok) continue;
+        const blob = await img.blob();
+        if (!blob.type.startsWith('image/')) continue;
+        return {
+          blob,
+          credit: {
+            source: 'Wikimedia Commons',
+            article: page.title,
+            url: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file)}`,
+          },
+        };
+      } catch { /* nächster Versuch */ }
+    }
+  }
+  return null;
 }
 
 // Bild vom Gericht von der KI malen lassen. Mit dem kostenlosen Schlüssel geht das oft nicht
