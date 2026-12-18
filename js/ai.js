@@ -794,45 +794,58 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
   }
 }
 
-// ---------- Datenschutz beim Gerichtsbild
-// Vorschaubilder von Koch-Videos zeigen oft die Person, die kocht. Die KI sucht darin nur das
-// Gericht; der Ausschnitt darf kein Gesicht, keinen Kopf und keinen Oberkörper enthalten.
-const COVER_SCHEMA = {
+// ---------- Gerichtsbild aus dem Video selbst
+// Die KI bekommt mehrere Bilder aus dem Video (Vorschau + Standbilder), wählt das schönste mit dem
+// fertigen Gericht und schneidet es zu. Datenschutz: kein Gesicht, kein Kopf, kein Oberkörper.
+const FRAME_SCHEMA = {
   type: 'object',
   properties: {
-    usable: { type: 'boolean' },
+    index: { type: 'integer', description: 'Nummer des besten Bildes ab 0; -1, wenn keins passt' },
     box: { type: 'array', items: { type: 'number' } },
-    wikiTitles: { type: 'array', items: { type: 'string' } },
   },
-  required: ['usable', 'box', 'wikiTitles'],
+  required: ['index', 'box'],
 };
-export async function checkDishImage(blob, title, { timeoutMs = 30000 } = {}) {
+export async function pickDishImage(blobs, title, { timeoutMs = 40000 } = {}) {
+  const list = (blobs || []).filter(Boolean).slice(0, 6);
+  if (!list.length) return { index: -1, box: null };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const prompt = [
-    `Das ist ein Vorschaubild oder Standbild aus einem Koch-Video zum Rezept „${title}“.`,
-    'Suche das fertige Gericht (Teller, Schüssel, Blech). box = [ymin, xmin, ymax, xmax] von 0 bis 1000, eng um das Gericht mit etwas Rand.',
-    'Datenschutz: Im Ausschnitt darf KEIN Gesicht, kein Mund, kein Kinn, kein Bart, kein Kopf und kein Oberkörper eines Menschen zu sehen sein. Hände oder Finger am Rand sind in Ordnung. Wenn nötig, schneide das Gericht enger aus.',
-    'Eingeblendete Texte möglichst weglassen. Der Ausschnitt muss mindestens ein Viertel der Bildbreite und -höhe groß sein.',
-    'usable = false, wenn kein Gericht zu sehen ist oder es sich nicht ohne Gesicht/Kopf/Oberkörper ausschneiden lässt (dann box leer).',
-    'wikiTitles: bis zu 3 Wikipedia-Artikeltitel, unter denen dieses Gericht am ehesten zu finden ist (erst deutsch, dann englisch, z. B. „Künefe“, „Knafeh“).',
+    `Das sind ${list.length} Bilder (Nummer 0 bis ${list.length - 1}) aus einem Koch-Video zum Rezept „${title}“.`,
+    'Wähle das Bild, auf dem das FERTIGE Gericht am schönsten, größten und schärfsten zu sehen ist, so wie man es auf ein Kochbuch-Titelbild setzen würde. Zwischenschritte (rohe Zutaten, Teig auf dem Blech) nur, wenn es kein Bild vom fertigen Gericht gibt.',
+    'box = [ymin, xmin, ymax, xmax] von 0 bis 1000 auf diesem Bild: das Gericht mit etwas Rand, möglichst groß (mindestens 40 % der Bildbreite).',
+    'Datenschutz: Im Ausschnitt darf KEIN Gesicht, kein Mund, kein Kinn, kein Bart, kein Kopf und kein Oberkörper eines Menschen sein. Hände oder Finger am Gericht sind in Ordnung.',
+    'Eingeblendete Schrift, Untertitel, Logos und Sticker möglichst aus dem Ausschnitt lassen; ein Bild ohne Schrift auf dem Gericht ist besser.',
+    'index = -1, wenn auf keinem Bild ein Gericht ohne Gesicht/Kopf/Oberkörper auszuschneiden ist.',
   ].join('\n');
-  const data64 = await blobToBase64(blob);
+  const parts = [];
+  for (let i = 0; i < list.length; i += 1) {
+    parts.push({ text: `Bild ${i}:` });
+    parts.push({ inline_data: { mime_type: list[i].type || 'image/jpeg', data: await blobToBase64(list[i]) } });
+  }
+  parts.push({ text: prompt });
   const run = (model) => {
-    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: COVER_SCHEMA, temperature: 0 };
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: FRAME_SCHEMA, temperature: 0 };
     const tc = thinkingConfigFor(model, 'LOW');
     if (tc) generationConfig.thinkingConfig = tc;
-    return call({ contents: [{ role: 'user', parts: [{ inline_data: { mime_type: blob.type || 'image/jpeg', data: data64 } }, { text: prompt }] }], generationConfig }, controller.signal, model);
+    return call({ contents: [{ role: 'user', parts }], generationConfig }, controller.signal, model);
   };
   try {
     const { data } = await withFallback(run, controller.signal);
     const d = parseJson(textOf(data)) || {};
-    const b = Array.isArray(d.box) ? d.box.map(Number) : [];
-    const ok = d.usable === true && b.length === 4 && b.every(Number.isFinite) && (b[2] - b[0]) >= 250 && (b[3] - b[1]) >= 250;
-    return { box: ok ? b : null, wikiTitles: (Array.isArray(d.wikiTitles) ? d.wikiTitles : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3) };
+    const idx = Number.isInteger(d.index) ? d.index : -1;
+    const bx = Array.isArray(d.box) ? d.box.map(Number) : [];
+    const ok = idx >= 0 && idx < list.length && bx.length === 4 && bx.every(Number.isFinite) && (bx[2] - bx[0]) >= 250 && (bx[3] - bx[1]) >= 250;
+    return ok ? { index: idx, box: bx } : { index: -1, box: null };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// YouTube: alle Standbild-Varianten eines Videos (Hochkant oar* bei Shorts, Querformat sonst)
+export function youTubeFrameUrls(id) {
+  const base = `https://i.ytimg.com/vi/${id}/`;
+  return ['oardefault', 'oar1', 'oar2', 'oar3', 'maxresdefault', 'maxres1', 'maxres2', 'maxres3', 'sddefault', 'hqdefault'].map((n) => `${base}${n}.jpg`);
 }
 
 // Freies Foto des Gerichts aus Wikipedia (Wikimedia Commons), als Ersatz ohne Personen

@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.6';
+export const APP_VERSION = '0.9.7';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -820,7 +820,7 @@ async function runJob(token) {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 1600)));
       res = await AI.recipeFromPhotos(pages);
     } else if (j.kind === 'video') {
-      framePromise = Img.videoFrame(j.file, 0.82, DISH_MAX, DISH_Q);
+      framePromise = Img.videoFrames(j.file);
       res = await AI.recipeFromVideo(j.file, {
         onStage: (s) => { if (alive(token)) { j.stage = s; jobUpdate(j); } },
       });
@@ -908,16 +908,16 @@ async function runJob(token) {
       // Bilder aus Videos und Beiträgen fremder Leute: nur das Gericht, nie Personen
       j.stage = t('new_busy_image');
       jobUpdate(j);
-      let candidate = null;
-      // Immer das Original nehmen (volle Auflösung); den Ausschnitt macht die Bildprüfung
-      if (rec.dishPhoto && Img.usableBox(rec.dishPhoto.box)) candidate = slideOriginals[rec.dishPhoto.page] || null;
-      if (!candidate && framePromise) candidate = await framePromise;
-      if (!candidate && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
-        candidate = coverBlob || (coverPromise ? await coverPromise : await bestImage([...(meta.covers || []), meta.cover, meta.images?.[0]], fetchProxiedImage));
+      // Alle Bilder aus dem Video/Beitrag sammeln (volle Auflösung); die KI wählt das schönste
+      let frames = [];
+      if (slideOriginals.length) frames = slideOriginals.slice(0, 4);
+      if (!frames.length && framePromise) frames = await framePromise;
+      if (!frames.length && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
+        const c = coverBlob || (coverPromise ? await coverPromise : await bestImage([...(meta.covers || []), meta.cover, meta.images?.[0]], fetchProxiedImage));
+        if (c) frames = [c];
       }
-      // YouTube: HD-Vorschau (1280 px), sonst 640 px, zuletzt 480 px
-      if (!candidate && yt) candidate = await firstImage(['maxresdefault', 'sddefault', 'hqdefault'].map((q) => `https://i.ytimg.com/vi/${yt}/${q}.jpg`), fetchBlob, 200);
-      const pick = await safeDishImage(candidate, r.title, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
+      if (!frames.length && yt) frames = await youTubeFrames(yt);
+      const pick = await safeDishImage(frames, r.title, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
       if (pick) await storeDishImage(r, pick.blob, pick.credit);
     }
     await DB.putRecipe(r);
@@ -954,7 +954,6 @@ async function fetchBlob(url) {
 // ---------- Gerichtsbild: Qualität vor allem, und nie Personen
 const DISH_MAX = 2400; // lange Seite in Pixeln
 const DISH_Q = 0.93; // JPEG-Qualität
-const SHARP_PX = 1000; // ab dieser langen Seite wirkt ein Bild auch auf dem iPhone scharf
 async function imgPx(blob) {
   try {
     const bm = await createImageBitmap(blob);
@@ -989,38 +988,50 @@ async function bestImage(urls, load) {
 async function fetchAnyImage(url) {
   return (await fetchBlob(url)) || (await fetchProxiedImage(url));
 }
-// 1. Aus dem Video-/Beitragsbild nur das Gericht ausschneiden (ohne Gesicht/Person).
-// 2. Ist der Ausschnitt nicht scharf genug, das Foto der Rezeptseite nehmen, wenn es größer ist,
-//    sonst ein freies Foto des Gerichts aus Wikipedia, wenn es deutlich größer ist.
-async function safeDishImage(candidate, title, { siteImage = '', siteUrl = '' } = {}) {
-  let wiki = [];
-  let crop = null;
-  if (candidate) {
+// YouTube: echte Bilder aus dem Video. Alle Varianten laden und an den Bildern selbst erkennen,
+// was passt: Gibt es Hochkant-Bilder (Short), nur diese nehmen; die Querformat-Bilder zeigen ein
+// Short nur klein mit unscharfen Rändern. Sonst die größten Querformat-Bilder (bis 1920×1080).
+async function youTubeFrames(id) {
+  const urls = AI.youTubeFrameUrls(id);
+  const got = await Promise.all(urls.map(async (u) => {
+    const b = await fetchBlob(u);
+    if (!b) return null;
     try {
-      const chk = await AI.checkDishImage(candidate, title);
-      wiki = chk.wikiTitles;
-      if (chk.box) crop = await Img.shrink(candidate, DISH_MAX, chk.box, DISH_Q);
-    } catch { /* weiter mit anderen Quellen */ }
+      const bm = await createImageBitmap(b);
+      const x = { b, w: bm.width, h: bm.height, px: Math.max(bm.width, bm.height) };
+      bm.close?.();
+      return x;
+    } catch {
+      return null;
+    }
+  }));
+  let good = got.filter((x) => x && x.px > 300);
+  const vertical = good.filter((x) => x.h > x.w);
+  if (vertical.length) good = vertical;
+  const maxPx = Math.max(0, ...good.map((x) => x.px));
+  return good.filter((x) => x.px >= maxPx * 0.8).map((x) => x.b).slice(0, 5);
+}
+// Gerichtsbild NUR aus dem Video bzw. Beitrag selbst (nie ein fremdes Foto):
+// Die KI wählt unter den Bildern das schönste mit dem fertigen Gericht und schneidet es ohne
+// Personen zu. Gibt es kein passendes Bild, nur das Foto der verlinkten Rezeptseite des Erstellers.
+async function safeDishImage(frames, title, { siteImage = '', siteUrl = '' } = {}) {
+  const list = [].concat(frames || []).filter(Boolean);
+  if (list.length) {
+    try {
+      const { index, box } = await AI.pickDishImage(list, title);
+      if (index >= 0 && box) return { blob: await Img.shrink(list[index], DISH_MAX, box, DISH_Q) };
+    } catch { /* weiter mit der Rezeptseite */ }
   }
-  const cropPx = crop ? await imgPx(crop) : 0;
-  if (crop && cropPx >= SHARP_PX) return { blob: crop };
   if (siteImage?.length) {
-    // WordPress-Seiten verlinken oft verkleinerte Varianten (…-600x400.jpg); das Original mitprüfen
     const urls = [].concat(siteImage).flatMap((u) => [u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|\?))/i, ''), u]);
     const b = await bestImage(urls, fetchAnyImage);
-    const px = b ? await imgPx(b) : 0;
-    if (b && px >= 600 && px > cropPx) {
+    if (b && await imgPx(b) >= 400) {
       let host = '';
       try { host = new URL(siteUrl || [].concat(siteImage)[0]).hostname.replace(/^www\./, ''); } catch { /* leer */ }
       return { blob: await Img.shrink(b, DISH_MAX, null, DISH_Q), credit: { source: host || 'Rezeptseite', url: siteUrl || [].concat(siteImage)[0] } };
     }
   }
-  const w = await AI.wikiDishImage([...wiki, title]);
-  if (w) {
-    const px = await imgPx(w.blob);
-    if (!crop || px >= cropPx * 1.5) return { blob: await Img.shrink(w.blob, DISH_MAX, null, DISH_Q), credit: w.credit };
-  }
-  return crop ? { blob: crop } : null;
+  return null;
 }
 
 async function fetchProxiedImage(cdnUrl) {
@@ -2028,17 +2039,19 @@ document.addEventListener('click', async (e) => {
       el.innerHTML = `${icon.image}${esc(t('safe_image_busy'))}`;
       try {
         const current = r.imageId ? (photos.get(r.imageId) || await DB.getPhoto(r.imageId)) : null;
-        // Möglichst das Original in voller Auflösung neu holen statt des gespeicherten Ausschnitts
+        // Bilder aus dem Originalvideo neu holen (volle Auflösung) statt des gespeicherten Ausschnitts
         const srcUrl = r.source?.url || '';
         const ytId = AI.youTubeId(srcUrl);
-        let original = null;
+        let frames = [];
         if (AI.isTikTokUrl(srcUrl)) {
           const m = await AI.fetchTikTokMeta(srcUrl);
-          if (m) original = await bestImage([...(m.covers || []), m.cover, m.images?.[0]], fetchProxiedImage);
+          if (m?.isPhoto && m.images?.length) frames = (await Promise.all(m.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
+          else if (m) frames = [await bestImage([...(m.covers || []), m.cover, m.images?.[0]], fetchProxiedImage)].filter(Boolean);
         } else if (ytId) {
-          original = await firstImage(['maxresdefault', 'sddefault', 'hqdefault'].map((q) => `https://i.ytimg.com/vi/${ytId}/${q}.jpg`), fetchBlob, 200);
+          frames = await youTubeFrames(ytId);
         }
-        const pick = await safeDishImage(original || current, r.title);
+        if (!frames.length && current) frames = [current];
+        const pick = await safeDishImage(frames, r.title);
         if (pick) {
           await storeDishImage(r, pick.blob, pick.credit);
           await DB.putRecipe(r);
