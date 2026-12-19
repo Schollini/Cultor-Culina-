@@ -12,7 +12,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.18.1';
+export const APP_VERSION = '0.18.2';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -3076,7 +3076,6 @@ document.addEventListener('click', async (e) => {
     case 'acc-later': ls.set('culina.accLater', true); render(); toast(t('acc_later_toast')); break;
     case 'acc-signin': openAccountSheet('signin'); break;
     case 'acc-sync': accountDo(() => Account.syncNow(), () => render()); break;
-    case 'acc-resend': accountDo(() => Account.resendMail(), () => toast(t('acc_resent'))); break;
     case 'acc-hold': openHoldSheet(); break;
     case 'acc-password': openPasswordSheet(); break;
     case 'acc-signout': openSignOutSheet(); break;
@@ -3187,7 +3186,6 @@ function viewAccount() {
   const notes = [
     a.problem === 'login' ? note(t('acc_again_title'), t('acc_again_text'), 'acc-signin', t('acc_signin')) : '',
     a.hold ? note(t('acc_hold_title'), t('acc_hold_sub'), 'acc-hold', t('acc_choose')) : '',
-    !a.verified && a.problem !== 'login' ? note(t('acc_confirm_title'), t('acc_confirm_text', { email: a.email }), 'acc-resend', t('acc_resend')) : '',
   ].join('');
   const deleted = Account.trashCount();
   return `<div class="top-bar"><a class="glass-btn" href="#/einstellungen" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
@@ -3221,7 +3219,7 @@ window.addEventListener('hashchange', () => {
 const mailField = (v = '') => `<label class="field"><span>${esc(t('acc_email'))}</span><input name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="200" value="${esc(v)}" required></label>`;
 const pwField = (name, label, auto, rule = false) => `<label class="field"><span>${esc(label)}</span><span class="pwbox"><input name="${name}" type="password" autocomplete="${auto}" maxlength="200" ${rule ? 'minlength="8"' : ''} required><button class="pwshow" type="button" data-pw>${esc(t('acc_pw_show'))}</button></span>${rule ? `<small class="muted">${esc(t('acc_pw_rule'))}</small>` : ''}</label>`;
 // Blatt mit Eingabefeldern: Fehler stehen im Blatt, die Eingaben bleiben stehen
-function accountForm(html, onSubmit, done, init) {
+function accountForm(html, onSubmit, done, init, hold) {
   openSheet(html, (f) => {
     f.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pw]');
@@ -3232,6 +3230,7 @@ function accountForm(html, onSubmit, done, init) {
     });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (hold?.(f)) return;
       const err = f.querySelector('[data-err]');
       const go = f.querySelector('[type="submit"]');
       err.textContent = '';
@@ -3246,13 +3245,26 @@ function openAccountSheet(mode, email = '') {
   const mail = email || Account.info()?.email || '';
   const sub = create ? t('acc_create_sub') : [t('acc_signin_sub'), recipes.length && !Account.signedIn() ? t('acc_signin_merge', { count: recipes.length }) : ''].filter(Boolean).join(' ');
   accountForm(`<h2 class="sheet-title">${esc(t(create ? 'acc_create' : 'acc_signin'))}</h2><p class="sheet-sub">${esc(sub)}</p>
-    ${mailField(mail)}${pwField('pw', t('acc_password'), create ? 'new-password' : 'current-password', create)}
+    <div data-fields>${mailField(mail)}${pwField('pw', t('acc_password'), create ? 'new-password' : 'current-password', create)}</div>
+    ${create ? `<div class="acc-check" data-check hidden><p>${esc(t('acc_check_title'))}</p><b></b><p class="muted small">${esc(t('acc_check_text'))}</p></div>` : ''}
     <p class="form-error" data-err role="alert"></p><button class="btn primary block" type="submit">${esc(t(create ? 'acc_create' : 'acc_signin'))}</button>
     ${create ? `<p class="muted small center">${esc(t('acc_stored'))}</p>` : ''}
     <p class="center"><button class="link-btn" type="button" data-other>${esc(t(create ? 'acc_have' : 'acc_forgot'))}</button></p>`,
   (f) => (create ? Account.register : Account.signIn)(f.email.value.trim(), f.pw.value),
   () => { location.hash = '#/konto'; render(); if (create) toast(t('acc_ready')); },
-  (f) => f.querySelector('[data-other]').addEventListener('click', () => { if (create) openAccountSheet('signin', f.email.value.trim()); else openResetSheet(f.email.value.trim()); }));
+  (f) => f.querySelector('[data-other]').addEventListener('click', () => {
+    if (create && !f.querySelector('[data-check]').hidden) { accountCheck(f, false); f.email.focus(); } else if (create) openAccountSheet('signin', f.email.value.trim()); else openResetSheet(f.email.value.trim());
+  }),
+  // Beim Anlegen erst die Adresse zeigen: Vertippt man sich, kommt später keine Passwort-E-Mail an
+  (f) => { if (!create || !f.querySelector('[data-check]').hidden) return false; accountCheck(f, true); return true; });
+}
+function accountCheck(f, on) {
+  f.querySelector('[data-fields]').hidden = on;
+  f.querySelector('[data-check]').hidden = !on;
+  f.querySelector('[data-check] b').textContent = f.email.value.trim();
+  f.querySelector('[data-err]').textContent = '';
+  f.querySelector('[type="submit"]').textContent = t(on ? 'acc_check_yes' : 'acc_create');
+  f.querySelector('[data-other]').textContent = t(on ? 'acc_check_edit' : 'acc_have');
 }
 function openResetSheet(email) {
   accountForm(`<h2 class="sheet-title">${esc(t('acc_reset_title'))}</h2><p class="sheet-sub">${esc(t('acc_reset_sub'))}</p>${mailField(email)}

@@ -1,6 +1,6 @@
 // Offline-Fähigkeit: erst das Netz (neue Versionen kommen sofort), sonst der Zwischenspeicher.
-const CACHE = 'culina-0.18.1';
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './css/app.css', './js/boot.js', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './js/tracker.js', './js/i18n.js', './js/exchange.js', './js/friends.js', './js/friends-net.js', './js/account.js', './js/account-net.js', './js/firebase.js', './js/crypto.js', './js/firebase-config.js', './js/vendor/qrcode.mjs', './fonts/bricolage.woff2', './img/shelf-plank.jpg', './img/book-terracotta.jpg', './img/book-olive.jpg', './img/book-navy.jpg', './img/book-plum.jpg', './img/book-ochre.jpg', './img/book-espresso.jpg', './img/book-sage.jpg', './img/book-burgundy.jpg', './img/empty-recipes.jpg', './img/empty-shelf.jpg', './img/empty-shop.jpg', './img/empty-friends.jpg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
+const CACHE = 'culina-0.18.2';
+const ASSETS = ['./', './index.html', './passwort.html', './js/reset.js', './manifest.webmanifest', './css/app.css', './js/boot.js', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './js/tracker.js', './js/i18n.js', './js/exchange.js', './js/friends.js', './js/friends-net.js', './js/account.js', './js/account-net.js', './js/firebase.js', './js/crypto.js', './js/firebase-config.js', './js/vendor/qrcode.mjs', './fonts/bricolage.woff2', './img/shelf-plank.jpg', './img/book-terracotta.jpg', './img/book-olive.jpg', './img/book-navy.jpg', './img/book-plum.jpg', './img/book-ochre.jpg', './img/book-espresso.jpg', './img/book-sage.jpg', './img/book-burgundy.jpg', './img/empty-recipes.jpg', './img/empty-shelf.jpg', './img/empty-shop.jpg', './img/empty-friends.jpg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -16,7 +16,7 @@ self.addEventListener('fetch', (e) => {
       // no-cache: immer beim Server nachfragen (ETag, kostet kaum etwas), nie veraltete Dateien
       // aus dem Browser-Zwischenspeicher nehmen. Sonst kommen Updates bis zu 10 Minuten zu spät.
       const res = await fetch(new Request(url.href, { cache: 'no-cache', credentials: 'same-origin' }));
-      if (res.ok) { const c = await caches.open(CACHE); c.put(e.request, res.clone()); }
+      if (res.ok && !url.searchParams.has('oobCode')) { const c = await caches.open(CACHE); c.put(e.request, res.clone()); }
       return res;
     } catch {
       return (await caches.match(e.request, { ignoreSearch: true })) || (await caches.match('./index.html'));

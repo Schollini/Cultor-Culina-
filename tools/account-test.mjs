@@ -31,7 +31,7 @@ async function phone(name, { old = false } = {}) {
       let f = new URL(route.request().url()).pathname; if (f.endsWith('/')) f += 'index.html';
       let b = fs.readFileSync(path.join(oldDir, f));
       if (f === '/js/firebase-config.js') b = "export const FIREBASE = { apiKey: 'demo', projectId: 'demo-culina', authDomain: 'demo', appId: 'demo' };";
-      if (f === '/js/friends-net.js') b = b.toString().replace('let emulator = null;', "let emulator = { auth: 'http://127.0.0.1:9099', host: '127.0.0.1', port: 8085 };");
+      if (f === '/js/friends-net.js' || f === '/js/firebase.js') b = b.toString().replace('let emulator = null;', "let emulator = { auth: 'http://127.0.0.1:9099', host: '127.0.0.1', port: 8085 };");
       if (f === '/index.html') b = b.toString().replace("connect-src 'self' https:", "connect-src 'self' http://127.0.0.1:* https:");
       route.fulfill({ body: b, contentType: types[f.split('.').pop()] || 'application/octet-stream' });
     });
@@ -95,6 +95,9 @@ ok('nach dem Update: Gast darf nicht sichern, nichts auf dem Server', (await doc
 await form(a, 'acc-create', { email: MAIL, pw: 'kurz' });
 ok('zu kurzes Passwort wird aufgehalten', !!(await a.$('.sheet-wrap.open')));
 await a.fill('.sheet [name="pw"]', 'geheim-123'); await a.click('.sheet [type="submit"]');
+ok('Adresse wird zur Kontrolle gezeigt', await until(async () => (await a.textContent('[data-check] b')) === MAIL && !(await a.isVisible('.sheet [name="email"]'))));
+await a.click('.sheet [data-other]'); ok('Adresse lässt sich ändern', await a.isVisible('.sheet [name="email"]') && !(await users()).some((u) => u.email));
+await a.click('.sheet [type="submit"]'); await a.click('.sheet [type="submit"]');
 ok('Konto angelegt', await sheetGone(a));
 await until(async () => (await info(a))?.lastOk);
 const ia = await info(a); const all = await users();
@@ -206,14 +209,21 @@ ok('im Konto fehlt dadurch nichts', (await recipes(a)).length === 6, await title
 // ---------- 7. Passwort
 const codes = async () => (await (await fetch(`${AUTH}/emulator/v1/projects/demo-culina/oobCodes`, owner)).json()).oobCodes || [];
 const verify = (await codes()).findLast((x) => x.requestType === 'VERIFY_EMAIL' && x.email === MAIL);
-ok('Bestätigungsmail wurde verschickt', !!verify);
-await fetch(verify.oobLink); await syncNow(a);
-ok('Bestätigung kommt in der App an', (await info(a)).verified === true);
+ok('keine Bestätigungsmail', !verify);
+await a.evaluate(() => { location.hash = '#/konto'; }); await a.waitForTimeout(200);
+ok('kein Bestätigungs-Hinweis im Konto', !(await a.$('main .req')));
 await form(e, 'acc-signin', { email: MAIL }).catch(() => {});
 await e.click('[data-other]'); await e.click('.sheet [type="submit"]');
 ok('Passwort vergessen: Hinweis auf das Postfach', await until(async () => /Postfach/.test(await e.textContent('.sheet'))));
 const reset = (await codes()).findLast((x) => x.requestType === 'PASSWORD_RESET' && x.email === MAIL);
-await fetch(`${reset.oobLink}&newPassword=ganz-neu-456`);
+const link = `${URL0}passwort.html?mode=resetPassword&oobCode=${reset.oobCode}&apiKey=demo&continueUrl=${encodeURIComponent('https://x.example/?lang=de')}&lang=en`;
+const w = await e.context().newPage(); w.on('pageerror', (x) => errors.push(`Passwort-Seite: ${x.message}`)); await w.goto(link);
+ok('Passwort-Seite zeigt die Adresse, auf Deutsch', await until(async () => /Neues Passwort wählen/.test(await w.textContent('main')) && (await w.textContent('main')).includes(MAIL)));
+ok('Code steht nicht mehr in der Adresszeile', !w.url().includes('oobCode'));
+await w.fill('[name="pw"]', 'ganz-neu-456'); await w.click('[type="submit"]');
+ok('Passwort-Seite: geändert', await until(async () => /ist geändert/.test(await w.textContent('main'))));
+await w.goto(link); ok('benutzter Link: klare Meldung', await until(async () => /gilt nicht mehr/.test(await w.textContent('main'))));
+await w.goto(`${URL0}passwort.html`); ok('Seite ohne Code: klare Meldung', await until(async () => /gilt nicht mehr/.test(await w.textContent('main'))));
 ok('unbekannte Adresse verrät nichts', !(await call(e, 'account', 'resetPassword', 'niemand@beispiel.de')).e);
 ok('Adresse schon vergeben', (await call(g, 'account', 'register', MAIL, 'egal-12345')).e === 'in_use');
 ok('Gina bleibt dabei Gast mit Freund', (await friends(g)).friends.length === 1 && !(await info(g)));

@@ -56,7 +56,6 @@ export const register = guarded(async (email, password) => {
     ? await step(F.linkWithCredential(guest, F.EmailAuthProvider.credential(email, password)))
     : await step(F.createUserWithEmailAndPassword(auth, email, password));
   await begin(user);
-  sendMail(user).catch(() => {});
 });
 export const signIn = guarded(async (email, password) => {
   const { user } = await step(F.signInWithEmailAndPassword(auth, email, password));
@@ -67,20 +66,16 @@ async function begin(user) {
   await step(user.getIdToken(true)); // erst das frische Zeichen enthält die E-Mail, die Zugriffsregeln verlangen sie
   A.startSync(user.uid);
   A.setInfo(null);
-  A.setInfo({ uid: user.uid, email: user.email, verified: user.emailVerified, lastOk: 0, problem: '', hold: false });
+  A.setInfo({ uid: user.uid, email: user.email, lastOk: 0, problem: '', hold: false });
   A.emit();
   // Die Freunde waren kurz getrennt, nach dem Abgleich wieder verbinden
   syncNow().catch(() => {}).then(() => Friends.start()).catch(() => {});
 }
-function sendMail(user) {
-  auth.languageCode = I18n.getLang();
-  return step(F.sendEmailVerification(user));
-}
-export const resendMail = guarded(async () => sendMail(await mine()));
+// Die Vorlage der E-Mail und die Adresse von passwort.html stehen in der Firebase-Konsole (siehe tools/passwort-mail.html).
+// Eine Bestätigungs-E-Mail gibt es bewusst nicht: Ihren Text lässt Firebase nicht ändern.
 export const resetPassword = guarded(async (email) => {
-  auth.languageCode = I18n.getLang();
   // Ob es die Adresse gibt, verraten wir nicht
-  await step(F.sendPasswordResetEmail(auth, email)).catch((ex) => { if (ex?.code !== 'auth/user-not-found') throw ex; });
+  await step(F.sendPasswordResetEmail(auth, email, { url: `https://schollini.github.io/Cultor-Culina-/?lang=${I18n.getLang()}` })).catch((ex) => { if (ex?.code !== 'auth/user-not-found') throw ex; });
 });
 async function mine() {
   const user = auth.currentUser;
@@ -225,7 +220,6 @@ async function run() {
   // Gibt es das Konto noch? Nach dem Löschen auf einem anderen Gerät wäre die Anmeldung hier sonst bis zu
   // einer Stunde gültig, und es würde in ein gelöschtes Konto gesichert.
   await step(user.reload()).catch((ex) => { throw /^auth\/(user-|invalid-user|requires)/.test(ex?.code) ? new Error('login') : ex; });
-  if (user.emailVerified && !A.info().verified) { A.setInfo({ verified: true }); A.emit(); }
   for (let tries = 0; ; tries += 1) {
     await pull();
     try { await push(); break; } catch (ex) {

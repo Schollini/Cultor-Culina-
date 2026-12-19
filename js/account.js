@@ -11,7 +11,7 @@ const SYNC = 'culina.sync';
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const write = (k, v) => { try { if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); return true; } catch { return false; } };
 
-// { uid, email, verified, lastOk, problem, hold }
+// { uid, email, lastOk, problem, hold }
 export const info = () => read(ACCOUNT);
 export const signedIn = () => !!info()?.uid;
 export function setInfo(patch) {
@@ -93,7 +93,6 @@ const action = (name) => async (...args) => (await net())[name](...args);
 export const register = action('register'); // (E-Mail, Passwort)
 export const signIn = action('signIn'); // (E-Mail, Passwort)
 export const resetPassword = action('resetPassword'); // (E-Mail)
-export const resendMail = action('resendMail');
 export const changePassword = action('changePassword'); // (alt, neu)
 export const signOut = action('signOut'); // (true = Rezepte vom Gerät entfernen)
 export const deleteAccount = action('deleteAccount'); // (Passwort)
