@@ -175,6 +175,19 @@ export async function buildBookPackage(book, bookRecipes, photoMap, lang, { shri
   };
 }
 
+// Eigene Sicherungsdatei vor dem Laden prüfen: nur Einträge in der richtigen Form, Fotos nur als
+// eingebettete Daten (eine manipulierte Datei darf die App nichts aus dem Netz holen lassen)
+export function cleanBackup(data) {
+  const entries = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && x.id) : []);
+  const photos = data?.photos && typeof data.photos === 'object' ? Object.entries(data.photos) : [];
+  return {
+    recipes: entries(data?.recipes),
+    shopping: entries(data?.shopping),
+    books: entries(data?.books),
+    photos: photos.filter(([, d]) => typeof d === 'string' && d.startsWith('data:')),
+  };
+}
+
 export function parseSharePackage(raw) {
   let data = raw;
   if (typeof raw === 'string') {

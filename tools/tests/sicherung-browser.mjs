@@ -113,6 +113,14 @@ try {
   await laden(b, kaputt); await b.waitForTimeout(1500);
   fs.unlinkSync(kaputt);
   ok('abgeschnittene Datei ändert nichts', (await stand(b)).recipes === vorher.recipes);
+  const boese = path.join(os.tmpdir(), `culina-foto-kaputt-${process.pid}.json`);
+  fs.writeFileSync(boese, JSON.stringify({ app: 'cultor-culina', version: 1, recipes: [{ id: 'neu', title: 'Neu' }, null, 'x'], photos: { a: 'data:image/jpeg;base64,AAAA', b: 'data:kaputt' } }));
+  await laden(b, boese); await b.waitForTimeout(1500);
+  ok('beschädigtes Foto: nichts wird geschrieben', (await stand(b)).n === ANZAHL);
+  fs.writeFileSync(boese, JSON.stringify({ app: 'cultor-culina', version: 1, recipes: [{ id: 'neu', title: 'Neu' }, null, 'x'], photos: { a: 'https://boese.example/x.jpg' } }));
+  await laden(b, boese); await b.waitForTimeout(1500);
+  fs.unlinkSync(boese);
+  ok('unbrauchbare Einträge werden übersprungen', (await stand(b)).n === ANZAHL + 1);
   ok('keine Programmfehler', fehler.length === 0, fehler.join(' / '));
 } catch (ex) {
   ok('Durchlauf', false, ex.message);

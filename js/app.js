@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.5';
+export const APP_VERSION = '0.19.6';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -4042,16 +4042,20 @@ importInput.addEventListener('change', async () => {
     if (shared) { startJob('import', { pkg: shared }); return; }
     const data = JSON.parse(rawText);
     if (data.app !== 'cultor-culina') throw new Error(t('backup_wrong_app'));
-    for (const [id, d] of Object.entries(data.photos || {})) await DB.putPhoto(id, await Img.fromDataUrl(d));
-    for (const r of data.recipes || []) await DB.putRecipe(r);
-    if (Array.isArray(data.shopping) && data.shopping.length) {
+    const clean = Exchange.cleanBackup(data);
+    // Erst alle Fotos entpacken, dann schreiben: Ist die Datei beschädigt, bleibt alles beim Alten
+    const blobs = [];
+    for (const [id, d] of clean.photos) blobs.push([id, await Img.fromDataUrl(d)]);
+    for (const [id, blob] of blobs) await DB.putPhoto(id, blob);
+    for (const r of clean.recipes) await DB.putRecipe(r);
+    if (clean.shopping.length) {
       const have = new Set(shopping().map((x) => x.id));
-      setShopping([...shopping(), ...data.shopping.filter((x) => !have.has(x.id))]);
+      setShopping([...shopping(), ...clean.shopping.filter((x) => !have.has(x.id))]);
     }
-    if (Array.isArray(data.books) && data.books.length) {
+    if (clean.books.length) {
       const cur = Books.getBooks();
       const haveB = new Set(cur.map((b) => b.id));
-      Books.saveBooks([...cur, ...data.books.filter((b) => b?.id && !haveB.has(b.id))]);
+      Books.saveBooks([...cur, ...clean.books.filter((b) => !haveB.has(b.id))]);
     }
     if (data.tracker && typeof data.tracker === 'object') Tracker.importState(data.tracker);
     if (Friends.canImport(data.friends) && confirm(t('fr_restore_confirm'))) {
@@ -4059,7 +4063,7 @@ importInput.addEventListener('change', async () => {
       Friends.start().catch(() => {});
     }
     await loadAll();
-    toast(t('backup_loaded', { count: pl((data.recipes || []).length, 'recipe') }));
+    toast(t('backup_loaded', { count: pl(clean.recipes.length, 'recipe') }));
     render();
   } catch (ex) { toast(ex.message || t('backup_err'), null, 6000); }
 });
