@@ -750,3 +750,4 @@ body.has-jobs.no-tabbar .toast { bottom: calc(72px + var(--safe-b)); }
 .pick-row.fr-pick { border: 0; font: inherit; color: inherit; text-align: left; }
 ul.li { margin: 0 0 12px; padding: 0; list-style: none; }
 ul.li li { padding: 9px 0; border-top: 1px solid var(--line); }
+.qr { display: block; width: min(200px, 60%); margin: 4px auto 12px; border-radius: 12px; }

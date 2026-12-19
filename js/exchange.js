@@ -34,16 +34,59 @@ function cleanCredit(c) {
   return out;
 }
 
-// Felder eines empfangenen Rezepts prüfen, die die App ungefragt weiterverwendet
-function cleanIncoming(r) {
-  const out = { ...r, categories: cleanCategories(r.categories), cuisine: cleanCuisine(r.cuisine) };
-  out.source = { ...(r.source && typeof r.source === 'object' ? r.source : {}), url: webUrl(r.source?.url) };
-  const credit = cleanCredit(r.imageCredit);
-  if (credit) out.imageCredit = credit; else delete out.imageCredit;
-  const aspect = Number(r.imageAspect);
-  if (aspect > 0.2 && aspect < 5) out.imageAspect = aspect; else delete out.imageAspect;
-  if (r.imageUrl) { const u = webUrl(r.imageUrl); if (u) out.imageUrl = u; else delete out.imageUrl; }
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+const num = (v, max) => { const n = Number(v); return n > 0 && n <= max ? n : 0; };
+const rows = (v, max) => (Array.isArray(v) ? v.slice(0, max).filter((x) => x && typeof x === 'object') : []);
+
+function cleanNutrition(n) {
+  if (!n || typeof n !== 'object') return null;
+  const out = {};
+  for (const k of ['per100g', 'perServing']) {
+    if (!n[k] || typeof n[k] !== 'object') continue;
+    out[k] = {};
+    for (const f of ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'grams']) out[k][f] = num(n[k][f], 1e5);
+  }
+  if (!out.per100g && !out.perServing) return null;
+  if (typeof n.note === 'string') out.note = n.note.slice(0, 500);
   return out;
+}
+
+// Ein empfangenes Rezept kommt von einem fremden Gerät: nur bekannte Felder in der richtigen Form übernehmen
+function cleanIncoming(r) {
+  const out = {
+    title: str(r.title, 200),
+    description: str(r.description, 3000),
+    servings: num(r.servings, 1000),
+    prepMinutes: num(r.prepMinutes, 1e5),
+    totalMinutes: num(r.totalMinutes, 1e5),
+    difficulty: str(r.difficulty, 40),
+    ingredients: rows(r.ingredients, 300).map((i) => ({ amount: num(i.amount, 1e6), unit: str(i.unit, 40), name: str(i.name, 300), note: str(i.note, 500), group: str(i.group, 120) })),
+    steps: rows(r.steps, 200).map((s) => ({ text: str(s.text, 5000), minutes: num(s.minutes, 1e5) })),
+    tags: (Array.isArray(r.tags) ? r.tags : []).filter((x) => typeof x === 'string').slice(0, 30).map((x) => x.slice(0, 60)),
+    categories: cleanCategories(r.categories),
+    cuisine: cleanCuisine(r.cuisine),
+    nutrition: cleanNutrition(r.nutrition),
+    textLang: str(r.textLang, 2),
+    language: str(r.language, 40),
+    problem: str(r.problem, 1000),
+    source: { kind: 'share', url: webUrl(r.source?.url), pageIds: [] },
+  };
+  if (Number.isInteger(r._idx)) out._idx = r._idx;
+  const credit = cleanCredit(r.imageCredit);
+  if (credit) out.imageCredit = credit;
+  const aspect = Number(r.imageAspect);
+  if (aspect > 0.2 && aspect < 5) out.imageAspect = aspect;
+  const image = webUrl(r.imageUrl);
+  if (image) out.imageUrl = image;
+  return out;
+}
+const cleanPhoto = (v) => (typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(v) ? v : '');
+function cleanBook(b) {
+  return {
+    title: str(b.title, 200), subtitle: str(b.subtitle, 300), theme: str(b.theme, 20),
+    coverStyle: b.coverStyle === 'art' ? 'art' : 'framed', mode: b.mode === 'auto' ? 'auto' : 'manual',
+    category: cleanCategories([b.category])[0] || '', cuisine: cleanCuisine(b.cuisine),
+  };
 }
 
 function stripLocalRecipeFields(r) {
@@ -138,16 +181,16 @@ export function parseSharePackage(raw) {
       kind: 'recipe',
       lang: String(data.lang || data.recipe.textLang || '').trim().toLowerCase().slice(0, 2),
       recipe: cleanIncoming(data.recipe),
-      photo: typeof data.photo === 'string' && data.photo.startsWith('data:image/') ? data.photo : '',
+      photo: cleanPhoto(data.photo),
     };
   }
   if (data.kind === 'book' && data.book && Array.isArray(data.recipes)) {
     return {
       kind: 'book',
       lang: String(data.lang || '').trim().toLowerCase().slice(0, 2),
-      book: data.book,
-      recipes: data.recipes.filter((r) => r && typeof r === 'object' && r.title).map(cleanIncoming),
-      photos: data.photos && typeof data.photos === 'object' ? data.photos : {},
+      book: cleanBook(data.book),
+      recipes: rows(data.recipes, 500).map(cleanIncoming).filter((r) => r.title),
+      photos: Object.fromEntries(Object.entries(data.photos && typeof data.photos === 'object' ? data.photos : {}).map(([k, v]) => [k, cleanPhoto(v)])),
     };
   }
   return null;

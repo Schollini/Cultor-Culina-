@@ -1,36 +1,33 @@
-// Freunde: Liste, Einladungen, empfangene und verschickte Rezepte und Kochbücher.
-// Die Verbindung zum Server fehlt noch. Sie wird später mit connect() angeschlossen;
-// bis dahin zeigen die Seiten den gespeicherten Stand, und Server-Aktionen melden das.
+// Freunde: gespeicherter Stand auf dem Gerät. Alles, was den Server braucht, liegt in friends-net.js
+// und wird erst geladen, wenn jemand die Freunde wirklich benutzt.
 
 const STORE = 'culina.friends';
 const COLORS = ['#B83B24', '#556B43', '#4E6A84', '#8A5A2B', '#6A3550', '#4B7A69'];
+const LISTS = ['friends', 'requests', 'inbox', 'sent', 'blocked', 'invites', 'uploads'];
 
-let backend = null;
-export const connect = (b) => { backend = b; };
-export const isConnected = () => !!backend;
+// account: { id, uid, recovery, pub, priv }. Wer das hat, ist dieses Konto, deshalb nie anzeigen oder verschicken.
+const empty = () => ({ name: '', account: null, moved: false, ...Object.fromEntries(LISTS.map((k) => [k, []])) });
+const validAccount = (a) => !!a && /^[0-9a-f]{32}$/.test(a.id) && /^[0-9a-f]{64}$/.test(a.recovery) && typeof a.pub === 'string' && typeof a.priv?.d === 'string';
 
-const empty = () => ({ name: '', friends: [], requests: [], inbox: [], sent: [] });
+function clean(s) {
+  const out = empty();
+  if (!s || typeof s !== 'object') return out;
+  if (typeof s.name === 'string') out.name = s.name.slice(0, 30);
+  if (validAccount(s.account)) out.account = s.account;
+  out.moved = !!s.moved;
+  for (const k of LISTS) if (Array.isArray(s[k])) out[k] = s[k].filter((x) => x && typeof x === 'object' && typeof x.id === 'string');
+  return out;
+}
 
 export function load() {
-  try {
-    const s = JSON.parse(localStorage.getItem(STORE) || 'null');
-    const out = empty();
-    if (!s || typeof s !== 'object') return out;
-    if (typeof s.name === 'string') out.name = s.name.slice(0, 30);
-    for (const k of ['friends', 'requests', 'inbox', 'sent']) {
-      if (Array.isArray(s[k])) out[k] = s[k].filter((x) => x && typeof x === 'object' && x.id);
-    }
-    return out;
-  } catch {
-    return empty();
-  }
+  try { return clean(JSON.parse(localStorage.getItem(STORE) || 'null')); } catch { return empty(); }
 }
-
-export function save(state) {
-  try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { /* Speicher voll */ }
-}
+export function save(state) { localStorage.setItem(STORE, JSON.stringify(state)); }
+export function update(fn) { const s = load(); const out = fn(s); save(s); return out; }
 
 export const hasNews = () => { const s = load(); return !!(s.inbox.length || s.requests.length); };
+// An diese Freunde kann gerade etwas geschickt werden
+export const reachable = () => load().friends.filter((f) => !f.pending && !f.lost);
 
 export function colorFor(id) {
   let h = 0;
@@ -38,47 +35,57 @@ export function colorFor(id) {
   return COLORS[h % COLORS.length];
 }
 
-// Einladungscode: 8 Zeichen ohne verwechselbare (0/O, 1/I/L)
+// Einladungscode: 8 Zeichen ohne verwechselbare (0/O, 1/I/L). Auch ein ganzer Einladungslink ist erlaubt.
 export function cleanCode(v) {
-  const c = String(v || '').toUpperCase().replace(/[^A-HJKMNP-Z2-9]/g, '');
-  return c.length === 8 ? c : '';
+  const text = String(v || '');
+  const link = text.match(/einladen\/([A-Za-z0-9]{8})(?![A-Za-z0-9])/);
+  const c = (link ? link[1] : text).toUpperCase().replace(/[\s-]/g, '');
+  return /^[A-HJKMNP-Z2-9]{8}$/.test(c) ? c : '';
 }
 export const formatCode = (c) => `${c.slice(0, 4)} ${c.slice(4)}`;
 
-// Server-Aktion ausführen und danach den lokalen Stand ändern
-async function remote(name, args, apply) {
-  if (!backend) throw new Error('offline');
-  const result = await backend[name](...args);
-  if (apply) { const s = load(); apply(s, result); save(s); }
-  return result;
-}
-
-export const setName = (name) => { const s = load(); s.name = String(name || '').trim().slice(0, 30); save(s); };
+export const setName = (name) => update((s) => { s.name = String(name || '').trim().slice(0, 30); });
 export function rename(id, name) {
-  const s = load();
-  const f = s.friends.find((x) => x.id === id);
   const n = String(name || '').trim().slice(0, 30);
-  if (f && n) { f.name = n; save(s); }
+  if (n) update((s) => { const f = s.friends.find((x) => x.id === id); if (f) f.name = n; });
 }
 
-export const createInvite = () => remote('createInvite', [load().name]); // → { code, url }
-export const lookupCode = (code) => remote('lookupCode', [code]); // → { id, name }
-export const requestFriend = (id) => remote('requestFriend', [id, load().name]);
-export const accept = (id) => remote('accept', [id], (s) => {
-  const q = s.requests.find((x) => x.id === id);
-  s.requests = s.requests.filter((x) => x.id !== id);
-  if (q) s.friends.push({ id: q.id, name: q.name, since: new Date().toISOString() });
-});
-export const decline = (id) => remote('decline', [id], (s) => { s.requests = s.requests.filter((x) => x.id !== id); });
-export const remove = (id, block = false) => remote('remove', [id, block], (s) => {
-  s.friends = s.friends.filter((x) => x.id !== id);
-  s.inbox = s.inbox.filter((x) => x.fromId !== id);
-  s.sent = s.sent.filter((x) => x.friendId !== id);
-});
-export const send = (friendId, kind, title, pkg) => remote('send', [friendId, pkg], (s, res) => {
-  s.sent.unshift({ id: res.id, friendId, kind, title, status: 'waiting' });
-  s.sent = s.sent.slice(0, 50);
-});
-export const withdraw = (id) => remote('withdraw', [id], (s) => { s.sent = s.sent.filter((x) => x.id !== id); });
-export const fetchPackage = (id) => remote('fetchPackage', [id]); // → Tauschpaket wie aus exchange.js
-export const discard = (id) => remote('discard', [id], (s) => { s.inbox = s.inbox.filter((x) => x.id !== id); });
+// ---------- Sicherungsdatei: Konto und Freunde, damit sie auf ein neues Handy mitkommen
+export function exportState() {
+  const { name, account, friends, blocked, sent, invites } = load();
+  return account ? { name, account, friends, blocked, sent, invites } : null;
+}
+export const canImport = (raw) => {
+  const a = clean(raw).account;
+  const mine = load();
+  return !!a && a.id !== mine.account?.id && !mine.friends.length;
+};
+export const importState = (raw) => save({ ...clean(raw), moved: false });
+
+// ---------- Server-Aktionen
+const listeners = new Set();
+export const onChange = (fn) => { listeners.add(fn); };
+export const emit = (info) => listeners.forEach((fn) => fn(info));
+
+async function net() {
+  try { return await import('./friends-net.js'); } catch { throw new Error('net'); }
+}
+const action = (name) => async (...args) => (await net())[name](...args);
+
+// Nur verbinden, wenn die Freunde schon benutzt werden
+export async function start() {
+  if (load().account) await (await net()).refresh();
+}
+export const createInvite = action('createInvite'); // (neu) → { code, url }
+export const lookupCode = action('lookupCode'); // (code) → { id, name, … }
+export const requestFriend = action('requestFriend'); // (Ergebnis von lookupCode)
+export const accept = action('accept'); // (id)
+export const decline = action('decline'); // (id)
+export const remove = action('remove'); // (id, blockieren)
+export const unblock = action('unblock'); // (id)
+export const send = action('send'); // (friendId, Tauschpaket, Fortschritt)
+export const withdraw = action('withdraw'); // (id)
+export const fetchPackage = action('fetchPackage'); // (id) → Tauschpaket wie aus exchange.js
+export const discard = action('discard'); // (id)
+export const takeBack = action('takeBack'); // Konto auf dieses Gerät holen
+export const deleteAll = action('deleteAll');

@@ -1,0 +1,138 @@
+rules_version = '2';
+
+// Zugriffsregeln für die Freunde in Cultor Culina (Firebase-Projekt cultor-culina-4040a).
+// Grundsatz: Was hier nicht ausdrücklich erlaubt ist, ist verboten. Inhalte sind zusätzlich verschlüsselt.
+//
+// accounts/{acc}                    uid (welches Gerät das Konto gerade benutzt), recovery (Umzugs-Geheimnis)
+// accounts/{acc}/claims/{uid}       Nachweis beim Umzug auf ein anderes Gerät
+// accounts/{acc}/friends/{fid}      wer diesem Konto etwas schicken darf
+// accounts/{acc}/blocked/{fid}      wer keine Anfrage mehr stellen darf
+// accounts/{acc}/requests/{fid}     Anfragen, nur mit gültiger, unbenutzter Einladung
+// accounts/{acc}/inbox/{pid}        Pakete von Freunden, Inhalt stückweise in parts/{n}
+// invites/{id}                      Einladungen, 7 Tage gültig, für genau eine Person
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owns(acc) {
+      return signedIn() && get(/databases/$(database)/documents/accounts/$(acc)).data.uid == request.auth.uid;
+    }
+    function hasFriend(acc, fid) {
+      return exists(/databases/$(database)/documents/accounts/$(acc)/friends/$(fid));
+    }
+    function isId(v) { return v is string && v.matches('^[0-9a-f]{32}$'); }
+    function bytesUpTo(v, max) { return v is bytes && v.size() > 0 && v.size() <= max; }
+
+    match /accounts/{acc} {
+      allow get: if signedIn() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && isId(acc)
+        && request.resource.data.keys().hasOnly(['uid', 'recovery', 'at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.recovery is string && request.resource.data.recovery.size() == 64
+        && request.resource.data.at == request.time;
+      // Umzug: nur wer im selben Schritt das Geheimnis nachweist, bekommt das Konto
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/accounts/$(acc)/claims/$(request.auth.uid)).data.secret == resource.data.recovery;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+
+      match /claims/{uid} {
+        allow create, update: if signedIn() && uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['secret'])
+          && request.resource.data.secret == get(/databases/$(database)/documents/accounts/$(acc)).data.recovery;
+        allow list, delete: if owns(acc);
+      }
+
+      match /friends/{fid} {
+        // Der Freund darf nachsehen, ob er noch eingetragen ist, aber nie die ganze Liste lesen
+        allow get: if owns(acc) || owns(fid);
+        allow list, delete: if owns(acc);
+        allow create, update: if owns(acc) && isId(fid) && fid != acc
+          && request.resource.data.keys().hasOnly(['data', 'at'])
+          && bytesUpTo(request.resource.data.data, 2000)
+          && request.resource.data.at == request.time;
+      }
+
+      match /blocked/{fid} {
+        allow list, delete: if owns(acc);
+        allow create, update: if owns(acc) && isId(fid)
+          && request.resource.data.keys().hasOnly(['data', 'at'])
+          && bytesUpTo(request.resource.data.data, 2000)
+          && request.resource.data.at == request.time;
+      }
+
+      match /requests/{fid} {
+        allow get, list: if owns(acc);
+        allow delete: if owns(acc) || owns(fid);
+        allow create, update: if fid != acc && owns(fid)
+          && request.resource.data.keys().hasOnly(['pub', 'invite', 'data', 'at'])
+          && request.resource.data.pub is string && request.resource.data.pub.size() == 87
+          && bytesUpTo(request.resource.data.data, 2000)
+          && request.resource.data.at == request.time
+          && request.resource.data.invite is string && request.resource.data.invite.matches('^[0-9a-f]{40}$')
+          && !exists(/databases/$(database)/documents/accounts/$(acc)/blocked/$(fid))
+          && freshInvite(request.resource.data.invite, acc, fid);
+      }
+      // Die Einladung gehört diesem Konto, war bis eben frei und wird im selben Schritt verbraucht
+      function freshInvite(id, owner, fid) {
+        let before = get(/databases/$(database)/documents/invites/$(id)).data;
+        let after = getAfter(/databases/$(database)/documents/invites/$(id)).data;
+        return before.owner == owner && before.usedBy == null && before.expires > request.time && after.usedBy == fid;
+      }
+
+      match /inbox/{pid} {
+        allow list: if owns(acc);
+        allow get: if signedIn() && (resource == null || owns(acc) || owns(resource.data.from));
+        allow create: if isId(pid) && validPack() && request.resource.data.ready == false;
+        // Nachreichen und Freigeben, solange das Paket noch nicht freigegeben ist
+        allow update: if resource.data.ready == false && resource.data.from == request.resource.data.from
+          && resource.data.parts == request.resource.data.parts && validPack();
+        allow delete: if owns(acc) || owns(resource.data.from);
+
+        function validPack() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['from', 'meta', 'parts', 'ready', 'at'])
+            && isId(d.from) && d.from != acc && owns(d.from) && hasFriend(acc, d.from)
+            && bytesUpTo(d.meta, 10000)
+            && d.parts is int && d.parts >= 1 && d.parts <= 20
+            && d.ready is bool
+            && d.at is timestamp && d.at <= request.time && d.at > request.time - duration.value(1, 'd');
+        }
+
+        match /parts/{n} {
+          function packDoc() { return get(/databases/$(database)/documents/accounts/$(acc)/inbox/$(pid)).data; }
+          allow get: if owns(acc);
+          allow create, update: if n.matches('^(0|[1-9][0-9]?)$') && int(n) < packDoc().parts
+            && packDoc().ready == false && owns(packDoc().from) && hasFriend(acc, packDoc().from)
+            && request.resource.data.keys().hasOnly(['data'])
+            && bytesUpTo(request.resource.data.data, 900000);
+          allow delete: if owns(acc) || owns(packDoc().from);
+        }
+      }
+    }
+
+    match /invites/{id} {
+      allow get: if signedIn() && (resource == null
+        || (resource.data.usedBy == null && resource.data.expires > request.time)
+        || owns(resource.data.owner));
+      allow create: if signedIn() && id.matches('^[0-9a-f]{40}$')
+        && request.resource.data.keys().hasOnly(['owner', 'data', 'expires', 'usedBy'])
+        && request.resource.data.usedBy == null
+        && bytesUpTo(request.resource.data.data, 2000)
+        && request.resource.data.expires is timestamp
+        && request.resource.data.expires > request.time
+        && request.resource.data.expires < request.time + duration.value(8, 'd')
+        && owns(request.resource.data.owner);
+      // Verbrauchen: einmalig, und nur zusammen mit der passenden Anfrage
+      allow update: if signedIn()
+        && resource.data.usedBy == null && resource.data.expires > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy'])
+        && isId(request.resource.data.usedBy)
+        && request.resource.data.usedBy != resource.data.owner
+        && owns(request.resource.data.usedBy)
+        && getAfter(/databases/$(database)/documents/accounts/$(resource.data.owner)/requests/$(request.resource.data.usedBy)).data.invite == id;
+      allow delete: if signedIn() && owns(resource.data.owner);
+    }
+  }
+}

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https: data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>Cultor Culina</title>
   <meta name="description" content="Dein digitales Kochbuch: Rezepte aus Kochbuch-Fotos und Koch-Videos.">
   <meta name="theme-color" content="#FBF7F0" media="(prefers-color-scheme: light)">
@@ -26,6 +27,7 @@
   <link rel="modulepreload" href="js/i18n.js">
   <link rel="modulepreload" href="js/exchange.js">
   <link rel="modulepreload" href="js/friends.js">
+  <link rel="modulepreload" href="js/vendor/qrcode.mjs">
 </head>
 <body>
   <div id="splash"><img src="icons/icon-192.png" alt=""><span>Cultor Culina</span></div>
