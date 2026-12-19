@@ -212,11 +212,12 @@ const verify = (await codes()).findLast((x) => x.requestType === 'VERIFY_EMAIL' 
 ok('keine Bestätigungsmail', !verify);
 await a.evaluate(() => { location.hash = '#/konto'; }); await a.waitForTimeout(200);
 ok('kein Bestätigungs-Hinweis im Konto', !(await a.$('main .req')));
+let mailLang = ''; e.on('request', (r) => { if (r.url().includes('sendOobCode') && r.method() === 'POST') mailLang = r.headers()['x-firebase-locale'] || ''; });
 await form(e, 'acc-signin', { email: MAIL }).catch(() => {});
 await e.click('[data-other]'); await e.click('.sheet [type="submit"]');
 ok('Passwort vergessen: Hinweis auf das Postfach', await until(async () => /Postfach/.test(await e.textContent('.sheet'))));
 const reset = (await codes()).findLast((x) => x.requestType === 'PASSWORD_RESET' && x.email === MAIL);
-const link = `${URL0}passwort.html?mode=resetPassword&oobCode=${reset.oobCode}&apiKey=demo&continueUrl=${encodeURIComponent('https://x.example/?lang=de')}&lang=en`;
+const link = `${URL0}passwort.html?mode=resetPassword&oobCode=${reset.oobCode}&apiKey=demo&lang=de`;
 const w = await e.context().newPage(); w.on('pageerror', (x) => errors.push(`Passwort-Seite: ${x.message}`)); await w.goto(link);
 ok('Passwort-Seite zeigt die Adresse, auf Deutsch', await until(async () => /Neues Passwort wählen/.test(await w.textContent('main')) && (await w.textContent('main')).includes(MAIL)));
 ok('Code steht nicht mehr in der Adresszeile', !w.url().includes('oobCode'));
@@ -224,6 +225,7 @@ await w.fill('[name="pw"]', 'ganz-neu-456'); await w.click('[type="submit"]');
 ok('Passwort-Seite: geändert', await until(async () => /ist geändert/.test(await w.textContent('main'))));
 await w.goto(link); ok('benutzter Link: klare Meldung', await until(async () => /gilt nicht mehr/.test(await w.textContent('main'))));
 await w.goto(`${URL0}passwort.html`); ok('Seite ohne Code: klare Meldung', await until(async () => /gilt nicht mehr/.test(await w.textContent('main'))));
+ok('Mail wird auf Deutsch bestellt', mailLang === 'de', mailLang); // der Anmelde-Test selbst schreibt immer lang=en in den Link
 ok('unbekannte Adresse verrät nichts', !(await call(e, 'account', 'resetPassword', 'niemand@beispiel.de')).e);
 ok('Adresse schon vergeben', (await call(g, 'account', 'register', MAIL, 'egal-12345')).e === 'in_use');
 ok('Gina bleibt dabei Gast mit Freund', (await friends(g)).friends.length === 1 && !(await info(g)));

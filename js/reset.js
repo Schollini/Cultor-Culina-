@@ -9,8 +9,8 @@ const t = (k, v) => esc(tr(k, v));
 
 const q = new URLSearchParams(location.search);
 const code = q.get('mode') === 'resetPassword' ? q.get('oobCode') : '';
-// Die Sprache der App steckt in der Rücksprung-Adresse
-try { const l = new URL(q.get('continueUrl')).searchParams.get('lang'); if (/^(de|en|ru)$/.test(l) && l !== getLang()) setLang(l); } catch { /* dann die Sprache des Geräts */ }
+// Firebase hängt die Sprache an, in der die E-Mail bestellt wurde
+if (/^(de|en|ru)$/.test(q.get('lang')) && q.get('lang') !== getLang()) setLang(q.get('lang'));
 document.documentElement.lang = getLang();
 history.replaceState(null, '', location.pathname); // der Code soll nicht im Verlauf stehen bleiben
 

@@ -71,11 +71,13 @@ async function begin(user) {
   // Die Freunde waren kurz getrennt, nach dem Abgleich wieder verbinden
   syncNow().catch(() => {}).then(() => Friends.start()).catch(() => {});
 }
-// Die Vorlage der E-Mail und die Adresse von passwort.html stehen in der Firebase-Konsole (siehe tools/passwort-mail.html).
+// Die E-Mail kommt vorerst mit dem Standardtext von Firebase: Google sperrt das Ändern der Vorlagen für dieses Projekt
+// (19.12.2026). Vorlage und Seite liegen bereit: tools/passwort-mail.html und passwort.html.
 // Eine Bestätigungs-E-Mail gibt es bewusst nicht: Ihren Text lässt Firebase nicht ändern.
 export const resetPassword = guarded(async (email) => {
+  auth.languageCode = I18n.getLang();
   // Ob es die Adresse gibt, verraten wir nicht
-  await step(F.sendPasswordResetEmail(auth, email, { url: `https://schollini.github.io/Cultor-Culina-/?lang=${I18n.getLang()}` })).catch((ex) => { if (ex?.code !== 'auth/user-not-found') throw ex; });
+  await step(F.sendPasswordResetEmail(auth, email)).catch((ex) => { if (ex?.code !== 'auth/user-not-found') throw ex; });
 });
 async function mine() {
   const user = auth.currentUser;
