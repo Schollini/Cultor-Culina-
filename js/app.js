@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.9.10';
+export const APP_VERSION = '0.9.11';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -1378,6 +1378,9 @@ function viewEdit(id) {
         <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${r.servings || ''}"></label>
         <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${r.totalMinutes || ''}"></label>
       </div>
+      <fieldset class="field cat-pick"><span>${esc(t('edit_categories'))}</span>
+        <div class="chips">${Catalog.CATEGORIES.map((c) => `<label class="chip-check"><input type="checkbox" name="cat" value="${esc(c.id)}" ${Catalog.classifyRecipe(r).includes(c.id) ? 'checked' : ''}><span>${esc(I18n.catLabel(c.id))}</span></label>`).join('')}</div>
+      </fieldset>
       <label class="field"><span>${esc(t('edit_cuisine'))}</span><select name="cuisine">
         <option value="" ${!r.cuisine ? 'selected' : ''}>${esc(t('edit_cuisine_auto'))}${!r.cuisine && Catalog.primaryCuisine({ ...r, cuisine: '' }) ? ` (${esc(Catalog.cuisineById(Catalog.primaryCuisine({ ...r, cuisine: '' }))?.label || '')})` : ''}</option>
         ${Catalog.CUISINES.map((c) => `<option value="${esc(c.id)}" ${r.cuisine === c.id ? 'selected' : ''}>${esc(I18n.cuiLabel(c.id))}</option>`).join('')}
@@ -1964,6 +1967,13 @@ document.addEventListener('submit', async (e) => {
       servings: num(el.servings.value),
       totalMinutes: num(el.totalMinutes.value),
       cuisine: el.cuisine ? el.cuisine.value : (r.cuisine || ''),
+      // Kategorien nur festschreiben, wenn sie von Hand geändert wurden
+      categories: (() => {
+        const picked = [...f.querySelectorAll('input[name="cat"]:checked')].map((x) => x.value);
+        const auto = Catalog.classifyRecipe(r);
+        const same = picked.length === auto.length && picked.every((x) => auto.includes(x));
+        return same ? (r.categories || []) : picked;
+      })(),
       ingredients: el.ingredients.value.split('\n').map((l) => l.trim()).filter(Boolean).map(parseIngredientLine),
       steps: el.steps.value.split('\n').map((l) => l.trim()).filter(Boolean).map((text, n) => ({ text, minutes: r.steps?.[n]?.text === text ? r.steps[n].minutes : 0 })),
       textLang: I18n.getLang(),

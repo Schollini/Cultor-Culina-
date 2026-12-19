@@ -261,6 +261,8 @@ const NUTRITION_SCHEMA = {
   required: ['per100g', 'perServing', 'note'],
 };
 
+// Kategorien wie in js/catalog.js (CATEGORIES)
+export const CATEGORY_IDS = ['pasta', 'reis', 'kartoffeln', 'haehnchen', 'schwein', 'rind', 'fleisch', 'fisch', 'dessert', 'backen', 'plaetzchen', 'vegetarisch', 'vegan'];
 // Küchen wie in js/catalog.js (CUISINES) plus „none“
 export const CUISINE_IDS = ['italienisch', 'deutsch', 'osteuropaeisch', 'asiatisch', 'mexikanisch', 'indisch', 'griechisch', 'tuerkisch', 'orientalisch', 'franzoesisch', 'amerikanisch', 'spanisch', 'none'];
 
@@ -278,6 +280,11 @@ const RECIPE_SCHEMA = {
     steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Wartezeit oder Garzeit dieses Schritts in Minuten, sonst 0' } }, required: ['text', 'minutes'] } },
     tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Kategorie & Land/Küche, z. B. „italienisch“, „Dessert“, „Backen“, „Plätzchen“, „Pasta“, „vegetarisch“, „schnell“' },
     nutrition: NUTRITION_SCHEMA,
+    categories: {
+      type: 'array',
+      items: { type: 'string', enum: CATEGORY_IDS },
+      description: 'Alle passenden Kategorien. Grundzutat nur, wenn sie wirklich als Zutat drin ist: pasta = Nudeln aller Art (nicht bei Gerichten, die nur „Lasagne“ o. ä. heißen, aber keine Nudeln haben, z. B. Sushi- oder Zucchini-Lasagne), reis = Reis als Zutat (auch Sushi-Reis, Risotto), kartoffeln = Kartoffeln/Süßkartoffeln. haehnchen/schwein/rind = dieses Fleisch, fleisch = irgendein Fleisch, fisch = Fisch oder Meeresfrüchte als Zutat (nicht nur Fisch- oder Austernsauce zum Würzen). dessert = Nachspeise/Süßspeise, backen = Gebackenes (Kuchen, Brot, Gebäck), plaetzchen = Kekse/Plätzchen. vegetarisch = ohne Fleisch und Fisch, vegan = ohne jedes tierische Produkt.',
+    },
     cuisine: {
       type: 'string',
       enum: CUISINE_IDS,
@@ -292,7 +299,7 @@ const RECIPE_SCHEMA = {
     },
     problem: { type: 'string', description: 'Was nicht lesbar war oder fehlt, sonst leer' },
   },
-  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'cuisine', 'language', 'dishPhoto', 'problem'],
+  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'categories', 'cuisine', 'language', 'dishPhoto', 'problem'],
 };
 
 const LANG_RULE = {
@@ -361,6 +368,7 @@ function normRecipe(r) {
     steps,
     tags: (Array.isArray(r?.tags) ? r.tags : []).map(str).filter(Boolean).slice(0, 4),
     nutrition: normNutrition(r?.nutrition),
+    categories: [...new Set((Array.isArray(r?.categories) ? r.categories : []).map(str).filter((c) => CATEGORY_IDS.includes(c)))],
     cuisine: CUISINE_IDS.includes(str(r?.cuisine)) ? str(r.cuisine) : '',
     textLang: getLang(),
     language: str(r?.language).toLowerCase().slice(0, 2),
