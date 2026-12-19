@@ -1,5 +1,7 @@
 // Sprachübergreifende Tauschpakete (.culina.json) für einzelne Rezepte und ganze Kochbücher.
 
+import { CATEGORIES, CUISINES } from './catalog.js';
+
 export const SHARE_APP_ID = 'cultor-culina-share';
 
 export function safeFilename(title, fallback = 'Culina-Rezept') {
@@ -9,6 +11,39 @@ export function safeFilename(title, fallback = 'Culina-Rezept') {
     .replace(/\s+/g, '-')
     .slice(0, 48);
   return `${cleaned || fallback}.culina.json`;
+}
+
+// Nur echte Web-Adressen übernehmen (Tauschpakete kommen von anderen Geräten)
+function webUrl(v) {
+  try {
+    const u = new URL(String(v || ''));
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+  } catch { return ''; }
+}
+
+const cleanCategories = (v) => (Array.isArray(v) ? CATEGORIES.map((c) => c.id).filter((id) => v.includes(id)) : []);
+const cleanCuisine = (v) => (v === 'none' || CUISINES.some((c) => c.id === v) ? v : '');
+
+// Bildnachweis freier Fotos muss mit dem Foto mitwandern
+function cleanCredit(c) {
+  const url = webUrl(c?.url);
+  if (!url) return null;
+  const out = { url };
+  for (const k of ['source', 'article', 'author', 'license']) if (typeof c[k] === 'string' && c[k]) out[k] = c[k].slice(0, 200);
+  if (c.symbol) out.symbol = true;
+  return out;
+}
+
+// Felder eines empfangenen Rezepts prüfen, die die App ungefragt weiterverwendet
+function cleanIncoming(r) {
+  const out = { ...r, categories: cleanCategories(r.categories), cuisine: cleanCuisine(r.cuisine) };
+  out.source = { ...(r.source && typeof r.source === 'object' ? r.source : {}), url: webUrl(r.source?.url) };
+  const credit = cleanCredit(r.imageCredit);
+  if (credit) out.imageCredit = credit; else delete out.imageCredit;
+  const aspect = Number(r.imageAspect);
+  if (aspect > 0.2 && aspect < 5) out.imageAspect = aspect; else delete out.imageAspect;
+  if (r.imageUrl) { const u = webUrl(r.imageUrl); if (u) out.imageUrl = u; else delete out.imageUrl; }
+  return out;
 }
 
 function stripLocalRecipeFields(r) {
@@ -22,6 +57,8 @@ function stripLocalRecipeFields(r) {
     ingredients: Array.isArray(r.ingredients) ? r.ingredients : [],
     steps: Array.isArray(r.steps) ? r.steps : [],
     tags: Array.isArray(r.tags) ? r.tags : [],
+    categories: cleanCategories(r.categories),
+    cuisine: cleanCuisine(r.cuisine),
     nutrition: r.nutrition || null,
     textLang: r.textLang || '',
     language: r.language || '',
@@ -33,6 +70,9 @@ function stripLocalRecipeFields(r) {
     },
   };
   if (r.imageUrl) copy.imageUrl = r.imageUrl;
+  const credit = cleanCredit(r.imageCredit);
+  if (credit) copy.imageCredit = credit;
+  if (r.imageAspect) copy.imageAspect = r.imageAspect;
   return copy;
 }
 
@@ -97,7 +137,7 @@ export function parseSharePackage(raw) {
     return {
       kind: 'recipe',
       lang: String(data.lang || data.recipe.textLang || '').trim().toLowerCase().slice(0, 2),
-      recipe: data.recipe,
+      recipe: cleanIncoming(data.recipe),
       photo: typeof data.photo === 'string' && data.photo.startsWith('data:image/') ? data.photo : '',
     };
   }
@@ -106,7 +146,7 @@ export function parseSharePackage(raw) {
       kind: 'book',
       lang: String(data.lang || '').trim().toLowerCase().slice(0, 2),
       book: data.book,
-      recipes: data.recipes.filter((r) => r && typeof r === 'object' && r.title),
+      recipes: data.recipes.filter((r) => r && typeof r === 'object' && r.title).map(cleanIncoming),
       photos: data.photos && typeof data.photos === 'object' ? data.photos : {},
     };
   }
