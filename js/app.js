@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.11.1';
+export const APP_VERSION = '0.11.2';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -1649,8 +1649,17 @@ function openLinkSheet() {
       </div>
     </div>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
-    navigator.clipboard?.readText?.().then((txt) => { if (/https?:\/\/\S+/.test(txt || '') && !f.u.value) f.u.value = txt.trim(); }).catch(() => {});
-    f.u.focus();
+    navigator.clipboard?.readText?.().then((txt) => {
+      if (/https?:\/\/\S+/.test(txt || '') && !f.u.value) {
+        f.u.value = txt.trim();
+        f.u.blur();
+      }
+    }).catch(() => {});
+    f.u.addEventListener('paste', () => {
+      setTimeout(() => {
+        if (AI.extractLinkInput(f.u.value).url) f.u.blur();
+      }, 0);
+    });
     f.querySelector('[data-pick-video]')?.addEventListener('click', () => { closeSheet(); pickVideo(); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1666,7 +1675,6 @@ function openTextSheet() {
     <p class="sheet-sub">${esc(t('text_sheet_sub'))}</p>
     <textarea name="t" rows="10" required></textarea>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
-    f.t.focus();
     f.addEventListener('submit', (e) => { e.preventDefault(); const txt = f.t.value.trim(); if (!txt) return; closeSheet(); startJob('text', { text: txt }); });
   });
 }
@@ -1910,7 +1918,6 @@ function openBookFormSheet(existing = null) {
       <button class="btn primary" type="submit">${esc(t('btn_save'))}</button>
     </div>
     ${existing ? `<button class="link-btn danger block" type="button" data-bdel style="margin-top:12px">${icon.trash}${esc(t('book_delete'))}</button>` : ''}`, (f) => {
-    f.title.focus();
     f.addEventListener('click', (e) => {
       const sw = e.target.closest('[data-sw]');
       if (sw) {
