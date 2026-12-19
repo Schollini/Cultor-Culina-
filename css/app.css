@@ -22,8 +22,16 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   color-scheme: light dark;
 }
+:root[data-appearance="light"] { color-scheme: light; }
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+  --paper: #130F0C; --surface: #1E1814; --surface-2: #2B221C; --ink: #F7EFE6; --ink-2: #B8ABA0; --line: #3D3128;
+  --accent: #E46A4F; --accent-ink: #1A0F0A; --herb: #9BB97F;
+  --shadow: 0 10px 26px rgba(0, 0, 0, .44), 0 2px 6px rgba(0, 0, 0, .30);
+  --shadow-btn: 0 4px 12px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 236, 214, .09);
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-appearance="light"]) {
     --paper: #130F0C; --surface: #1E1814; --surface-2: #2B221C; --ink: #F7EFE6; --ink-2: #B8ABA0; --line: #3D3128;
     --accent: #E46A4F; --accent-ink: #1A0F0A; --herb: #9BB97F;
     --shadow: 0 10px 26px rgba(0, 0, 0, .44), 0 2px 6px rgba(0, 0, 0, .30);
@@ -178,6 +186,16 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
 .empty { text-align: center; padding: 20px 4px; }
 .empty-art { display: inline-grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); margin: 10px 0 14px; }
 .empty-art svg { width: 44px; height: 44px; }
+.empty-illus {
+  display: block; width: min(232px, 68vw); aspect-ratio: 4 / 3; margin: 4px auto 16px;
+  border-radius: 20px; overflow: hidden; background: var(--surface);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+}
+.empty-illus img { width: 100%; height: 100%; object-fit: cover; display: block; }
+:root[data-appearance="dark"] .empty-illus img { filter: brightness(.90) contrast(1.04); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) .empty-illus img { filter: brightness(.90) contrast(1.04); }
+}
 .empty p { color: var(--ink-2); max-width: 34ch; margin: 0 auto; }
 
 /* Rezeptseite */
@@ -706,6 +724,21 @@ body.has-jobs.no-tabbar .toast { bottom: calc(72px + var(--safe-b)); }
 .set-ai-body { display: grid; gap: 10px; padding: 12px 15px 14px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface-2) 50%, var(--surface)); }
 .set-btn-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; padding: 0 15px 14px; }
 .set-btn-row.flush { padding: 0; }
+.set-seg-wrap { padding: 6px; }
+.set-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: var(--surface-2); }
+.set-seg-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 40px; padding: 0 6px; border: 0; border-radius: 11px;
+  background: transparent; color: var(--ink-2); font: 600 13px var(--font);
+  white-space: nowrap; cursor: pointer;
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.set-seg-btn svg { width: 15px; height: 15px; }
+.set-seg-btn:active { opacity: .82; }
+.set-seg-btn.is-on {
+  background: var(--accent); color: var(--accent-ink);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 30%, transparent);
+}
 .privacy-list { display: grid; gap: 12px; margin: 8px 0 14px; }
 .privacy-item {
   display: flex; align-items: flex-start; gap: 12px; padding: 12px 13px;

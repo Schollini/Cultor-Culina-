@@ -11,7 +11,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.15.1';
+export const APP_VERSION = '0.17.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -338,7 +338,7 @@ function viewHome() {
   if (!recipes.length) {
     return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_empty_sub'))}</p></header>
       <div class="empty">
-        <span class="empty-art">${icon.book}</span>
+        <span class="empty-illus"><img src="img/empty-recipes.jpg" alt="" loading="lazy"></span>
         <p>${esc(t('home_empty_desc'))}</p>
         <div class="btn-col">
           <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}${esc(t('btn_photo'))}</button>
@@ -482,7 +482,7 @@ function viewShelf() {
       <div class="bookshelf empty-shelf">
         <div class="shelf-tier">
           <div class="shelf-wall empty-wall">
-            <span class="empty-art">${icon.shelf}</span>
+            <span class="empty-illus"><img src="img/empty-shelf.jpg" alt="" loading="lazy"></span>
             <p>${esc(emptyMsg)}</p>
             <div class="btn-col">
               ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}${esc(t('shelf_auto_fill'))}</button>
@@ -1554,7 +1554,7 @@ function viewShopping() {
     </header>
     ${list.length ? `<div class="shop-progress" aria-hidden="true"><span style="width:${pct}%"></span></div>` : ''}
     <form class="add-item" data-form="shop-add"><input name="t" placeholder="${esc(t('shop_add_ph'))}" autocomplete="off"><button class="icon-btn" type="submit" aria-label="+">${icon.plus}</button></form>
-    ${open.length ? `<ul class="ingr shop shop-card">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-art">${icon.cart}</span><p>${esc(t('shop_empty_hint'))}</p></div>`}
+    ${open.length ? `<ul class="ingr shop shop-card">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-illus"><img src="img/empty-shop.jpg" alt="" loading="lazy"></span><p>${esc(t('shop_empty_hint'))}</p></div>`}
     ${done.length ? `<h2 class="sub-title">${esc(t('shop_done_title'))}</h2><ul class="ingr shop shop-card">${done.map(row).join('')}</ul>` : ''}
     ${list.length ? `<div class="btn-col">
       <button class="btn primary block" type="button" data-act="shop-share">${icon.share}${esc(t('shop_share'))}</button>
@@ -1583,6 +1583,33 @@ function shoppingText() {
   return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), x.unit, x.name].filter(Boolean).join(' ')}`).join('\n');
 }
 
+// ---------- Erscheinungsbild (Hell / Dunkel / System)
+const APPEARANCE_KEY = 'culina.appearance';
+function getAppearance() {
+  try { const v = localStorage.getItem(APPEARANCE_KEY); return v === 'light' || v === 'dark' ? v : 'auto'; } catch { return 'auto'; }
+}
+function applyAppearance(mode) {
+  const m = mode === 'light' || mode === 'dark' ? mode : 'auto';
+  const root = document.documentElement;
+  if (m === 'auto') delete root.dataset.appearance; else root.dataset.appearance = m;
+  const [light, dark] = document.querySelectorAll('meta[name="theme-color"]');
+  if (light && dark) {
+    if (m === 'auto') {
+      light.setAttribute('media', '(prefers-color-scheme: light)'); light.content = '#FBF7F0';
+      dark.setAttribute('media', '(prefers-color-scheme: dark)'); dark.content = '#130F0C';
+    } else {
+      const c = m === 'dark' ? '#130F0C' : '#FBF7F0';
+      light.removeAttribute('media'); dark.removeAttribute('media');
+      light.content = c; dark.content = c;
+    }
+  }
+}
+function setAppearance(mode) {
+  const m = mode === 'light' || mode === 'dark' ? mode : 'auto';
+  try { if (m === 'auto') localStorage.removeItem(APPEARANCE_KEY); else localStorage.setItem(APPEARANCE_KEY, m); } catch { /* voll */ }
+  applyAppearance(m);
+}
+
 // ---------- Einstellungen (Atelier Bistro kompakt + aufklappbare Flaggen-Sprachliste)
 let setLangOpen = false;
 let setAiOpen = false;
@@ -1592,6 +1619,7 @@ function viewSettings() {
   const other = AI.otherKey();
   const curLang = I18n.getLang();
   const curInfo = I18n.langInfo(curLang);
+  const curAppearance = getAppearance();
   const hasKey = AI.hasKey();
   const aiExpanded = setAiOpen || !hasKey;
   const bookCount = Books.getBooks().length;
@@ -1621,6 +1649,22 @@ function viewSettings() {
             }).join('')}
           </div>` : ''}
           ${langSync ? `<p class="sync-inline set-sync"><span class="spinner sm" aria-hidden="true"></span><span>${esc(t('sync_translating', { lang: t(`lang_name_${langSync.targetLang}`), done: langSync.done, total: langSync.total }))}</span></p>` : ''}
+        </div>
+      </section>
+
+      <section class="set-group">
+        <h2 class="set-grp-lbl">${esc(t('set_grp_theme'))}</h2>
+        <div class="set-card set-seg-wrap">
+          <div class="set-seg" role="group" aria-label="${esc(t('set_grp_theme'))}">
+            ${[
+              { id: 'light', ico: icon.sun, lbl: t('theme_light') },
+              { id: 'dark', ico: icon.moon, lbl: t('theme_dark') },
+              { id: 'auto', ico: icon.monitor, lbl: t('theme_auto') },
+            ].map((o) => {
+              const on = curAppearance === o.id;
+              return `<button class="set-seg-btn${on ? ' is-on' : ''}" type="button" data-act="set-appearance" data-mode="${o.id}" aria-pressed="${on}">${o.ico}<span>${esc(o.lbl)}</span></button>`;
+            }).join('')}
+          </div>
         </div>
       </section>
 
@@ -2632,6 +2676,7 @@ document.addEventListener('click', async (e) => {
     case 'acc-signout': openSignOutSheet(); break;
     case 'acc-delete': openDeleteAccountSheet(); break;
     case 'acc-restore': accountDo(() => Account.restore(el.dataset.id), () => { trashList = trashList.filter((x) => x.key !== el.dataset.id); toast(t('acc_restored', { title: el.dataset.title })); render(); }); break;
+    case 'set-appearance': setAppearance(el.dataset.mode); render(); break;
     case 'fr-invite': openInviteSheet(); break;
     case 'fr-enter': openCodeSheet(); break;
     case 'fr-accept': friendsDo(() => Friends.accept(el.dataset.id), () => render()); break;
@@ -2877,7 +2922,7 @@ function viewFriends(id) {
   const moved = s.moved ? `<div class="req"><b>${esc(t('fr_moved_title'))}</b><p class="small">${esc(t('fr_moved_text'))}</p><button class="btn outline block" type="button" data-act="fr-take-back">${esc(t('fr_take_back'))}</button></div>` : '';
   if (!s.friends.length && !s.requests.length && !s.inbox.length) {
     return `<header class="page-hero"><h1 class="display">${esc(t('tab_freunde'))}</h1></header>${moved}
-      <div class="empty"><span class="empty-art">${icon.people}</span><h2>${esc(t('fr_empty_title'))}</h2><p>${esc(t('fr_empty_text'))}</p>
+      <div class="empty"><span class="empty-illus"><img src="img/empty-friends.jpg" alt="" loading="lazy"></span><h2>${esc(t('fr_empty_title'))}</h2><p>${esc(t('fr_empty_text'))}</p>
       <div class="btn-col"><button class="btn primary block" type="button" data-act="fr-invite">${icon.plus}${esc(t('fr_invite_friend'))}</button>
       <button class="btn outline block" type="button" data-act="fr-enter">${esc(t('fr_have_code'))}</button></div>
       <p class="small">${esc(t('fr_privacy'))}</p></div>`;
@@ -3186,6 +3231,7 @@ importInput.addEventListener('change', async () => {
 });
 
 // ---------- Start
+applyAppearance(getAppearance());
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 (async () => {
   try { await loadAll(); } catch (ex) { console.error(ex); }
