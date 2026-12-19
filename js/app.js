@@ -12,7 +12,8 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.18.3';
+export const APP_VERSION = '0.18.4';
+
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -250,7 +251,7 @@ function render() {
   if (html == null) return;
   app.innerHTML = html;
   document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten' || page === 'buch');
-  const activeTab = (page === 'r' || page === 'tracker') ? 'home' : page === 'buch' ? 'regal' : page === 'konto' || page === 'papierkorb' ? 'einstellungen' : page;
+  const activeTab = (page === 'r' || page === 'regal' || page === 'buch') ? 'home' : page === 'konto' || page === 'papierkorb' ? 'einstellungen' : page;
   document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === activeTab)));
   updateTabbar();
   updateJobsPill();
@@ -344,10 +345,18 @@ function accHomeCard() {
 }
 const testBadge = () => (location.hostname.startsWith('culina-test') ? '<p class="test-badge">Test-App</p>' : '');
 
+function libSwitchHtml(active) {
+  return `<nav class="lib-switch" aria-label="${esc(t('tab_home'))}">
+    <a href="#/" class="${active === 'home' ? 'is-on' : ''}" aria-current="${active === 'home' ? 'page' : 'false'}">${icon.book}<span>${esc(t('tab_home'))}</span></a>
+    <a href="#/regal" class="${active === 'regal' ? 'is-on' : ''}" aria-current="${active === 'regal' ? 'page' : 'false'}">${icon.shelf}<span>${esc(t('tab_regal'))}</span></a>
+  </nav>`;
+}
+
 function viewHome() {
   document.title = 'Cultor Culina';
   if (!recipes.length) {
     return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_empty_sub'))}</p>${testBadge()}</header>
+      ${libSwitchHtml('home')}
       ${accHomeCard()}
       <div class="empty">
         <span class="empty-illus"><img src="img/empty-recipes.jpg" alt="" loading="lazy"></span>
@@ -369,9 +378,9 @@ function viewHome() {
     : `<div class="empty-filter"><p class="muted">${esc(t('empty_filter'))}</p>
           <button class="btn outline sm" type="button" data-act="reset-filters">${esc(t('reset_filters'))}</button></div>`;
   return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_count_sub', { count: pl(recipes.length, 'recipe') }))}</p>${testBadge()}</header>
+    ${libSwitchHtml('home')}
     ${accHomeCard()}
     <label class="search search-top">${icon.search}<span class="visually-hidden">${esc(t('search_sr'))}</span><input type="search" id="q" placeholder="${esc(t('search_ph'))}" value="${esc(query)}" autocomplete="off"></label>
-    ${fitBannerHtml()}
     ${filterBarHtml({ cat: catFilter, cuisine: cuisineFilter, sort: sortBy, count: list.length })}
     ${gridHtml}
     <button class="fab" type="button" data-act="add" aria-label="${esc(t('add_recipe_aria'))}">${icon.plus}</button>`;
@@ -492,6 +501,7 @@ function viewShelf() {
         : t('shelf_empty_with_recipes_fallback', { recipes: pl(recipes.length, 'recipe') }))
       : t('shelf_empty_no_recipes');
     return `<header class="page-hero"><h1 class="display">${esc(t('shelf_title'))}</h1><p class="hero-sub">${esc(t('shelf_empty_sub'))}</p></header>
+      ${libSwitchHtml('regal')}
       ${recipes.length ? bar : ''}
       <div class="bookshelf empty-shelf">
         <div class="shelf-tier">
@@ -530,6 +540,7 @@ function viewShelf() {
     ? t('shelf_sub_spines', { count: pl(books.length, 'book') })
     : t('shelf_sub_covers', { count: pl(books.length, 'book') });
   return `<header class="page-hero"><h1 class="display">${esc(t('shelf_title'))}</h1><p class="hero-sub">${esc(shelfSub)}</p></header>
+    ${libSwitchHtml('regal')}
     ${bar}
     <div class="bookshelf">${shelfHtml}</div>`;
 }
@@ -1784,42 +1795,6 @@ const fmtFitDate = (key) => {
 const mealLabel = (m) => t(`fit_meal_${m}`);
 const goalLabel = (g) => t(`fit_goal_${g}`);
 
-function fitBannerHtml() {
-  const td = Tracker.todayKey();
-  const rem = Tracker.remainingFor(td);
-  const tot = rem.totals;
-  const target = rem.targets.kcal;
-  const pct = target > 0 ? Math.min(100, Math.round((tot.kcal / target) * 100)) : 0;
-  const over = rem.kcal < 0;
-  if (!rem.configured && tot.count === 0) {
-    return `<a class="fit-banner" href="#/tracker">
-      <div class="fit-banner-top">
-        <span class="fit-banner-l">
-          <span class="fit-banner-ico">${icon.target}</span>
-          <span class="fit-banner-txt"><b>${esc(t('fit_setup_title'))}</b><span>${esc(t('fit_setup_sub'))}</span></span>
-        </span>
-        <span class="fit-banner-r">${icon.next}</span>
-      </div>
-    </a>`;
-  }
-  const pill = over
-    ? t('fit_bar_over', { kcal: Math.abs(rem.kcal).toLocaleString(I18n.locale()) })
-    : t('fit_bar_left', { kcal: rem.kcal.toLocaleString(I18n.locale()) });
-  return `<a class="fit-banner" href="#/tracker">
-    <div class="fit-banner-top">
-      <span class="fit-banner-l">
-        <span class="fit-banner-ico${over ? ' is-over' : ''}">${icon.flame}</span>
-        <span class="fit-banner-txt">
-          <b>${esc(t('fit_today'))} · ${tot.kcal.toLocaleString(I18n.locale())} / ${target.toLocaleString(I18n.locale())} kcal</b>
-          <span>${esc(goalLabel(rem.goal))} · ${esc(t('nutr_protein'))}: ${Math.round(tot.protein)} / ${rem.targets.protein} g</span>
-        </span>
-      </span>
-      <span class="fit-banner-r"><span class="fit-pill${over ? ' is-over' : ''}">${esc(pill)}</span>${icon.next}</span>
-    </div>
-    <div class="fit-track${over ? ' is-over' : ''}" aria-hidden="true"><span style="width:${pct}%"></span></div>
-  </a>`;
-}
-
 function viewTracker() {
   document.title = `${t('fit_title')} · Cultor Culina`;
   if (!Tracker.isValidDateKey(fitDate)) fitDate = Tracker.todayKey();
@@ -1892,9 +1867,8 @@ function viewTracker() {
     }).join('')}</div>`
     : `<div class="fit-empty-box">${esc(t('fit_recs_empty'))}</div>`;
 
-  return `<header class="fit-head">
-      <a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
-      <h1 class="display small" style="margin:0;flex:1;text-align:center">${esc(t('fit_title'))}</h1>
+  return `<header class="page-hero fit-page-hero">
+      <div><h1 class="display">${esc(t('fit_title'))}</h1></div>
       <button class="glass-btn" type="button" data-act="fit-goals" aria-label="${esc(t('fit_btn_goals'))}">${icon.target}</button>
     </header>
     <div class="fit-date-bar">

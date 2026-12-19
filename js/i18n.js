@@ -133,6 +133,7 @@ const STRINGS = {
 
     tab_home: 'Rezepte',
     tab_regal: 'Regal',
+    tab_tracker: 'Tracker',
     tab_einkauf: 'Einkauf',
     tab_freunde: 'Freunde',
     tab_einstellungen: 'Mehr',
@@ -746,6 +747,7 @@ const STRINGS = {
 
     tab_home: 'Recipes',
     tab_regal: 'Shelf',
+    tab_tracker: 'Tracker',
     tab_einkauf: 'Shopping',
     tab_freunde: 'Friends',
     tab_einstellungen: 'More',
@@ -1359,6 +1361,7 @@ const STRINGS = {
 
     tab_home: 'Рецепты',
     tab_regal: 'Полка',
+    tab_tracker: 'Трекер',
     tab_einkauf: 'Покупки',
     tab_freunde: 'Друзья',
     tab_einstellungen: 'Ещё',

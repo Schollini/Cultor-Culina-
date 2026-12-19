@@ -822,37 +822,25 @@ a.set-row { text-decoration: none; }
 .pwshow { position: absolute; right: 4px; top: 2px; height: 44px; padding: 0 10px; border: 0; background: none; color: var(--accent); font: 600 14px var(--font); cursor: pointer; }
 .btn.kill { background: #C2412B; color: #FFF8F4; }
 
-/* ---------- Culina-Fit (Tagesziel & Kalorien-Tracker) */
-.fit-banner {
-  display: grid; gap: 8px; padding: 12px 14px; margin: 0 0 12px; border-radius: 16px;
-  background: var(--surface); color: inherit; text-decoration: none;
-  box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
-  transition: transform .12s ease;
+/* ---------- Umschalter Rezepte | Regal */
+.lib-switch {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 0 14px;
+  border-radius: 14px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line);
 }
-.fit-banner:active { transform: scale(.988); }
-.fit-banner-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.fit-banner-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.fit-banner-ico {
-  width: 32px; height: 32px; border-radius: 10px; flex: none;
-  display: grid; place-items: center; background: color-mix(in srgb, var(--herb) 18%, var(--surface-2)); color: var(--herb);
+.lib-switch a {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 40px; padding: 0 12px; border-radius: 11px; text-decoration: none;
+  color: var(--ink-2); font: 650 14px var(--font);
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
 }
-.fit-banner-ico.is-over { background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); color: var(--accent); }
-.fit-banner-ico svg { width: 17px; height: 17px; }
-.fit-banner-txt { display: grid; min-width: 0; gap: 1px; }
-.fit-banner-txt b { font-size: 14.5px; line-height: 1.2; font-weight: 700; }
-.fit-banner-txt span { font-size: 12.5px; color: var(--ink-2); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fit-banner-r { display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.fit-banner-r svg { width: 16px; height: 16px; color: var(--ink-2); }
-.fit-pill {
-  padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
-  background: color-mix(in srgb, var(--herb) 18%, var(--surface-2)); color: var(--herb);
+.lib-switch a svg { width: 17px; height: 17px; }
+.lib-switch a.is-on {
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 2px 8px rgba(30, 20, 12, .10), inset 0 0 0 1px var(--line);
 }
-.fit-pill.is-over { background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); color: var(--accent); }
-.fit-track { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.fit-track > span { display: block; height: 100%; border-radius: 999px; background: var(--herb); transition: width .25s ease; }
-.fit-track.is-over > span { background: var(--accent); }
 
-.fit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 12px; }
+/* ---------- Culina-Fit (Tagesziel & Kalorien-Tracker) */
+.fit-page-hero { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fit-date-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 6px; margin: 0 0 14px; border-radius: 999px;
