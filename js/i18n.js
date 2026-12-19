@@ -124,7 +124,15 @@ const STRINGS = {
     book_field_title_ph: 'z. B. Meine Sonntagsküche',
     book_field_sub: 'Untertitel (optional)',
     book_field_sub_ph: 'z. B. Lieblingsgerichte für Freunde',
-    book_field_color: 'Einbandfarbe',
+    book_field_color: 'Einband & Design',
+    book_field_cover_style: 'Cover-Ansicht',
+    book_cover_framed: 'Design + Fotos',
+    book_cover_art: 'Reines Buchdesign',
+    book_page_remove: 'Aus diesem Buch entfernen',
+    book_page_removed_toast: '„{title}“ aus dem Buch entfernt',
+    book_restore_excluded: '{n} entfernte Rezepte wieder aufnehmen',
+    book_restored_toast: 'Entfernte Rezepte wieder eingefügt',
+    btn_undo: 'Rückgängig',
     book_field_mode: 'Zusammenstellung',
     book_mode_manual: 'Selbst',
     book_mode_cat: 'Nach Kategorie',
@@ -428,7 +436,15 @@ const STRINGS = {
     book_field_title_ph: 'e.g. Sunday Baking',
     book_field_sub: 'Subtitle (optional)',
     book_field_sub_ph: 'e.g. Family favorites',
-    book_field_color: 'Cover color',
+    book_field_color: 'Cover design',
+    book_field_cover_style: 'Cover style',
+    book_cover_framed: 'Design + photos',
+    book_cover_art: 'Pure cover art',
+    book_page_remove: 'Remove from this book',
+    book_page_removed_toast: 'Removed “{title}” from book',
+    book_restore_excluded: 'Restore {n} removed recipes',
+    book_restored_toast: 'Removed recipes restored',
+    btn_undo: 'Undo',
     book_field_mode: 'Collection type',
     book_mode_manual: 'Manual',
     book_mode_cat: 'By Category',
@@ -732,7 +748,15 @@ const STRINGS = {
     book_field_title_ph: 'напр. Домашняя выпечка',
     book_field_sub: 'Подзаголовок (необязательно)',
     book_field_sub_ph: 'напр. Любимые рецепты семьи',
-    book_field_color: 'Цвет обложки',
+    book_field_color: 'Дизайн обложки',
+    book_field_cover_style: 'Вид обложки',
+    book_cover_framed: 'Дизайн + фото',
+    book_cover_art: 'Только дизайн',
+    book_page_remove: 'Убрать из этой книги',
+    book_page_removed_toast: '«{title}» убрано из книги',
+    book_restore_excluded: 'Вернуть убранные рецепты ({n})',
+    book_restored_toast: 'Убранные рецепты возвращены',
+    btn_undo: 'Отменить',
     book_field_mode: 'Подбор рецептов',
     book_mode_manual: 'Вручную',
     book_mode_cat: 'По категории',
@@ -1067,6 +1091,12 @@ const SORT_LABELS = {
   ru: { newest: 'Новые', fast: 'Быстрые', az: 'А–Я', ingredient: 'Категория' },
 };
 
+const THEME_LABELS = {
+  de: { terracotta: 'Paprika', olive: 'Kräuter', navy: 'Mitternacht', plum: 'Pflaume', ochre: 'Safran', espresso: 'Espresso', sage: 'Salbei', burgundy: 'Bordeaux' },
+  en: { terracotta: 'Paprika', olive: 'Herbs', navy: 'Midnight', plum: 'Plum', ochre: 'Saffron', espresso: 'Espresso', sage: 'Sage', burgundy: 'Burgundy' },
+  ru: { terracotta: 'Паприка', olive: 'Травы', navy: 'Полночь', plum: 'Слива', ochre: 'Шафран', espresso: 'Эспрессо', sage: 'Шалфей', burgundy: 'Бордо' },
+};
+
 const DIFF_LABELS = {
   de: { leicht: 'Leicht', mittel: 'Mittel', anspruchsvoll: 'Anspruchsvoll' },
   en: { leicht: 'Easy', mittel: 'Medium', anspruchsvoll: 'Challenging' },
@@ -1097,6 +1127,7 @@ export const catBookTitle = (id) => (CAT_LABELS[getLang()]?.[id]?.[1] || CAT_LAB
 export const cuiLabel = (id) => (CUI_LABELS[getLang()]?.[id]?.[0] || CUI_LABELS.de[id]?.[0] || id);
 export const cuiBookTitle = (id) => (CUI_LABELS[getLang()]?.[id]?.[1] || CUI_LABELS.de[id]?.[1] || id);
 export const sortLabel = (id) => (SORT_LABELS[getLang()]?.[id] || SORT_LABELS.de[id] || id);
+export const themeLabel = (id) => (THEME_LABELS[getLang()]?.[id] || THEME_LABELS.de[id] || id);
 export const diffLabel = (val) => {
   const k = String(val || '').toLowerCase().trim();
   if (!k) return '';

@@ -1,6 +1,6 @@
 // Offline-Fähigkeit: erst das Netz (neue Versionen kommen sofort), sonst der Zwischenspeicher.
-const CACHE = 'culina-0.10.0';
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './css/app.css', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './js/i18n.js', './js/exchange.js', './fonts/bricolage.woff2', './img/shelf-back.jpg', './img/shelf-plank.jpg', './img/book-leather.jpg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
+const CACHE = 'culina-0.11.0';
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './css/app.css', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './js/i18n.js', './js/exchange.js', './fonts/bricolage.woff2', './img/shelf-back.jpg', './img/shelf-plank.jpg', './img/book-leather.jpg', './img/book-terracotta.jpg', './img/book-olive.jpg', './img/book-navy.jpg', './img/book-plum.jpg', './img/book-ochre.jpg', './img/book-espresso.jpg', './img/book-sage.jpg', './img/book-burgundy.jpg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

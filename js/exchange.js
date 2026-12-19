@@ -77,6 +77,7 @@ export async function buildBookPackage(book, bookRecipes, photoMap, lang, { shri
       title: book.title || '',
       subtitle: book.subtitle || '',
       theme: book.theme || 'terracotta',
+      coverStyle: book.coverStyle === 'art' ? 'art' : 'framed',
       mode: book.mode || 'manual',
       category: book.category || '',
       cuisine: book.cuisine || '',

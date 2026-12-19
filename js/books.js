@@ -5,14 +5,14 @@ import { catLabel, catBookTitle, cuiLabel, cuiBookTitle, t } from './i18n.js';
 const STORAGE_KEY = 'culina.books';
 
 export const BOOK_THEMES = [
-  { id: 'terracotta', label: 'Paprika', bg: '#A84227', dark: '#7C2B16', ink: '#FFF4E6', trim: '#E7BA73' },
-  { id: 'olive', label: 'Kräuter', bg: '#4F6D34', dark: '#374E22', ink: '#F6F4E8', trim: '#D6C88B' },
-  { id: 'navy', label: 'Mitternacht', bg: '#2B4360', dark: '#1B2D44', ink: '#F3F6FA', trim: '#D8B979' },
-  { id: 'plum', label: 'Pflaume', bg: '#6A3550', dark: '#4B2237', ink: '#FAF0F5', trim: '#E0B995' },
-  { id: 'ochre', label: 'Safran', bg: '#B27C28', dark: '#835815', ink: '#FFF9EC', trim: '#F6DFAB' },
-  { id: 'espresso', label: 'Espresso', bg: '#4A3528', dark: '#2E1F16', ink: '#F7EFE6', trim: '#D5AE78' },
-  { id: 'sage', label: 'Salbei', bg: '#4B7A69', dark: '#33584B', ink: '#F2FAF6', trim: '#DAE5CE' },
-  { id: 'burgundy', label: 'Bordeaux', bg: '#7E2931', dark: '#57191F', ink: '#FDF1EE', trim: '#E3BE86' },
+  { id: 'terracotta', label: 'Paprika', bg: '#A84227', dark: '#7C2B16', ink: '#FFF4E6', trim: '#E7BA73', art: './img/book-terracotta.jpg' },
+  { id: 'olive', label: 'Kräuter', bg: '#4F6D34', dark: '#374E22', ink: '#F6F4E8', trim: '#D6C88B', art: './img/book-olive.jpg' },
+  { id: 'navy', label: 'Mitternacht', bg: '#2B4360', dark: '#1B2D44', ink: '#F3F6FA', trim: '#D8B979', art: './img/book-navy.jpg' },
+  { id: 'plum', label: 'Pflaume', bg: '#6A3550', dark: '#4B2237', ink: '#FAF0F5', trim: '#E0B995', art: './img/book-plum.jpg' },
+  { id: 'ochre', label: 'Safran', bg: '#B27C28', dark: '#835815', ink: '#FFF9EC', trim: '#F6DFAB', art: './img/book-ochre.jpg' },
+  { id: 'espresso', label: 'Espresso', bg: '#4A3528', dark: '#2E1F16', ink: '#F7EFE6', trim: '#D5AE78', art: './img/book-espresso.jpg' },
+  { id: 'sage', label: 'Salbei', bg: '#4B7A69', dark: '#33584B', ink: '#F2FAF6', trim: '#DAE5CE', art: './img/book-sage.jpg' },
+  { id: 'burgundy', label: 'Bordeaux', bg: '#7E2931', dark: '#57191F', ink: '#FDF1EE', trim: '#E3BE86', art: './img/book-burgundy.jpg' },
 ];
 
 export const themeById = (id) => BOOK_THEMES.find((t) => t.id === id) || BOOK_THEMES[0];
@@ -62,10 +62,12 @@ export function upsertBook(book) {
     subtitle: String(book.subtitle || '').trim(),
     customTitle: book.customTitle !== undefined ? !!book.customTitle : !isAuto,
     theme: themeById(book.theme).id,
+    coverStyle: book.coverStyle === 'art' ? 'art' : 'framed',
     mode: isAuto ? 'auto' : 'manual',
     category: isAuto && !book.cuisine ? (book.category || '') : '',
     cuisine: isAuto && book.cuisine ? book.cuisine : '',
     recipeIds: Array.isArray(book.recipeIds) ? [...new Set(book.recipeIds)] : [],
+    excludedIds: Array.isArray(book.excludedIds) ? [...new Set(book.excludedIds)] : [],
     createdAt: book.createdAt || new Date().toISOString(),
   };
   if (book.textLang) next.textLang = String(book.textLang).toLowerCase().slice(0, 2);
@@ -80,13 +82,44 @@ export function deleteBook(id) {
   return saveBooks(getBooks().filter((b) => b.id !== id));
 }
 
+export function removeRecipeFromBook(bookId, recipeId) {
+  const book = bookById(bookId);
+  if (!book || !recipeId) return null;
+  const recipeIds = (book.recipeIds || []).filter((id) => id !== recipeId);
+  const excludedIds = book.mode === 'auto'
+    ? [...new Set([...(book.excludedIds || []), recipeId])]
+    : (book.excludedIds || []);
+  upsertBook({ ...book, recipeIds, excludedIds });
+  return bookById(bookId);
+}
+
+export function restoreRecipeInBook(bookId, recipeId, { wasManual = false } = {}) {
+  const book = bookById(bookId);
+  if (!book || !recipeId) return null;
+  const excludedIds = (book.excludedIds || []).filter((id) => id !== recipeId);
+  const recipeIds = wasManual
+    ? [...new Set([...(book.recipeIds || []), recipeId])]
+    : (book.recipeIds || []);
+  upsertBook({ ...book, recipeIds, excludedIds });
+  return bookById(bookId);
+}
+
+export function restoreAllExcludedInBook(bookId) {
+  const book = bookById(bookId);
+  if (!book) return null;
+  upsertBook({ ...book, excludedIds: [] });
+  return bookById(bookId);
+}
+
 export function recipesForBook(book, allRecipes = []) {
   if (!book) return [];
   const byId = new Map(allRecipes.map((r) => [r.id, r]));
+  const excluded = new Set(book.excludedIds || []);
   const out = [];
   const seen = new Set();
   if (book.mode === 'auto' && (book.category || book.cuisine)) {
     for (const r of allRecipes) {
+      if (excluded.has(r.id)) continue;
       const ok = book.cuisine ? classifyCuisine(r).includes(book.cuisine) : classifyRecipe(r).includes(book.category);
       if (ok) {
         out.push(r);
@@ -95,7 +128,7 @@ export function recipesForBook(book, allRecipes = []) {
     }
   }
   for (const rid of book.recipeIds || []) {
-    if (!seen.has(rid) && byId.has(rid)) {
+    if (!excluded.has(rid) && !seen.has(rid) && byId.has(rid)) {
       out.push(byId.get(rid));
       seen.add(rid);
     }

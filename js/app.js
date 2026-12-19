@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.10.0';
+export const APP_VERSION = '0.11.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -328,6 +328,14 @@ const bookTopic = (book) => {
   return null;
 };
 
+function hasBookPhotos(list) {
+  return list.some((r) => !!imageUrl(r));
+}
+
+function showBookPhoto(book, list) {
+  return book?.coverStyle !== 'art' && hasBookPhotos(list);
+}
+
 function bookCollageHtml(list) {
   const imgs = list.map((r) => imageUrl(r)).filter(Boolean).slice(0, 4);
   if (!imgs.length) return `<span class="bc-art">${icon.pot}</span>`;
@@ -340,10 +348,11 @@ function pulledBookPreviewHtml(book, list) {
   const topic = bookTopic(book);
   const title = Books.displayTitle(book);
   const sub = Books.displaySubtitle(book) || (topic ? t('book_auto_sub', { topic: topic.label }) : t('book_manual_sub'));
+  const pure = !showBookPhoto(book, list);
   return `<div class="book-pull-preview" style="--b-bg:${tTheme.bg};--b-dark:${tTheme.dark};--b-ink:${tTheme.ink};--b-trim:${tTheme.trim}">
-    <a class="bpp-cover" href="#/buch/${esc(book.id)}" aria-label="${esc(title)}">
+    <a class="bpp-cover${pure ? ' is-pure' : ''}" data-theme="${esc(tTheme.id)}" href="#/buch/${esc(book.id)}" aria-label="${esc(title)}">
       <span class="bc-spine"></span>
-      <span class="bpp-media">${bookCollageHtml(list)}</span>
+      ${pure ? '<span class="bpp-emblem" aria-hidden="true"></span>' : `<span class="bpp-media">${bookCollageHtml(list)}</span>`}
     </a>
     <div class="bpp-info">
       ${topic ? `<span class="bpp-tag">${esc(topic.label)}</span>` : ''}
@@ -353,6 +362,7 @@ function pulledBookPreviewHtml(book, list) {
         <a class="btn primary sm" href="#/buch/${esc(book.id)}">${icon.bookOpen}${esc(t('book_open'))}</a>
         <button class="icon-btn" type="button" data-act="book-share" data-id="${esc(book.id)}" aria-label="${esc(t('book_share_btn'))}">${icon.share}</button>
         <button class="icon-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
+        <button class="icon-btn danger" type="button" data-act="book-delete" data-id="${esc(book.id)}" aria-label="${esc(t('book_delete'))}">${icon.trash}</button>
         <button class="icon-btn" type="button" data-act="spine-close" aria-label="${esc(t('btn_close'))}">${icon.close}</button>
       </div>
     </div>
@@ -363,13 +373,14 @@ function spineHtml(book, list, idx) {
   const th = Books.themeById(book.theme);
   const pulled = pulledBookId === book.id;
   const title = Books.displayTitle(book);
-  const w = Math.max(44, Math.min(54, 42 + list.length * 2));
-  const h = 166 + ((idx * 17) % 24);
-  return `<button class="book-spine${pulled ? ' pulled' : ''}" type="button" data-act="spine-tap" data-id="${esc(book.id)}"
+  const w = Math.max(46, Math.min(58, 44 + list.length * 2));
+  const h = 168 + ((idx * 19) % 28);
+  return `<button class="book-spine${pulled ? ' pulled' : ''}" type="button" data-act="spine-tap" data-id="${esc(book.id)}" data-theme="${esc(th.id)}"
     style="--b-bg:${th.bg};--b-dark:${th.dark};--b-ink:${th.ink};--b-trim:${th.trim};--b-w:${w}px;--b-h:${h}px"
     aria-pressed="${pulled}" title="${esc(title)}">
     <span class="sp-top"></span>
     <span class="sp-band"></span>
+    <span class="sp-crest" aria-hidden="true"></span>
     <span class="sp-title">${esc(title)}</span>
     <span class="sp-meta">${list.length}</span>
     <span class="sp-band"></span>
@@ -380,10 +391,11 @@ function coverCardHtml(book, list) {
   const th = Books.themeById(book.theme);
   const topic = bookTopic(book);
   const title = Books.displayTitle(book);
+  const pure = !showBookPhoto(book, list);
   return `<div class="book-cover-wrap">
-    <a class="book-cover-card" href="#/buch/${esc(book.id)}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-ink:${th.ink};--b-trim:${th.trim}">
+    <a class="book-cover-card${pure ? ' is-pure' : ''}" data-theme="${esc(th.id)}" href="#/buch/${esc(book.id)}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-ink:${th.ink};--b-trim:${th.trim}">
       <span class="bc-spine"></span>
-      <span class="bc-photo">${bookCollageHtml(list)}</span>
+      ${pure ? '<span class="bc-spacer" aria-hidden="true"></span>' : `<span class="bc-photo">${bookCollageHtml(list)}</span>`}
       <span class="bc-plate">
         ${topic ? `<small>${esc(topic.label)}</small>` : ''}
         <b>${esc(title)}</b>
@@ -498,10 +510,13 @@ function viewBook(id) {
 
   let pageHtml = '';
   if (st.page === 0 || !list.length) {
+    const pure = !showBookPhoto(book, rawList);
     pageHtml = `<div class="book-page is-cover ${st.anim}" style="--b-bg:${theme.bg};--b-dark:${theme.dark};--b-ink:${theme.ink};--b-trim:${theme.trim}">
-      <div class="book-cover-hero">
+      <div class="book-cover-hero${pure ? ' is-pure' : ''}" data-theme="${esc(theme.id)}">
         <span class="bc-spine"></span>
-        <div class="bch-photo">${bookCollageHtml(rawList)}</div>
+        ${pure
+          ? `<div class="bch-photo is-art-preview" data-theme="${esc(theme.id)}" aria-hidden="true"><span class="bc-spine"></span></div>`
+          : `<div class="bch-photo">${bookCollageHtml(rawList)}</div>`}
         <div class="bch-title">
           ${topic ? `<span class="bch-eyebrow">${esc(topic.label)}</span>` : ''}
           <h1>${esc(Books.displayTitle(book))}</h1>
@@ -513,12 +528,15 @@ function viewBook(id) {
         <div class="toc-list">${list.map((r, idx) => {
           const im = imageUrl(r);
           const rc = Catalog.categoryById(Catalog.primaryCategory(r)) || Catalog.cuisineById(Catalog.primaryCuisine(r));
-          return `<button class="toc-row" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="${idx + 1}">
-            <span class="toc-num">${idx + 1}.</span>
-            <span class="toc-thumb">${im ? `<img src="${esc(im)}" alt="">` : icon.pot}</span>
-            <span class="toc-txt"><b>${esc(r.title)}</b><span>${esc([rc?.label, r.totalMinutes ? fmtMin(r.totalMinutes) : ''].filter(Boolean).join(' · ') || t('recipe_fallback'))}</span></span>
-            <span class="toc-arrow">${icon.next}</span>
-          </button>`;
+          return `<div class="toc-item">
+            <button class="toc-row" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="${idx + 1}">
+              <span class="toc-num">${idx + 1}.</span>
+              <span class="toc-thumb">${im ? `<img src="${esc(im)}" alt="">` : icon.pot}</span>
+              <span class="toc-txt"><b>${esc(r.title)}</b><span>${esc([rc?.label, r.totalMinutes ? fmtMin(r.totalMinutes) : ''].filter(Boolean).join(' · ') || t('recipe_fallback'))}</span></span>
+              <span class="toc-arrow">${icon.next}</span>
+            </button>
+            <button class="toc-del" type="button" data-act="book-remove-recipe" data-id="${esc(book.id)}" data-rid="${esc(r.id)}" aria-label="${esc(t('book_page_remove'))}" title="${esc(t('book_page_remove'))}">${icon.trash}</button>
+          </div>`;
         }).join('')}</div>
         <button class="btn primary block" type="button" data-act="book-go" data-id="${esc(book.id)}" data-p="1">${icon.bookOpen}${esc(t('book_first_open'))}</button>
       </div>` : `<div class="empty"><p>${esc(rawList.length ? t('book_no_match') : t('book_empty'))}</p>
@@ -542,6 +560,7 @@ function viewBook(id) {
       ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
       ${stepList.length ? `<div class="bp-sec"><h3>${esc(t('sec_steps'))}</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(s.text)}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">${esc(t('book_more_steps', { n: r.steps.length - stepList.length }))}</li>` : ''}</ol></div>` : ''}
       <a class="btn primary block" href="#/r/${esc(r.id)}">${esc(t('book_open_cook'))}</a>
+      <button class="link-btn danger block" type="button" data-act="book-remove-recipe" data-id="${esc(book.id)}" data-rid="${esc(r.id)}">${icon.trash}${esc(t('book_page_remove'))}</button>
     </div>`;
   }
   st.anim = '';
@@ -553,6 +572,7 @@ function viewBook(id) {
       <span class="book-topbar-actions">
         <button class="glass-btn" type="button" data-act="book-share" data-id="${esc(book.id)}" aria-label="${esc(t('book_share_btn'))}">${icon.share}</button>
         <button class="glass-btn" type="button" data-act="book-edit" data-id="${esc(book.id)}" aria-label="${esc(t('book_edit_title'))}">${icon.edit}</button>
+        <button class="glass-btn danger" type="button" data-act="book-delete" data-id="${esc(book.id)}" aria-label="${esc(t('book_delete'))}">${icon.trash}</button>
       </span>
     </div>
     ${controls}
@@ -790,6 +810,7 @@ async function runImportPackage(token, pkg) {
       subtitle: bookSub,
       customTitle: !isAutoBook,
       theme: pkg.book.theme,
+      coverStyle: pkg.book.coverStyle === 'art' ? 'art' : 'framed',
       mode: isAutoBook ? 'auto' : 'manual',
       category: isAutoBook ? pkg.book.category : '',
       cuisine: isAutoBook ? pkg.book.cuisine : '',
@@ -1772,7 +1793,7 @@ function openAutoBooksSheet() {
     const th = Books.themeById(s.theme);
     return `<label class="pick-row${s.exists ? ' is-done' : ''}">
       <input type="checkbox" name="key" value="${esc(s.key)}" ${s.exists ? 'disabled' : 'checked'}>
-      <span class="pick-dot" style="background:${th.bg}"></span>
+      <span class="pick-book" data-theme="${esc(th.id)}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-trim:${th.trim}"></span>
       <span class="pick-txt"><b>${esc(s.title)}</b><span>${esc(pl(s.count, 'recipe'))}${s.exists ? ` · ${esc(t('auto_books_exists'))}` : ''}</span></span>
     </label>`;
   };
@@ -1805,12 +1826,23 @@ function openBookFormSheet(existing = null) {
   const cat = existing?.category || Catalog.CATEGORIES[0].id;
   const cui = existing?.cuisine || Catalog.CUISINES[0].id;
   let themeId = existing?.theme || Books.BOOK_THEMES[0].id;
+  let coverStyle = existing?.coverStyle === 'art' ? 'art' : 'framed';
   const chosenIds = new Set(existing?.recipeIds || []);
+  const excludedCount = (existing?.excludedIds || []).length;
   openSheet(`<h2 class="sheet-title">${esc(existing ? t('book_edit_title') : t('book_new_title'))}</h2>
     <label class="field"><span>${esc(t('book_field_title'))}</span><input name="title" value="${esc(existing ? Books.displayTitle(existing) : '')}" placeholder="${esc(t('book_field_title_ph'))}" required></label>
     <label class="field"><span>${esc(t('book_field_sub'))}</span><input name="subtitle" value="${esc(existing ? Books.displaySubtitle(existing) : '')}" placeholder="${esc(t('book_field_sub_ph'))}"></label>
     <div class="field"><span>${esc(t('book_field_color'))}</span>
-      <div class="swatch-row">${Books.BOOK_THEMES.map((th) => `<button class="swatch" type="button" data-sw="${th.id}" style="background:${th.bg}" aria-pressed="${th.id === themeId}" aria-label="${esc(th.label)}"></button>`).join('')}</div>
+      <div class="design-grid">${Books.BOOK_THEMES.map((th) => `<button class="design-opt" type="button" data-sw="${th.id}" data-theme="${th.id}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-trim:${th.trim}" aria-pressed="${th.id === themeId}">
+        <span class="design-thumb"><span class="design-spine"></span></span>
+        <span class="design-name">${esc(I18n.themeLabel(th.id))}</span>
+      </button>`).join('')}</div>
+    </div>
+    <div class="field"><span>${esc(t('book_field_cover_style'))}</span>
+      <div class="seg full">
+        <button type="button" data-cstyle="framed" aria-pressed="${coverStyle === 'framed'}">${esc(t('book_cover_framed'))}</button>
+        <button type="button" data-cstyle="art" aria-pressed="${coverStyle === 'art'}">${esc(t('book_cover_art'))}</button>
+      </div>
     </div>
     <div class="field"><span>${esc(t('book_field_mode'))}</span>
       <div class="seg tri">
@@ -1825,6 +1857,7 @@ function openBookFormSheet(existing = null) {
     <div data-bcui ${bmode === 'cuisine' ? '' : 'hidden'}>
       <label class="field"><span>${esc(t('book_field_cuisine'))}</span><select name="cuisine">${Catalog.CUISINES.map((c) => `<option value="${c.id}" ${c.id === cui ? 'selected' : ''}>${esc(I18n.cuiLabel(c.id))}</option>`).join('')}</select></label>
     </div>
+    ${excludedCount ? `<button class="btn outline sm block" type="button" data-brestore style="margin-bottom:12px">${esc(t('book_restore_excluded', { n: excludedCount }))}</button>` : ''}
     <div data-bmanual ${bmode === 'manual' ? '' : 'hidden'}>
       <p class="sheet-sub" style="margin-bottom:8px">${esc(t('book_pick_recipes'))}</p>
       <div class="pick-list compact">
@@ -1838,13 +1871,18 @@ function openBookFormSheet(existing = null) {
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
       <button class="btn primary" type="submit">${esc(t('btn_save'))}</button>
     </div>
-    ${existing ? `<button class="link-btn danger block" type="button" data-bdel>${esc(t('book_delete'))}</button>` : ''}`, (f) => {
+    ${existing ? `<button class="link-btn danger block" type="button" data-bdel style="margin-top:12px">${icon.trash}${esc(t('book_delete'))}</button>` : ''}`, (f) => {
     f.title.focus();
     f.addEventListener('click', (e) => {
       const sw = e.target.closest('[data-sw]');
       if (sw) {
         themeId = sw.dataset.sw;
         f.querySelectorAll('[data-sw]').forEach((b) => b.setAttribute('aria-pressed', String(b === sw)));
+      }
+      const cs = e.target.closest('[data-cstyle]');
+      if (cs) {
+        coverStyle = cs.dataset.cstyle;
+        f.querySelectorAll('[data-cstyle]').forEach((b) => b.setAttribute('aria-pressed', String(b === cs)));
       }
       const bm = e.target.closest('[data-bmode]');
       if (bm) {
@@ -1855,14 +1893,14 @@ function openBookFormSheet(existing = null) {
         f.querySelector('[data-bmanual]').hidden = bmode !== 'manual';
       }
     });
+    f.querySelector('[data-brestore]')?.addEventListener('click', (ev) => {
+      Books.restoreAllExcludedInBook(existing.id);
+      ev.currentTarget.remove();
+      toast(t('book_restored_toast'));
+      render();
+    });
     f.querySelector('[data-bdel]')?.addEventListener('click', () => {
-      if (!confirm(t('book_delete_confirm', { title: existing.title }))) return;
-      Books.deleteBook(existing.id);
-      if (pulledBookId === existing.id) pulledBookId = '';
-      closeSheet();
-      if (route().page === 'buch') location.hash = '#/regal';
-      else render();
-      toast(t('book_deleted_toast'));
+      confirmDeleteBook(existing, { closeSheetFirst: true });
     });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1873,16 +1911,20 @@ function openBookFormSheet(existing = null) {
       const subtitle = f.subtitle.value.trim();
       const keptAutoTitle = existing && bmode !== 'manual' && !existing.customTitle && title === Books.displayTitle(existing);
       const textChanged = !existing || title !== Books.displayTitle(existing) || subtitle !== Books.displaySubtitle(existing);
+      const freshExisting = existing ? Books.bookById(existing.id) : null;
+      const keptExcluded = (freshExisting?.excludedIds || []).filter((id) => bmode === 'manual' ? !rids.includes(id) : true);
       Books.upsertBook({
         id: savedId,
         title,
         subtitle,
         customTitle: bmode === 'manual' ? true : !keptAutoTitle,
         theme: themeId,
+        coverStyle,
         mode: bmode === 'manual' ? 'manual' : 'auto',
         category: bmode === 'cat' ? f.category.value : '',
         cuisine: bmode === 'cuisine' ? f.cuisine.value : '',
         recipeIds: rids,
+        excludedIds: keptExcluded,
         createdAt: existing?.createdAt,
         textLang: bmode === 'manual' || !keptAutoTitle ? (textChanged ? I18n.getLang() : (existing?.textLang || I18n.getLang())) : undefined,
         i18n: bmode === 'manual' || !keptAutoTitle ? (textChanged ? undefined : existing?.i18n) : undefined,
@@ -1892,6 +1934,18 @@ function openBookFormSheet(existing = null) {
       render();
     });
   });
+}
+
+function confirmDeleteBook(book, { closeSheetFirst = false } = {}) {
+  if (!book) return;
+  if (!confirm(t('book_delete_confirm', { title: Books.displayTitle(book) }))) return;
+  Books.deleteBook(book.id);
+  if (pulledBookId === book.id) pulledBookId = '';
+  bookState.delete(book.id);
+  if (closeSheetFirst) closeSheet();
+  if (route().page === 'buch') location.hash = '#/regal';
+  else render();
+  toast(t('book_deleted_toast'));
 }
 
 // ---------- Nach dem Zeichnen
@@ -2052,6 +2106,33 @@ document.addEventListener('click', async (e) => {
     case 'book-edit': {
       const b = Books.bookById(el.dataset.id || arg);
       if (b) openBookFormSheet(b);
+      break;
+    }
+    case 'book-delete': {
+      const b = Books.bookById(el.dataset.id || arg);
+      if (b) confirmDeleteBook(b);
+      break;
+    }
+    case 'book-remove-recipe': {
+      const bid = el.dataset.id || arg;
+      const rid = el.dataset.rid;
+      const b = Books.bookById(bid);
+      const r = byId(rid);
+      if (!b || !rid) break;
+      const wasManual = (b.recipeIds || []).includes(rid);
+      const prevSt = getBookState(bid);
+      Books.removeRecipeFromBook(bid, rid);
+      const updated = Books.bookById(bid);
+      const remaining = updated ? Books.recipesForBook(updated, recipes).length : 0;
+      if (prevSt.page > remaining) prevSt.page = remaining;
+      render();
+      toast(t('book_page_removed_toast', { title: r?.title || t('recipe_fallback') }), {
+        label: t('btn_undo'),
+        run: () => {
+          Books.restoreRecipeInBook(bid, rid, { wasManual });
+          render();
+        },
+      }, 6000);
       break;
     }
     case 'book-share': {
