@@ -176,7 +176,7 @@ async function onFriend(id, connected) {
     await commit(['set', accRef(me().id, 'friends', id), await friendDoc(me(), now)]);
   } else if (!connected && !f.pending) {
     // Die andere Seite hat die Freundschaft beendet
-    update((s) => { const x = s.friends.find((y) => y.id === id); x.lost = true; s.inbox = s.inbox.filter((p) => p.fromId !== id); });
+    update((s) => { const x = s.friends.find((y) => y.id === id); x.lost = true; s.inbox = s.inbox.filter((p) => p.fromId !== id); s.sent = s.sent.filter((p) => p.friendId !== id); });
     await commit(['delete', accRef(me().id, 'friends', id)]);
     watchFriends();
     emit();
@@ -234,11 +234,8 @@ async function onInbox(snap) {
 export async function refresh() {
   await connect();
   const acc = me();
-  try { await read(accRef(acc.id)); } catch (ex) {
-    if (!denied(ex)) throw ex;
-    disconnect();
-    await connect(); // meldet, dass das Konto umgezogen ist
-  }
+  const alive = await read(accRef(acc.id)).then((x) => x.exists(), (ex) => { if (denied(ex)) return false; throw ex; });
+  if (!alive) { disconnect(); await connect(); } // Konto umgezogen oder aus einer Sicherung geladen
   for (const u of load().uploads) {
     if (active.has(u.id)) continue;
     await removeSent(u).catch(() => {});
