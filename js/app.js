@@ -8,10 +8,9 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.11.2';
+export const APP_VERSION = '0.11.3';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
-const videoInput = document.getElementById('video-input');
 const ownInput = document.getElementById('own-input');
 const shareInput = document.getElementById('share-input');
 const importInput = document.getElementById('import-input');
@@ -299,7 +298,6 @@ function viewHome() {
         <div class="btn-col">
           <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}${esc(t('btn_photo'))}</button>
           <button class="btn outline block" type="button" data-act="add-link">${icon.link}${esc(t('btn_link'))}</button>
-          <button class="btn outline block" type="button" data-act="add-video">${icon.video}${esc(t('btn_video'))}</button>
           <button class="btn outline block" type="button" data-act="add-shared">${icon.download}${esc(t('btn_shared'))}</button>
           <button class="link-btn" type="button" data-act="add-text">${icon.text}${esc(t('btn_text'))}</button>
         </div>
@@ -1195,15 +1193,7 @@ function viewNew() {
         <button class="link-btn" type="button" data-act="job-abort">${esc(t('job_abort'))}</button>
       </div>`;
   }
-  const videoTip = j.kind === 'link' ? `<div class="tiktok-tip">
-      ${icon.video}
-      <div>
-        <b>${esc(t('tiktok_tip_title'))}</b>
-        <p>${esc(t('tiktok_tip_desc'))}</p>
-        <button class="btn primary block sm" type="button" data-act="add-video">${icon.video}${esc(t('tiktok_tip_btn'))}</button>
-      </div>
-    </div>` : '';
-  const linkHelp = j.kind === 'link' ? `${videoTip}<form class="paste" data-form="paste">
+  const linkHelp = j.kind === 'link' ? `<form class="paste" data-form="paste">
       <p>${esc(t('paste_hint'))}</p>
       <textarea name="t" rows="6" placeholder="${esc(t('paste_ph'))}"></textarea>
       <button class="btn outline block" type="submit">${icon.sparkle}${esc(t('paste_btn'))}</button></form>` : '';
@@ -1212,7 +1202,6 @@ function viewNew() {
     <div class="btn-col">
       <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">${esc(t('new_retry'))}</button>
       ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}${esc(t('new_photo_again'))}</button>` : ''}
-      ${j.kind === 'video' ? `<button class="btn outline block" type="button" data-act="add-video">${icon.video}${esc(t('new_video_again'))}</button>` : ''}
     </div>`;
 }
 
@@ -1603,7 +1592,6 @@ function openAddSheet() {
   openSheet(`<h2 class="sheet-title">${esc(t('new_title'))}</h2>
     <div class="btn-col">
       <button class="btn primary block" type="button" data-pick="photo">${icon.camera}${esc(t('btn_photo'))}</button>
-      <button class="btn outline block" type="button" data-pick="video">${icon.video}${esc(t('btn_video'))}</button>
       <button class="btn outline block" type="button" data-pick="link">${icon.link}${esc(t('btn_link'))}</button>
       <button class="btn outline block" type="button" data-pick="shared">${icon.download}${esc(t('btn_shared'))}</button>
       <button class="btn outline block" type="button" data-pick="text">${icon.text}${esc(t('btn_text'))}</button>
@@ -1611,7 +1599,7 @@ function openAddSheet() {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
     closeSheet();
-    ({ photo: pickPhotos, video: pickVideo, link: openLinkSheet, shared: () => shareInput.click(), text: openTextSheet })[b.dataset.pick]();
+    ({ photo: pickPhotos, link: openLinkSheet, shared: () => shareInput.click(), text: openTextSheet })[b.dataset.pick]();
   }));
 }
 function openShareRecipeSheet(r) {
@@ -1632,22 +1620,10 @@ function pickPhotos() {
   if (!AI.hasKey()) { openKeySheet(pickPhotos); return; }
   photoInput.click();
 }
-function pickVideo() {
-  if (!AI.hasKey()) { openKeySheet(pickVideo); return; }
-  videoInput.click();
-}
 function openLinkSheet() {
   openSheet(`<h2 class="sheet-title">${esc(t('link_sheet_title'))}</h2>
     <p class="sheet-sub">${esc(t('link_sheet_sub'))}</p>
     <label class="field"><span>${esc(t('link_field'))}</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
-    <div class="tiktok-tip compact">
-      ${icon.video}
-      <div>
-        <b>${esc(t('link_tip_title'))}</b>
-        <p>${esc(t('link_tip_desc'))}</p>
-        <button class="link-btn sm" type="button" data-pick-video>${icon.video}${esc(t('link_tip_btn'))}</button>
-      </div>
-    </div>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
     navigator.clipboard?.readText?.().then((txt) => {
       if (/https?:\/\/\S+/.test(txt || '') && !f.u.value) {
@@ -1660,7 +1636,6 @@ function openLinkSheet() {
         if (AI.extractLinkInput(f.u.value).url) f.u.blur();
       }, 0);
     });
-    f.querySelector('[data-pick-video]')?.addEventListener('click', () => { closeSheet(); pickVideo(); });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       const parsed = AI.extractLinkInput(f.u.value);
@@ -2233,7 +2208,6 @@ document.addEventListener('click', async (e) => {
     }
     case 'book-flip': flipBook(el.dataset.id, Number(el.dataset.d) || 0); break;
     case 'add-photo': pickPhotos(); break;
-    case 'add-video': pickVideo(); break;
     case 'add-link': openLinkSheet(); break;
     case 'add-shared': shareInput.click(); break;
     case 'add-text': openTextSheet(); break;
@@ -2428,11 +2402,6 @@ photoInput.addEventListener('change', () => {
   const files = [...(photoInput.files || [])].slice(0, 4);
   photoInput.value = '';
   if (files.length) startJob('photo', { files });
-});
-videoInput.addEventListener('change', () => {
-  const file = videoInput.files?.[0];
-  videoInput.value = '';
-  if (file) startJob('video', { file, link: job?.kind === 'link' ? job.link : '' });
 });
 ownInput.addEventListener('change', async () => {
   const file = ownInput.files?.[0];

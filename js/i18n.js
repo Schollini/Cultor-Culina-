@@ -36,7 +36,7 @@ const STRINGS = {
 
     home_title: 'Rezepte',
     home_empty_sub: 'Dein digitales Kochbuch.',
-    home_empty_desc: 'Fotografier ein Rezept aus deinem Kochbuch, wähl ein TikTok-Video oder füg einen Link ein. Die App macht daraus ein fertiges Rezept zum Nachkochen.',
+    home_empty_desc: 'Fotografier ein Rezept aus deinem Kochbuch oder füg einen Video- oder Rezept-Link ein. Die App macht daraus ein fertiges Rezept zum Nachkochen.',
     home_count_sub: '{count} in deinem Kochbuch',
     search_ph: 'Rezept, Dessert oder Zutat suchen',
     search_sr: 'Rezepte durchsuchen',
@@ -350,7 +350,7 @@ const STRINGS = {
 
     home_title: 'Recipes',
     home_empty_sub: 'Your digital cookbook.',
-    home_empty_desc: 'Photograph a cookbook page, pick a TikTok video, or paste a link. The app turns it into a clean recipe ready to cook.',
+    home_empty_desc: 'Photograph a cookbook page or paste a video or recipe link. The app turns it into a clean recipe ready to cook.',
     home_count_sub: '{count} in your cookbook',
     search_ph: 'Search recipes, desserts, or ingredients',
     search_sr: 'Search recipes',
@@ -664,7 +664,7 @@ const STRINGS = {
 
     home_title: 'Рецепты',
     home_empty_sub: 'Твоя цифровая книга рецептов.',
-    home_empty_desc: 'Сфотографируй страницу книги, выбери видео из TikTok или вставь ссылку. Приложение превратит это в удобный рецепт.',
+    home_empty_desc: 'Сфотографируй страницу книги или вставь ссылку на видео или сайт. Приложение превратит это в удобный рецепт.',
     home_count_sub: '{count} в твоей книге',
     search_ph: 'Поиск рецепта, десерта или ингредиента',
     search_sr: 'Поиск рецептов',
