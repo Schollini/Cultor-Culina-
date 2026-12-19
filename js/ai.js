@@ -352,8 +352,9 @@ const RECIPE_SCHEMA = {
       required: ['page', 'box'],
     },
     problem: { type: 'string', description: 'Was nicht lesbar war oder fehlt, sonst leer' },
+    imageQuery: { type: 'array', items: { type: 'string' }, description: '2 bis 3 kurze ENGLISCHE Suchbegriffe für ein Foto dieses Gerichts, vom genauen zum allgemeinen, z. B. ["salmon rice bowl avocado", "salmon poke bowl", "rice bowl"]' },
   },
-  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'categories', 'cuisine', 'language', 'dishPhoto', 'problem'],
+  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'categories', 'cuisine', 'language', 'dishPhoto', 'problem', 'imageQuery'],
 };
 
 const LANG_RULE = {
@@ -428,6 +429,7 @@ function normRecipe(r) {
     language: str(r?.language).toLowerCase().slice(0, 2),
     dishPhoto: dp && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number) } : null,
     problem: str(r?.problem),
+    imageQuery: (Array.isArray(r?.imageQuery) ? r.imageQuery : []).map(str).filter(Boolean).slice(0, 3),
   };
 }
 
@@ -883,19 +885,15 @@ const FRAME_SCHEMA = {
           dishComplete: { type: 'boolean', description: 'Ist das Gericht vollständig im Ausschnitt, an keiner Seite angeschnitten?' },
           textInBox: { type: 'boolean', description: 'Ist im Ausschnitt eingeblendete Schrift, Untertitel, Logo oder Sticker zu sehen, auch nur teilweise?' },
           personInBox: { type: 'boolean', description: 'Ist im Ausschnitt ein Gesicht, Mund, Kinn, Bart, Kopf oder Oberkörper zu sehen?' },
+          eating: { type: 'boolean', description: 'Beißt oder isst auf dem GANZEN Bild gerade jemand, oder ist Essen am Mund?' },
           score: { type: 'integer', description: '1–10: wie schön, scharf und appetitlich das Gericht im Ausschnitt aussieht' },
         },
-        required: ['index', 'finishedDish', 'box', 'dishComplete', 'textInBox', 'personInBox', 'score'],
+        required: ['index', 'finishedDish', 'box', 'dishComplete', 'textInBox', 'personInBox', 'eating', 'score'],
       },
     },
   },
   required: ['images'],
 };
-// Wählt das beste Bild (siehe evaluateDishFrames)
-export async function pickDishImage(blobs, title, opts = {}) {
-  const ok = await evaluateDishFrames(blobs, title, opts);
-  return ok.length ? { index: ok[0].index, box: ok[0].box, textInBox: !!ok[0].textInBox } : { index: -1, box: null };
-}
 // Bewertet bis zu 6 Bilder und gibt alle brauchbaren Ausschnitte zurück (ohne Person), bestes zuerst
 export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000 } = {}) {
   const list = (blobs || []).filter(Boolean).slice(0, 6);
@@ -928,7 +926,7 @@ export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000 } = {
     // dann die schönere Bewertung, dann der größere Ausschnitt
     const ok = (Array.isArray(d.images) ? d.images : [])
       .map((x) => ({ ...x, box: Array.isArray(x?.box) ? x.box.map(Number) : [] }))
-      .filter((x) => Number.isInteger(x.index) && x.index >= 0 && x.index < list.length && !x.personInBox
+      .filter((x) => Number.isInteger(x.index) && x.index >= 0 && x.index < list.length && !x.personInBox && !x.eating
         && x.box.length === 4 && x.box.every(Number.isFinite) && (x.box[2] - x.box[0]) >= 250 && (x.box[3] - x.box[1]) >= 250)
       .sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
         || (Number(b.dishComplete) - Number(a.dishComplete))
@@ -947,39 +945,95 @@ export function youTubeFrameUrls(id) {
   return ['oardefault', 'oar1', 'oar2', 'oar3', 'maxresdefault', 'maxres1', 'maxres2', 'maxres3', 'sddefault', 'hqdefault'].map((n) => `${base}${n}.jpg`);
 }
 
-// Freies Foto des Gerichts aus Wikipedia (Wikimedia Commons), als Ersatz ohne Personen
-export async function wikiDishImage(titles) {
-  const tried = new Set();
-  for (const raw of titles) {
-    const title = String(raw || '').replace(/\(.*?\)/g, '').trim();
-    for (const lang of ['de', 'en']) {
-      const key = `${lang}:${title.toLowerCase()}`;
-      if (!title || tried.has(key)) continue;
-      tried.add(key);
-      try {
-        const api = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=2400&titles=${encodeURIComponent(title)}`;
-        const res = await fetch(api);
-        if (!res.ok) continue;
-        const page = Object.values((await res.json())?.query?.pages || {})[0];
-        const thumb = page?.thumbnail?.source;
-        const file = page?.pageimage || '';
-        if (!thumb || /\.(svg|png|gif)$/i.test(file)) continue;
-        const img = await fetch(thumb);
-        if (!img.ok) continue;
-        const blob = await img.blob();
-        if (!blob.type.startsWith('image/')) continue;
-        return {
-          blob,
-          credit: {
-            source: 'Wikimedia Commons',
-            article: page.title,
-            url: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file)}`,
-          },
-        };
-      } catch { /* nächster Versuch */ }
-    }
+// ---------- Zweite Prüfung: Ist auf den fertigen Ausschnitten wirklich niemand zu sehen?
+// Nur ein klares „nein“ zählt. Fehlt die Antwort, gilt das Bild als nicht frei.
+export async function verifyNoPeople(blobs, { timeoutMs = 30000 } = {}) {
+  const list = (blobs || []).slice(0, 8);
+  if (!list.length) return [];
+  const answer = await askAboutImages(list, [
+    'Prüfe jedes Bild streng. people = true, sobald IRGENDWO auch nur teilweise ein Gesicht, Auge, Nase, Mund, Lippen, Zähne, Kinn, Bart, Haare, Kopf, Hals oder Oberkörper eines Menschen zu sehen ist, auch unscharf, klein oder am Rand, oder wenn gerade jemand abbeißt. Nur Hände oder Finger allein sind erlaubt. Im Zweifel people = true.',
+  ].join('\n'), { people: { type: 'boolean' } }, timeoutMs);
+  return list.map((_, i) => answer.find((x) => x.index === i)?.people === false);
+}
+
+// Sucht unter freien Fotos die, die dem Gericht am nächsten kommen. Gibt die Nummern zurück, bestes zuerst.
+export async function rankDishPhotos(blobs, recipe, { timeoutMs = 30000 } = {}) {
+  const list = (blobs || []).slice(0, 8);
+  if (!list.length) return [];
+  const answer = await askAboutImages(list, [
+    `Gesucht ist ein Foto, das so aussieht wie das Gericht „${recipe.title}“. Zutaten: ${(recipe.ingredients || []).slice(0, 10).map((i) => i.name).join(', ')}.`,
+    'match: 0–10, wie nah das Bild diesem Gericht kommt (gleiche Art, gleiche Hauptzutaten, gleiche Form). dish = true nur bei einem echten Foto von fertigem Essen (keine Zeichnung, Verpackung, Schrift oder Speisekarte). people = true, wenn irgendein Teil eines Menschen außer Händen zu sehen ist.',
+  ].join('\n'), { match: { type: 'integer' }, dish: { type: 'boolean' }, people: { type: 'boolean' } }, timeoutMs);
+  return answer
+    .filter((x) => x.index >= 0 && x.index < list.length && x.dish && x.people === false && x.match >= 5)
+    .sort((a, b) => b.match - a.match)
+    .map((x) => x.index);
+}
+
+async function askAboutImages(blobs, prompt, fields, timeoutMs) {
+  const parts = [];
+  for (let i = 0; i < blobs.length; i += 1) {
+    parts.push({ text: `Bild ${i}:` });
+    parts.push({ inline_data: { mime_type: blobs[i].type || 'image/jpeg', data: await blobToBase64(blobs[i]) } });
   }
-  return null;
+  parts.push({ text: `${prompt}\nBewerte JEDES Bild einzeln (index 0 bis ${blobs.length - 1}).` });
+  const schema = { type: 'object', properties: { images: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, ...fields }, required: ['index', ...Object.keys(fields)] } } }, required: ['images'] };
+  const limit = timeLimit(timeoutMs);
+  const run = async (model, sig) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0 };
+    const tc = thinkingConfigFor(model, 'LOW');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
+  };
+  try {
+    const { data } = await withFallback(run, limit.signal);
+    return Array.isArray(data?.images) ? data.images : [];
+  } finally {
+    limit.done();
+  }
+}
+
+// ---------- Ersatzbild aus dem Internet: nur frei nutzbare Fotos (Wikimedia Commons, Openverse)
+const bare = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+async function getJson(url) {
+  const limit = timeLimit(8000);
+  try {
+    const res = await fetch(url, { signal: limit.signal });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  } finally {
+    limit.done();
+  }
+}
+async function searchCommons(q) {
+  const d = await getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=6&gsrsearch=${encodeURIComponent(`${q} filetype:bitmap`)}&prop=imageinfo&iiprop=url%7Cmime%7Cextmetadata&iiurlwidth=1280`);
+  return Object.values(d?.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => p.imageinfo?.[0]).filter((i) => i?.thumburl && /jpe?g|webp/i.test(i.mime)).map((i) => ({
+    preview: i.thumburl,
+    full: i.thumburl,
+    credit: { source: 'Wikimedia Commons', url: i.descriptionurl, author: bare(i.extmetadata?.Artist?.value), license: bare(i.extmetadata?.LicenseShortName?.value), symbol: true },
+  }));
+}
+async function searchOpenverse(q) {
+  const d = await getJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=6&license_type=commercial,modification`);
+  return (d?.results || []).filter((x) => x.thumbnail).map((x) => ({
+    preview: x.thumbnail,
+    full: x.url || x.thumbnail,
+    credit: { source: 'Openverse', url: x.foreign_landing_url || x.url, author: bare(x.creator), license: `CC ${String(x.license || '').toUpperCase()} ${x.license_version || ''}`.trim(), symbol: true },
+  }));
+}
+// Bis zu 8 Kandidaten: erst der genaue Suchbegriff, dann allgemeinere
+export async function searchFreePhotos(queries) {
+  const out = [];
+  const seen = new Set();
+  for (const q of queries.filter(Boolean).slice(0, 3)) {
+    const [a, b] = await Promise.all([searchCommons(q), searchOpenverse(q)]);
+    for (const x of [...a.slice(0, 3), ...b.slice(0, 3)]) {
+      if (!seen.has(x.preview)) { seen.add(x.preview); out.push(x); }
+    }
+    if (out.length >= 6) break;
+  }
+  return out.slice(0, 8);
 }
 
 // Bild vom Gericht von der KI malen lassen. Mit dem kostenlosen Schlüssel geht das oft nicht

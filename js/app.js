@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.13.0';
+export const APP_VERSION = '0.13.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -976,7 +976,7 @@ async function runJob(token) {
           if (c) frames = [c];
         }
         if (!frames.length && yt) frames = await youTubeFrames(yt);
-        return safeDishImage(frames, r.title, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
+        return safeDishImage(frames, r, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
       });
     }
   } catch (ex) {
@@ -1108,12 +1108,13 @@ async function sourceFrames(r) {
   return frames;
 }
 // Aus Video-Bildern nur fertige Ausschnitte vom Gericht machen (ohne Personen): Nur diese werden
-// gezeigt, nie die Rohbilder. Je 5 Bilder bewertet die KI auf einmal.
+// gezeigt, nie die Rohbilder. Jeder fertige Ausschnitt wird ein zweites Mal auf Personen geprüft.
+const twice = (fn) => fn().catch(() => new Promise((ok) => setTimeout(ok, 4000)).then(fn));
 async function dishCrops(frames, title) {
   const batches = [];
   for (let i = 0; i < frames.length; i += 5) batches.push(frames.slice(i, i + 5));
-  const rated = (await Promise.all(batches.map((bt, bi) => AI.evaluateDishFrames(bt, title)
-    .then((list) => list.map((x) => ({ ...x, frame: bt[x.index], key: `${bi}-${x.index}` })))
+  const rated = (await Promise.all(batches.map((bt) => twice(() => AI.evaluateDishFrames(bt, title))
+    .then((list) => list.map((x) => ({ ...x, frame: bt[x.index] })))
     .catch(() => [])))).flat();
   rated.sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
     || (Number(b.dishComplete) - Number(a.dishComplete))
@@ -1121,18 +1122,45 @@ async function dishCrops(frames, title) {
     || ((b.score || 0) - (a.score || 0)));
   const out = [];
   for (const x of rated.slice(0, 8)) {
-    out.push({ blob: await Img.shrink(x.frame, DISH_MAX, await fitBox(x.frame, x.box), DISH_Q), text: !!x.textInBox });
+    out.push({ blob: await Img.shrink(x.frame, DISH_MAX, await fitBox(x.frame, x.box), DISH_Q), text: !!x.textInBox, finished: !!x.finishedDish });
   }
-  return out;
+  // Geprüft wird der Ausschnitt so, wie er gespeichert würde (also nach dem Vergrößern)
+  return withoutPeople(out);
+}
+async function withoutPeople(items) {
+  if (!items.length) return [];
+  try {
+    const small = await Promise.all(items.map((c) => Img.shrink(c.blob, 1024)));
+    const ok = await twice(() => AI.verifyNoPeople(small));
+    return items.filter((_, i) => ok[i]);
+  } catch {
+    return []; // im Zweifel kein Bild
+  }
+}
+// Frei nutzbare Fotos aus dem Internet, die dem Gericht am nächsten kommen
+async function internetPhotos(r, max = 1) {
+  try {
+    const found = await AI.searchFreePhotos(r.imageQuery?.length ? r.imageQuery : [r.title]);
+    const loaded = (await Promise.all(found.map(async (x) => ({ ...x, blob: await fetchBlob(x.preview) })))).filter((x) => x.blob);
+    if (!loaded.length) return [];
+    const small = await Promise.all(loaded.map((x) => Img.shrink(x.blob, 768)));
+    const order = await twice(() => AI.rankDishPhotos(small, r));
+    const best = order.slice(0, max + 1).map((i) => loaded[i]);
+    const checked = (await withoutPeople(best)).slice(0, max);
+    return Promise.all(checked.map(async (x) => ({ blob: await Img.shrink((x.full !== x.preview && await fetchBlob(x.full)) || x.blob, DISH_MAX, null, DISH_Q), credit: x.credit })));
+  } catch {
+    return [];
+  }
 }
 // Auswahl: fertige Ausschnitte zum Antippen, dazu „Mehr Bilder: Video aus der Galerie“
 let pickerUrls = [];
 function openFramePicker(r, crops) {
   pickerUrls.forEach((u) => URL.revokeObjectURL(u));
   pickerUrls = crops.map((c) => URL.createObjectURL(c.blob));
+  const tag = (c) => (c.credit?.symbol ? t('pick_frame_web') : c.text ? t('pick_frame_text') : '');
   openSheet(`<h2 class="sheet-title">${esc(t('pick_frame_title'))}</h2>
     <p class="sheet-sub">${esc(crops.length ? t('pick_frame_sub') : t('pick_frame_empty'))}</p>
-    ${crops.length ? `<div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-crop="${i}" aria-label="${esc(t('pick_frame_n', { n: i + 1 }))}"><img src="${u}" alt="">${crops[i].text ? `<span class="frame-tag">${esc(t('pick_frame_text'))}</span>` : ''}</button>`).join('')}</div>` : ''}
+    ${crops.length ? `<div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-crop="${i}" aria-label="${esc(t('pick_frame_n', { n: i + 1 }))}"><img src="${u}" alt="">${tag(crops[i]) ? `<span class="frame-tag">${esc(tag(crops[i]))}</span>` : ''}</button>`).join('')}</div>` : ''}
     <div class="btn-col">
       <button class="btn ${crops.length ? 'outline' : 'primary'} block" type="button" data-more="video">${icon.video}${esc(t('pick_frame_more'))}</button>
       <p class="muted small center">${esc(t('pick_frame_more_hint'))}</p>
@@ -1145,7 +1173,7 @@ function openFramePicker(r, crops) {
     const c = crops[Number(b.dataset.crop)];
     closeSheet();
     try {
-      await storeDishImage(r, c.blob);
+      await storeDishImage(r, c.blob, c.credit);
       await DB.putRecipe(r);
       toast(t('safe_image_done'));
     } catch (ex) { toast(ex.message, null, 7000); }
@@ -1195,16 +1223,13 @@ async function fitBox(blob, box) {
     return box;
   }
 }
-// Gerichtsbild NUR aus dem Video bzw. Beitrag selbst (nie ein fremdes Foto):
-// Die KI wählt unter den Bildern das schönste mit dem fertigen Gericht und schneidet es ohne
-// Personen zu. Gibt es kein passendes Bild, nur das Foto der verlinkten Rezeptseite des Erstellers.
-async function safeDishImage(frames, title, { siteImage = '', siteUrl = '' } = {}) {
+// Gerichtsbild, nie mit Personen. Reihenfolge: fertiges Gericht aus dem Video bzw. Beitrag, sonst
+// Foto der verlinkten Rezeptseite, sonst das ähnlichste frei nutzbare Foto aus dem Internet.
+async function safeDishImage(frames, r, { siteImage = '', siteUrl = '' } = {}) {
   const list = [].concat(frames || []).filter(Boolean);
   if (list.length) {
-    try {
-      const { index, box } = await AI.pickDishImage(list, title);
-      if (index >= 0 && box) return { blob: await Img.shrink(list[index], DISH_MAX, await fitBox(list[index], box), DISH_Q) };
-    } catch { /* weiter mit der Rezeptseite */ }
+    const best = (await dishCrops(list, r.title)).find((c) => c.finished);
+    if (best) return { blob: best.blob };
   }
   if (siteImage?.length) {
     const urls = [].concat(siteImage).flatMap((u) => [u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|\?))/i, ''), u]);
@@ -1212,10 +1237,11 @@ async function safeDishImage(frames, title, { siteImage = '', siteUrl = '' } = {
     if (b && await imgPx(b) >= 400) {
       let host = '';
       try { host = new URL(siteUrl || [].concat(siteImage)[0]).hostname.replace(/^www\./, ''); } catch { /* leer */ }
-      return { blob: await Img.shrink(b, DISH_MAX, null, DISH_Q), credit: { source: host || 'Rezeptseite', url: siteUrl || [].concat(siteImage)[0] } };
+      const [ok] = await withoutPeople([{ blob: await Img.shrink(b, DISH_MAX, null, DISH_Q) }]);
+      if (ok) return { blob: ok.blob, credit: { source: host || 'Rezeptseite', url: siteUrl || [].concat(siteImage)[0] } };
     }
   }
-  return null;
+  return (await internetPhotos(r))[0] || null;
 }
 
 async function fetchProxiedImage(cdnUrl) {
@@ -1371,6 +1397,9 @@ function viewRecipe(id) {
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
+      ${!img && !imagePending.has(r.id) && ['link', 'video'].includes(src.kind) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_none'))}</span></p>
+      <div class="btn-col"><button class="btn outline block" type="button" data-act="own-photo">${icon.camera}${esc(t('btn_own_photo_add'))}</button>
+      <button class="btn outline block" type="button" data-act="video-image">${icon.video}${esc(t('btn_video_image'))}</button></div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
@@ -1404,7 +1433,7 @@ function viewRecipe(id) {
         <h2>${esc(t('sec_source'))}</h2>
         ${src.url ? `<a class="src-link" href="${esc(src.url)}" target="_blank" rel="noopener">${icon.external}<span>${esc(src.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</span></a>` : ''}
         ${(src.pageIds || []).length ? `<button class="btn outline block" type="button" data-act="pages">${icon.book}${esc(src.pageIds.length > 1 ? t('btn_orig_many') : t('btn_orig_one'))}</button>` : ''}
-        ${r.imageCredit?.url ? `<p class="muted small img-credit">${esc(t('img_credit'))} <a href="${esc(r.imageCredit.url)}" target="_blank" rel="noopener">${esc(r.imageCredit.source || 'Wikimedia Commons')}${r.imageCredit.article ? ` (${esc(r.imageCredit.article)})` : ''}</a></p>` : ''}
+        ${r.imageCredit?.url ? `<p class="muted small img-credit">${esc(t(r.imageCredit.symbol ? 'img_symbol' : 'img_credit'))} <a href="${esc(r.imageCredit.url)}" target="_blank" rel="noopener">${esc(r.imageCredit.source || 'Wikimedia Commons')}${r.imageCredit.article ? ` (${esc(r.imageCredit.article)})` : ''}</a>${[r.imageCredit.author, r.imageCredit.license].filter(Boolean).map((x) => ` · ${esc(x)}`).join('')}</p>` : ''}
         <p class="muted small">${esc(t('added_on', { date: fmtDate(r.createdAt) }))}</p>
       </section>
 
@@ -2405,6 +2434,7 @@ document.addEventListener('click', async (e) => {
       render();
       break;
     }
+    case 'video-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickVideoForImage(r); } break;
     case 'safe-image': {
       if (!r) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
@@ -2412,8 +2442,8 @@ document.addEventListener('click', async (e) => {
       el.innerHTML = `${icon.image}${esc(t('safe_image_loading'))}`;
       try {
         const frames = await sourceFrames(r);
-        const crops = frames.length ? await dishCrops(frames, r.title) : [];
-        openFramePicker(r, crops);
+        const [crops, web] = await Promise.all([frames.length ? dishCrops(frames, r.title) : [], internetPhotos(r, 3)]);
+        openFramePicker(r, [...crops, ...web]);
       } catch (ex) { toast(ex.message, null, 7000); }
       el.disabled = false;
       el.innerHTML = `${icon.image}${esc(t('btn_safe_image'))}`;
