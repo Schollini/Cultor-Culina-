@@ -1,7 +1,10 @@
 // Freunde: gespeicherter Stand auf dem Gerät. Alles, was den Server braucht, liegt in friends-net.js
 // und wird erst geladen, wenn jemand die Freunde wirklich benutzt.
 
+import { touch } from './account.js';
+
 const STORE = 'culina.friends';
+const OLD = 'culina.friends.old';
 const COLORS = ['#B83B24', '#556B43', '#4E6A84', '#8A5A2B', '#6A3550', '#4B7A69'];
 const LISTS = ['friends', 'requests', 'inbox', 'sent', 'blocked', 'invites', 'uploads'];
 
@@ -22,7 +25,11 @@ function clean(s) {
 export function load() {
   try { return clean(JSON.parse(localStorage.getItem(STORE) || 'null')); } catch { return empty(); }
 }
-export function save(state) { localStorage.setItem(STORE, JSON.stringify(state)); }
+export function save(state, { quiet = false } = {}) {
+  const before = quiet ? '' : JSON.stringify(exportState());
+  localStorage.setItem(STORE, JSON.stringify(state));
+  if (!quiet && JSON.stringify(exportState()) !== before) touch('f', 'me');
+}
 export function update(fn) { const s = load(); const out = fn(s); save(s); return out; }
 
 export const hasNews = () => { const s = load(); return !!(s.inbox.length || s.requests.length); };
@@ -67,7 +74,43 @@ const listeners = new Set();
 export const onChange = (fn) => { listeners.add(fn); };
 export const emit = (info) => listeners.forEach((fn) => fn(info));
 
+// ---------- Sicherung im Konto
+// Eine abgelöste Freundesliste bleibt samt Schlüssel auf dem Gerät aufgehoben
+export function archive() {
+  const s = exportState();
+  if (!s) return;
+  let old = [];
+  try { old = JSON.parse(localStorage.getItem(OLD) || '[]'); } catch { /* leer */ }
+  localStorage.setItem(OLD, JSON.stringify([...old.filter((x) => x.account?.id !== s.account.id), s]));
+}
+export function unarchive() {
+  let old = [];
+  try { old = JSON.parse(localStorage.getItem(OLD) || '[]'); } catch { /* leer */ }
+  const last = old.pop() || null;
+  if (old.length) localStorage.setItem(OLD, JSON.stringify(old)); else localStorage.removeItem(OLD);
+  return last;
+}
+// uid leer: Beim nächsten Verbinden holt sich dieses Gerät das Freunde-Konto mit dem Umzugs-Geheimnis
+export function replaceState(raw) {
+  const next = clean(raw);
+  const mine = load();
+  if (next.account && mine.account?.id === next.account.id) {
+    next.account.uid = mine.account.uid;
+    for (const k of ['inbox', 'requests', 'uploads']) next[k] = mine[k];
+  } else if (next.account) next.account.uid = '';
+  save(next, { quiet: true });
+}
+// Beide Geräte haben gleichzeitig etwas geändert: nichts wegwerfen
+export function mergeState(raw) {
+  const other = clean(raw);
+  update((s) => { for (const k of ['friends', 'blocked', 'sent', 'invites']) s[k] = [...s[k], ...other[k].filter((x) => !s[k].some((y) => y.id === x.id))]; });
+}
+// Verbindung trennen, ohne dafür Firebase zu laden
+let loaded = false;
+export async function reset() { if (loaded) (await net()).disconnect(); }
+
 async function net() {
+  loaded = true;
   try { return await import('./friends-net.js'); } catch { throw new Error('net'); }
 }
 const action = (name) => async (...args) => (await net())[name](...args);

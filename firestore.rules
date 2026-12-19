@@ -10,6 +10,8 @@ rules_version = '2';
 // accounts/{acc}/requests/{fid}     Anfragen, nur mit gültiger, unbenutzter Einladung
 // accounts/{acc}/inbox/{pid}        Pakete von Freunden, Inhalt stückweise in parts/{n}
 // invites/{id}                      Einladungen, 7 Tage gültig, für genau eine Person
+// users/{uid}/items/{id}            Sicherung im Konto: r_ Rezepte, b_ Kochbücher, s_ Einkauf, f_ Freunde, o_ abgelöste Freundesliste
+// users/{uid}/images/{id}           Gerichtsbilder dazu. Beides nur für das eigene Konto mit E-Mail, nicht für Gäste
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -22,6 +24,33 @@ service cloud.firestore {
     }
     function isId(v) { return v is string && v.matches('^[0-9a-f]{32}$'); }
     function bytesUpTo(v, max) { return v is bytes && v.size() > 0 && v.size() <= max; }
+
+    match /users/{uid} {
+      function mine() { return signedIn() && request.auth.uid == uid && 'email' in request.auth.token; }
+
+      match /items/{id} {
+        allow get, list, delete: if mine();
+        allow create: if mine() && id.matches('^[rbsfo]_.{1,300}$') && validItem();
+        // Nie eine neuere Fassung mit einer älteren überschreiben
+        allow update: if mine() && validItem() && request.resource.data.m >= resource.data.m;
+
+        function validItem() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['d', 'm', 'at', 'del', 'iv'])
+            && d.m is int && d.m > 0 && d.at == request.time && d.del is bool
+            && (d.del || 'd' in d) && (!('d' in d) || bytesUpTo(d.d, 900000))
+            && (!('iv' in d) || d.iv is int);
+        }
+      }
+
+      match /images/{id} {
+        allow get, list, delete: if mine();
+        allow create, update: if mine() && id.matches('^r_.{1,300}$')
+          && request.resource.data.keys().hasOnly(['d', 'at'])
+          && bytesUpTo(request.resource.data.d, 900000)
+          && request.resource.data.at == request.time;
+      }
+    }
 
     match /accounts/{acc} {
       allow get: if signedIn() && (resource == null || resource.data.uid == request.auth.uid);

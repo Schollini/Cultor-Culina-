@@ -1,4 +1,6 @@
-// Speicher auf dem Gerät (IndexedDB): Rezepte und Fotos. Nichts davon verlässt das iPhone.
+// Speicher auf dem Gerät (IndexedDB): Rezepte und Fotos. Änderungen merkt sich account.js für die Sicherung im Konto.
+import { touch, gone, photoChanged } from './account.js';
+
 const DB_NAME = 'culina';
 const VERSION = 1;
 let dbp = null;
@@ -35,10 +37,16 @@ const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolv
 
 export const allRecipes = () => tx('recipes', 'readonly', (s) => req(s.getAll()));
 export const getRecipe = (id) => tx('recipes', 'readonly', (s) => req(s.get(id)));
-export const putRecipe = (r) => tx('recipes', 'readwrite', (s) => { s.put(r); });
-export const deleteRecipe = (id) => tx('recipes', 'readwrite', (s) => { s.delete(id); });
+// quiet: kommt gerade aus der Sicherung, also nicht als Änderung merken
+export const putRecipe = async (r, { quiet = false } = {}) => { await tx('recipes', 'readwrite', (s) => { s.put(r); }); if (!quiet) touch('r', r.id); };
+export async function deleteRecipe(id, { quiet = false } = {}) {
+  const r = quiet ? null : await getRecipe(id);
+  await tx('recipes', 'readwrite', (s) => { s.delete(id); });
+  if (!quiet) gone('r', id, [r?.imageId, ...(r?.source?.pageIds || [])].filter(Boolean));
+}
 
 export const getPhoto = (id) => tx('photos', 'readonly', (s) => req(s.get(id))).then((p) => p?.blob || null);
-export const putPhoto = (id, blob) => tx('photos', 'readwrite', (s) => { s.put({ id, blob }); });
+export const putPhoto = async (id, blob, { quiet = false } = {}) => { await tx('photos', 'readwrite', (s) => { s.put({ id, blob }); }); if (!quiet) photoChanged(id); };
 export const deletePhoto = (id) => tx('photos', 'readwrite', (s) => { s.delete(id); });
 export const allPhotos = () => tx('photos', 'readonly', (s) => req(s.getAll()));
+export const clearAll = async () => { await tx('recipes', 'readwrite', (s) => { s.clear(); }); await tx('photos', 'readwrite', (s) => { s.clear(); }); };

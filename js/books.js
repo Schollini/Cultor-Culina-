@@ -1,5 +1,6 @@
 // Kochbücher fürs Bücherregal: eigene Sammlungen, Einband-Farben & automatische Erstellung nach Zutaten/Ländern.
 import { CATEGORIES, CUISINES, categoryById, cuisineById, classifyRecipe, classifyCuisine } from './catalog.js';
+import { listChanged } from './account.js';
 import { catLabel, catBookTitle, cuiLabel, cuiBookTitle, t } from './i18n.js';
 
 const STORAGE_KEY = 'culina.books';
@@ -45,9 +46,11 @@ export function getBooks() {
   }
 }
 
-export function saveBooks(list) {
+export function saveBooks(list, { quiet = false } = {}) {
   const clean = Array.isArray(list) ? list : [];
+  const before = quiet ? null : getBooks();
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch { /* voll */ }
+  if (before) listChanged('b', before, clean);
   return clean;
 }
 

@@ -2,7 +2,8 @@
 // java -jar cloud-firestore-emulator.jar --host 127.0.0.1 --port 8085 --rules firestore.rules --project_id demo-culina, dann: node tools/rules-test.mjs
 const B = 'http://127.0.0.1:8085/v1/projects/demo-culina/databases/(default)/documents'; const N = 'projects/demo-culina/databases/(default)/documents/';
 const j = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const tok = (u) => u === 'ADMIN' ? 'owner' : `${j({ alg: 'none', typ: 'JWT' })}.${j({ sub: u, user_id: u, iss: 'https://securetoken.google.com/demo-culina', aud: 'demo-culina', iat: 1, exp: 9999999999, auth_time: 1, firebase: { sign_in_provider: 'anonymous', identities: {} } })}.`;
+// Konten mit E-Mail heißen hier m…, alle anderen sind Gäste
+const tok = (u) => u === 'ADMIN' ? 'owner' : `${j({ alg: 'none', typ: 'JWT' })}.${j({ sub: u, user_id: u, iss: 'https://securetoken.google.com/demo-culina', aud: 'demo-culina', iat: 1, exp: 9999999999, auth_time: 1, ...(u.startsWith('m') ? { email: `${u}@test.de` } : {}), firebase: { sign_in_provider: 'anonymous', identities: {} } })}.`;
 const v = (x) => x === null ? { nullValue: null } : typeof x === 'boolean' ? { booleanValue: x } : typeof x === 'number' ? { integerValue: String(x) } : x instanceof Date ? { timestampValue: x.toISOString() } : x instanceof Uint8Array ? { bytesValue: Buffer.from(x).toString('base64') } : { stringValue: x };
 const NOW = Symbol();
 const set = (p, d) => { const t = Object.keys(d).filter((k) => d[k] === NOW); return { update: { name: N + p, fields: Object.fromEntries(Object.entries(d).filter(([, x]) => x !== NOW).map(([k, x]) => [k, v(x)])) }, updateTransforms: t.map((k) => ({ fieldPath: k, setToServerValue: 'REQUEST_TIME' })) }; };
@@ -120,4 +121,43 @@ await t('neues Gerät liest Pakete', 'ok', l('neu', `accounts/${A}`, 'inbox'));
 await t('Fremder nutzt alten Nachweis', 'no', w('ux', upd(`accounts/${A}`, { uid: 'ux' })));
 await t('Nachweise von Fremden lesen', 'no', g('ux', `accounts/${A}/claims/neu`));
 await t('Konto löschen', 'ok', w('neu', del(`accounts/${A}/claims/neu`), del(`accounts/${A}`)));
+
+// ---------- Sicherung im Konto
+const it = (u, k, x = {}) => set(`users/${u}/items/${k}`, { d: by(50), m: 1000, del: false, at: NOW, ...x });
+const im = (u, k, size = 100, x = {}) => set(`users/${u}/images/${k}`, { d: by(size), at: NOW, ...x });
+await t('Gast sichert', 'no', w('gast', it('gast', 'r_1')));
+await t('Gast sichert Bild', 'no', w('gast', im('gast', 'r_1')));
+await t('ohne Anmeldung sichern', 'no', w(null, it('m1', 'r_1')));
+await t('Konto sichert Rezept', 'ok', w('m1', it('m1', 'r_1', { iv: 5 })));
+await t('Konto sichert Rezept mit Bild', 'ok', w('m1', it('m1', 'r_2'), im('m1', 'r_2', 900000)));
+await t('in fremdes Konto sichern', 'no', w('m2', it('m1', 'r_3')));
+await t('fremdes Rezept überschreiben', 'no', w('m2', it('m1', 'r_1', { m: 9999 })));
+await t('fremdes Bild überschreiben', 'no', w('m2', im('m1', 'r_2')));
+await t('eigene Sicherung auflisten', 'ok', l('m1', 'users/m1', 'items'));
+await t('eigene Bilder auflisten', 'ok', l('m1', 'users/m1', 'images'));
+await t('eigenes Rezept lesen', 'ok', g('m1', 'users/m1/items/r_1'));
+await t('fremde Sicherung auflisten', 'no', l('m2', 'users/m1', 'items'));
+await t('fremde Bilder auflisten', 'no', l('m2', 'users/m1', 'images'));
+await t('fremdes Rezept lesen', 'no', g('m2', 'users/m1/items/r_1'));
+await t('fremde Freundesliste lesen', 'no', g('m2', 'users/m1/items/f_me'));
+await t('ohne Anmeldung lesen (Sicherung)', 'no', g(null, 'users/m1/items/r_1'));
+await t('Gast liest Sicherung', 'no', g('gast', 'users/m1/items/r_1'));
+await t('alle Sicherungen quer lesen', 'no', stat(await fetch(`${B}:runQuery`, { method: 'POST', headers: H('m2'), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'items', allDescendants: true }] } }) })));
+await t('alle Nutzer auflisten', 'no', l('m1', '', 'users'));
+await t('neuere Fassung', 'ok', w('m1', it('m1', 'r_1', { m: 2000 })));
+await t('ältere Fassung', 'no', w('m1', it('m1', 'r_1', { m: 1500 })));
+await t('in den Papierkorb, Inhalt bleibt', 'ok', w('m1', upd('users/m1/items/r_1', { del: true, m: 2001, at: NOW })));
+await t('zurückholen', 'ok', w('m1', it('m1', 'r_1', { m: 2002 })));
+await t('Löschvermerk ohne Inhalt', 'ok', w('m1', set('users/m1/items/s_1', { del: true, m: 5, at: NOW })));
+await t('Eintrag ohne Inhalt', 'no', w('m1', set('users/m1/items/r_4', { del: false, m: 5, at: NOW })));
+await t('zu großer Eintrag', 'no', w('m1', it('m1', 'r_5', { d: by(900001) })));
+await t('zu großes Bild', 'no', w('m1', im('m1', 'r_5', 900001)));
+await t('fremde Felder', 'no', w('m1', it('m1', 'r_6', { x: 'y' })));
+await t('fremde Felder im Bild', 'no', w('m1', im('m1', 'r_6', 10, { x: 'y' })));
+await t('unbekannte Art', 'no', w('m1', it('m1', 'x_1')));
+await t('gefälschte Serverzeit', 'no', w('m1', it('m1', 'r_7', { at: new Date(0) })));
+await t('anderer Ort im Konto', 'no', w('m1', set('users/m1/geheim/1', { a: 'b' })));
+await t('fremdes Rezept löschen', 'no', w('m2', del('users/m1/items/r_1')));
+await t('fremdes Bild löschen', 'no', w('m2', del('users/m1/images/r_2')));
+await t('eigenes löschen', 'ok', w('m1', del('users/m1/items/r_1'), del('users/m1/images/r_2')));
 console.log(`${n} Prüfungen, ${bad} Fehler`);

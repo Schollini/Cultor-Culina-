@@ -6,7 +6,7 @@ for (const port of [8771, 8772, 8773]) http.createServer((q, r) => {
   const f = path.join(root, p); if (!f.startsWith(path.normalize(root)) || !fs.existsSync(f)) { r.writeHead(404); r.end(); return; }
   let b = fs.readFileSync(f);
   if (p === '/js/firebase-config.js') b = "export const FIREBASE = { apiKey: 'demo', projectId: 'demo-culina', authDomain: 'demo', appId: 'demo' };";
-  if (p === '/js/friends-net.js') { const s = b.toString(); const t = s.replace('let emulator = null;', "let emulator = { auth: 'http://127.0.0.1:9099', host: '127.0.0.1', port: 8085 };"); if (s === t) throw new Error('kein Test-Anschluss'); b = t; }
+  if (p === '/js/firebase.js') { const s = b.toString(); const t = s.replace('let emulator = null;', "let emulator = { auth: 'http://127.0.0.1:9099', host: '127.0.0.1', port: 8085 };"); if (s === t) throw new Error('kein Test-Anschluss'); b = t; }
   if (p === '/index.html') b = b.toString().replace("connect-src 'self' https:", "connect-src 'self' http://127.0.0.1:* https:");
   r.writeHead(200, { 'content-type': T[p.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(b);
 }).listen(port, '127.0.0.1');

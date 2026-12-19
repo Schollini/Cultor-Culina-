@@ -2,7 +2,8 @@
 // Der Server bekommt Namen, Titel und Rezepte nur verschlüsselt. Er sieht, welche Konten verbunden sind
 // und wann etwas geschickt wird.
 import * as C from './crypto.js';
-import { FIREBASE } from './firebase-config.js';
+import { firebase, step } from './firebase.js';
+import * as Account from './account.js';
 import { load, update, emit } from './friends.js';
 
 const DAY = 86400000;
@@ -20,8 +21,6 @@ let ready = null; // Promise, solange verbunden wird oder verbunden ist
 let stops = [];
 const friendStops = new Map();
 const active = new Set(); // Uploads, die gerade laufen
-let emulator = null;
-export const useEmulator = (e) => { emulator = e; }; // nur für Tests am PC
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const me = () => load().account;
@@ -31,13 +30,6 @@ const bytes = (u8) => F.Bytes.fromUint8Array(u8);
 const u8 = (b) => b.toUint8Array();
 const denied = (ex) => ex?.code === 'permission-denied';
 
-// Firestore wartet ohne Netz endlos. Nach einer Frist melden wir das lieber.
-async function step(promise, ms = 25000) {
-  let timer = 0;
-  try {
-    return await Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error('net')), ms); })]);
-  } finally { clearTimeout(timer); }
-}
 // Auf diesem Gerät gibt es nur die Server-Wahrheit, nie einen alten Zwischenstand
 async function read(r) {
   return step(F.getDoc(r));
@@ -53,7 +45,7 @@ function connect() {
   ready ??= doConnect().catch((ex) => { disconnect(); throw ex; });
   return ready;
 }
-function disconnect() {
+export function disconnect() {
   stops.splice(0).forEach((stop) => stop());
   friendStops.forEach((stop) => stop());
   friendStops.clear();
@@ -62,19 +54,12 @@ function disconnect() {
 
 async function doConnect() {
   if (navigator.onLine === false) throw new Error('net');
-  if (!F) {
-    const lib = await import('./vendor/firebase.mjs').catch(() => { throw new Error('net'); });
-    const app = lib.initializeApp(FIREBASE);
-    auth = lib.initializeAuth(app, { persistence: [lib.indexedDBLocalPersistence, lib.browserLocalPersistence] });
-    fs = lib.initializeFirestore(app, { localCache: lib.memoryLocalCache() });
-    if (emulator) {
-      lib.connectAuthEmulator(auth, emulator.auth, { disableWarnings: true });
-      lib.connectFirestoreEmulator(fs, emulator.host, emulator.port);
-    }
-    F = lib;
-  }
-  const known = await step(new Promise((resolve) => { const stop = F.onAuthStateChanged(auth, (u) => { resolve(u); queueMicrotask(() => stop()); }); }));
-  uid = (known || (await step(F.signInAnonymously(auth))).user).uid;
+  ({ F, auth, fs } = await firebase());
+  const mine = Account.info();
+  if (mine?.hold) throw new Error('choose'); // erst entscheiden, welche Freundesliste gilt
+  // Ist das Konto hier abgemeldet, darf kein neues Gastkonto die Freunde an sich ziehen
+  if (mine?.uid && auth.currentUser?.uid !== mine.uid) throw new Error('login');
+  uid = (auth.currentUser || (await step(F.signInAnonymously(auth))).user).uid;
   await openAccount();
   await syncFriends();
   listen();
@@ -194,7 +179,8 @@ async function onRequests(snap) {
       if (!load().invites.some((i) => i.secret === p.secret)) throw new Error('fremd');
       list.push({ id: d.id, name: text(p.name, 30) || '?', pub });
     } catch {
-      await commit(['delete', d.ref]).catch(() => {});
+      // Mit Konto kann die Einladung von einem anderen eigenen Gerät stammen: dort oder nach dem Abgleich taucht sie auf
+      if (!Account.signedIn()) await commit(['delete', d.ref]).catch(() => {});
     }
   }
   update((s) => { s.requests = list; });
@@ -474,6 +460,7 @@ export async function deleteAll() {
   }
   await commit(['delete', accRef(acc.id)]);
   update((x) => { for (const k of Object.keys(x)) x[k] = Array.isArray(x[k]) ? [] : k === 'name' ? '' : null; });
+  if (!auth.currentUser.isAnonymous) { emit(); return; } // die Anmeldung selbst löscht nur „Konto löschen“
   // Google verlangt fürs Löschen eine frische Anmeldung. Klappt es nicht, bleibt nur eine leere Nummer ohne Daten.
   await step(auth.currentUser.delete()).catch(() => auth.signOut()).catch(() => {});
   emit();

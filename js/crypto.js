@@ -40,13 +40,13 @@ function join(...parts) {
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
 }
-async function pack(obj) {
+export async function pack(obj) {
   const raw = te.encode(JSON.stringify(obj));
   if (raw.length > MAX_PLAIN) throw new Error('too_big');
   if (typeof CompressionStream !== 'function') return join(Uint8Array.of(0), raw);
   return join(Uint8Array.of(1), await readAll(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))));
 }
-async function unpack(bytes) {
+export async function unpack(bytes) {
   const raw = bytes[0] === 1
     ? await readAll(new Blob([bytes.subarray(1)]).stream().pipeThrough(new DecompressionStream('gzip')))
     : bytes.subarray(1);

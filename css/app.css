@@ -759,3 +759,18 @@ body.has-jobs.no-tabbar .toast { bottom: calc(72px + var(--safe-b)); }
 ul.li { margin: 0 0 12px; padding: 0; list-style: none; }
 ul.li li { padding: 9px 0; border-top: 1px solid var(--line); }
 .sheet svg.qr { display: block; width: min(200px, 60%); height: auto; margin: 4px auto 12px; border-radius: 12px; }
+
+/* ---------- Konto und Sicherung */
+a.set-row { text-decoration: none; }
+.set-row + .set-row { border-top: 1px solid var(--line); }
+.set-row > svg { width: 22px; height: 22px; flex: none; }
+.acc-mail { overflow-wrap: anywhere; }
+.acc-what { margin: 0; padding: 0 15px 14px; }
+.acc-del { margin-top: 22px; }
+.pbar { height: 10px; margin: 0 15px 12px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.pbar i { display: block; height: 100%; border-radius: 999px; background: var(--herb); transition: width .2s ease; }
+.req p { margin: 4px 0 12px; }
+.pwbox { display: block; position: relative; }
+.field .pwbox input { padding-right: 112px; }
+.pwshow { position: absolute; right: 4px; top: 2px; height: 44px; padding: 0 10px; border: 0; background: none; color: var(--accent); font: 600 14px var(--font); cursor: pointer; }
+.btn.kill { background: #C2412B; color: #FFF8F4; }

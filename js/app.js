@@ -8,6 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
+import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
 export const APP_VERSION = '0.15.1';
@@ -219,7 +220,7 @@ function imageUrl(r) {
 
 // Einkaufsliste: klein, darum in localStorage
 const shopping = () => ls.get('culina.shopping', []);
-const setShopping = (l) => ls.set('culina.shopping', l);
+const setShopping = (l) => { const before = shopping(); ls.set('culina.shopping', l); Account.listChanged('s', before, l); };
 
 // ---------- Router
 function route() {
@@ -240,12 +241,14 @@ function render() {
     freunde: () => viewFriends(arg),
     einladen: () => { location.replace('#/freunde'); openCodeSheet(arg); return null; },
     bearbeiten: () => viewEdit(arg),
+    konto: viewAccount,
+    papierkorb: viewTrash,
   };
   const html = (views[page] || viewHome)();
   if (html == null) return;
   app.innerHTML = html;
   document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten' || page === 'buch');
-  const activeTab = page === 'r' ? 'home' : page === 'buch' ? 'regal' : page;
+  const activeTab = page === 'r' ? 'home' : page === 'buch' ? 'regal' : page === 'konto' || page === 'papierkorb' ? 'einstellungen' : page;
   document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === activeTab)));
   updateTabbar();
   updateJobsPill();
@@ -1594,6 +1597,7 @@ function viewSettings() {
   const bookCount = Books.getBooks().length;
   return `<header class="page-hero"><h1 class="display">${esc(t('set_title'))}</h1></header>
     <div class="set-stack">
+      ${accountGroupHtml()}
       <section class="set-group">
         <h2 class="set-grp-lbl">${esc(t('set_grp_lang'))}</h2>
         <div class="set-card">
@@ -1693,6 +1697,7 @@ function openPrivacySheet() {
       <div class="privacy-item"><span class="set-icon accent">${icon.sparkle}</span><p>${esc(t('set_privacy_ai'))}</p></div>
       <div class="privacy-item"><span class="set-icon neutral">${icon.globe}</span><p>${esc(t('set_privacy_worker'))}</p></div>
       <div class="privacy-item"><span class="set-icon herb">${icon.people}</span><p>${esc(t('set_privacy_friends'))}</p></div>
+      <div class="privacy-item"><span class="set-icon accent">${icon.shield}</span><p>${esc(t('set_privacy_account'))}</p></div>
     </div>
     <p class="muted small center" style="margin:6px 0 14px">Cultor Culina ${APP_VERSION} · ${esc(t('rights'))}</p>
     <div class="sheet-actions"><button class="btn primary" type="button" data-close>${esc(t('btn_close'))}</button></div>`);
@@ -2592,7 +2597,8 @@ document.addEventListener('click', async (e) => {
     case 'delete': {
       if (!r || !confirm(t('delete_recipe_confirm', { title: r.title }))) break;
       await DB.deleteRecipe(r.id);
-      for (const id of [r.imageId, ...(r.source?.pageIds || [])].filter(Boolean)) { await DB.deletePhoto(id); Img.forget(id); photos.delete(id); }
+      // Mit Konto liegt das Rezept noch 30 Tage im Papierkorb, so lange bleiben auch die Fotos
+      for (const id of [r.imageId, ...(r.source?.pageIds || [])].filter(Boolean)) { if (!Account.signedIn()) await DB.deletePhoto(id); Img.forget(id); photos.delete(id); }
       await loadAll();
       location.hash = '#/';
       toast(t('recipe_deleted_toast'));
@@ -2617,6 +2623,15 @@ document.addEventListener('click', async (e) => {
       syncLibraryToLanguage(nextLang);
       break;
     }
+    case 'acc-create': openAccountSheet('create'); break;
+    case 'acc-signin': openAccountSheet('signin'); break;
+    case 'acc-sync': accountDo(() => Account.syncNow(), () => render()); break;
+    case 'acc-resend': accountDo(() => Account.resendMail(), () => toast(t('acc_resent'))); break;
+    case 'acc-hold': openHoldSheet(); break;
+    case 'acc-password': openPasswordSheet(); break;
+    case 'acc-signout': openSignOutSheet(); break;
+    case 'acc-delete': openDeleteAccountSheet(); break;
+    case 'acc-restore': accountDo(() => Account.restore(el.dataset.id), () => { trashList = trashList.filter((x) => x.key !== el.dataset.id); toast(t('acc_restored', { title: el.dataset.title })); render(); }); break;
     case 'fr-invite': openInviteSheet(); break;
     case 'fr-enter': openCodeSheet(); break;
     case 'fr-accept': friendsDo(() => Friends.accept(el.dataset.id), () => render()); break;
@@ -2645,12 +2660,192 @@ async function share(title, text) {
   } catch { /* abgebrochen */ }
 }
 
+// ---------- Konto und Sicherung
+const ACC_ERRORS = ['net', 'full', 'login', 'in_use', 'email', 'weak', 'wrong', 'many', 'changed', 'choose', 'too_big'];
+const accError = (code) => t(`acc_err_${ACC_ERRORS.includes(code) ? code : 'error'}`);
+let accountBusy = false;
+async function accountDo(fn, done, onError = (msg) => toast(msg, null, 6000)) {
+  if (accountBusy) return;
+  accountBusy = true;
+  const slow = setTimeout(() => toast(t('fr_busy'), null, 120000), 400);
+  let after = null;
+  try { const res = await fn(); after = () => done?.(res); } catch (ex) { after = () => onError(accError(ex.message), ex.message); }
+  clearTimeout(slow);
+  hideToast();
+  accountBusy = false;
+  after();
+}
+
+// Zeile „Alles gesichert“, auch mit Fortschritt oder Hinweis
+const fmtWhen = (ms) => {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString(I18n.locale(), { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${fmtDate(d.toISOString())}, ${time}`;
+};
+function accountStatus() {
+  const a = Account.info();
+  const p = Account.getProgress();
+  if (p) return { ok: true, busy: true, p, title: t(p.phase === 'down' ? 'acc_loading' : 'acc_saving'), sub: p.total ? t('acc_of', p) : String(p.done) };
+  if (a.hold) return { ok: false, title: t('acc_waiting'), sub: t('acc_hold_title') };
+  if (a.problem) return { ok: false, title: t(a.problem === 'login' ? 'acc_again_title' : 'acc_waiting'), sub: accError(a.problem) };
+  if (!a.lastOk) return { ok: true, busy: true, title: t('acc_saving'), sub: '' };
+  return { ok: true, title: t('acc_ok'), sub: t('acc_ok_at', { time: fmtWhen(a.lastOk) }) };
+}
+const accRow = (cls, ic, title, sub, act = '') => `<${act ? `button type="button" data-act="${act}"` : 'div'} class="set-row${act ? '' : ' is-static'}"><span class="set-row-l"><span class="set-icon ${cls}">${icon[ic]}</span><span class="set-row-txt"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span></span>${act ? icon.next : ''}</${act ? 'button' : 'div'}>`;
+const setGroup = (title, inner) => `<section class="set-group"><h2 class="set-grp-lbl">${esc(title)}</h2><div class="set-card">${inner}</div></section>`;
+
+function accountGroupHtml() {
+  const a = Account.info();
+  if (!a?.uid) {
+    return setGroup(t('acc_grp'), `${accRow('accent', 'shield', t('acc_off_title'), t('acc_off_text'))}
+      <div class="set-btn-row"><button class="btn primary sm" type="button" data-act="acc-create">${esc(t('acc_create'))}</button><button class="btn outline sm" type="button" data-act="acc-signin">${esc(t('acc_signin'))}</button></div>`);
+  }
+  const s = accountStatus();
+  return setGroup(t('acc_grp'), `<a class="set-row" href="#/konto"><span class="set-row-l"><span class="set-icon herb">${icon.shield}</span><span class="set-row-txt"><b class="acc-mail">${esc(a.email)}</b><span class="set-status"><i class="set-dot ${s.ok ? 'is-ok' : 'is-warn'}" aria-hidden="true"></i>${esc([s.title, s.busy ? s.sub : ''].filter(Boolean).join(' '))}</span></span></span>${icon.next}</a>`);
+}
+function viewAccount() {
+  const a = Account.info();
+  if (!a?.uid) { location.replace('#/einstellungen'); return null; }
+  document.title = `${t('acc_grp')} · Cultor Culina`;
+  const s = accountStatus();
+  const note = (title, text, act, label) => `<div class="req"><b>${esc(title)}</b><p class="small">${esc(text)}</p><button class="btn outline block" type="button" data-act="${act}">${esc(label)}</button></div>`;
+  const notes = [
+    a.problem === 'login' ? note(t('acc_again_title'), t('acc_again_text'), 'acc-signin', t('acc_signin')) : '',
+    a.hold ? note(t('acc_hold_title'), t('acc_hold_sub'), 'acc-hold', t('acc_choose')) : '',
+    !a.verified && a.problem !== 'login' ? note(t('acc_confirm_title'), t('acc_confirm_text', { email: a.email }), 'acc-resend', t('acc_resend')) : '',
+  ].join('');
+  const deleted = Account.trashCount();
+  return `<div class="top-bar"><a class="glass-btn" href="#/einstellungen" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
+    <h1 class="display small">${esc(t('acc_grp'))}</h1>${notes}
+    <div class="set-stack">
+      ${setGroup(t('acc_backup'), `${accRow(s.ok ? 'herb' : 'neutral', s.busy || !s.ok ? 'clock' : 'check', s.title, s.sub)}
+        ${s.p?.total ? `<div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="${s.p.total}" aria-valuenow="${s.p.done}"><i style="width:${Math.round((s.p.done / s.p.total) * 100)}%"></i></div>` : ''}
+        <p class="muted small acc-what">${esc(t('acc_what'))}</p>
+        ${!s.busy && a.problem !== 'login' ? `<div class="set-btn-row"><button class="btn outline sm" type="button" data-act="acc-sync">${esc(t('acc_sync_now'))}</button></div>` : ''}`)}
+      ${deleted ? setGroup(t('acc_trash'), `<a class="set-row" href="#/papierkorb"><span class="set-row-l"><span class="set-icon neutral">${icon.trash}</span><span class="set-row-txt"><b>${deleted}</b><span>${esc(t('acc_trash_sub'))}</span></span></span>${icon.next}</a>`) : ''}
+      ${setGroup(t('acc_login'), accRow('neutral', 'text', a.email, t('acc_email_note')) + accRow('neutral', 'edit', t('acc_pw_change'), '', 'acc-password') + accRow('neutral', 'external', t('acc_signout'), '', 'acc-signout'))}
+    </div>
+    <p class="center acc-del"><button class="link-btn danger" type="button" data-act="acc-delete">${icon.trash}${esc(t('acc_delete'))}</button></p>`;
+}
+
+let trashList = null;
+function viewTrash() {
+  if (!Account.signedIn()) { location.replace('#/einstellungen'); return null; }
+  document.title = `${t('acc_trash')} · Cultor Culina`;
+  const rows = (trashList || []).map((x) => `<div class="frow"><span class="set-row-txt"><b>${esc(x.title)}</b><span>${esc(t('acc_days', { kind: t(`fr_kind_${x.kind}`), n: x.days }))}</span></span><button class="link-btn" type="button" data-act="acc-restore" data-id="${esc(x.key)}" data-title="${esc(x.title)}">${esc(t('acc_restore'))}</button></div>`).join('');
+  return `<div class="top-bar"><a class="glass-btn" href="#/konto" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
+    <h1 class="display small">${esc(t('acc_trash'))}</h1><p class="muted">${esc(t('acc_trash_text'))}</p>
+    ${rows ? `<div class="set-card">${rows}</div>` : `<p class="center muted">${esc(t(trashList ? 'acc_trash_empty' : 'loading'))}</p>`}`;
+}
+window.addEventListener('hashchange', () => {
+  if (route().page !== 'papierkorb') return;
+  trashList = null;
+  Account.trash().then((l) => { trashList = l; }, (ex) => { trashList = []; toast(accError(ex.message), null, 5000); }).then(() => { if (route().page === 'papierkorb') render(); });
+});
+
+const mailField = (v = '') => `<label class="field"><span>${esc(t('acc_email'))}</span><input name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="200" value="${esc(v)}" required></label>`;
+const pwField = (name, label, auto, rule = false) => `<label class="field"><span>${esc(label)}</span><span class="pwbox"><input name="${name}" type="password" autocomplete="${auto}" maxlength="200" ${rule ? 'minlength="8"' : ''} required><button class="pwshow" type="button" data-pw>${esc(t('acc_pw_show'))}</button></span>${rule ? `<small class="muted">${esc(t('acc_pw_rule'))}</small>` : ''}</label>`;
+// Blatt mit Eingabefeldern: Fehler stehen im Blatt, die Eingaben bleiben stehen
+function accountForm(html, onSubmit, done, init) {
+  openSheet(html, (f) => {
+    f.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pw]');
+      if (!b) return;
+      const i = b.previousElementSibling;
+      i.type = i.type === 'password' ? 'text' : 'password';
+      b.textContent = t(i.type === 'password' ? 'acc_pw_show' : 'acc_pw_hide');
+    });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const err = f.querySelector('[data-err]');
+      const go = f.querySelector('[type="submit"]');
+      err.textContent = '';
+      go.disabled = true;
+      accountDo(() => onSubmit(f), () => { closeSheet({ immediate: true }); done?.(f); }, (msg) => { go.disabled = false; err.textContent = msg; });
+    });
+    init?.(f);
+  });
+}
+function openAccountSheet(mode, email = '') {
+  const create = mode === 'create';
+  const mail = email || Account.info()?.email || '';
+  const sub = create ? t('acc_create_sub') : [t('acc_signin_sub'), recipes.length && !Account.signedIn() ? t('acc_signin_merge', { count: recipes.length }) : ''].filter(Boolean).join(' ');
+  accountForm(`<h2 class="sheet-title">${esc(t(create ? 'acc_create' : 'acc_signin'))}</h2><p class="sheet-sub">${esc(sub)}</p>
+    ${mailField(mail)}${pwField('pw', t('acc_password'), create ? 'new-password' : 'current-password', create)}
+    <p class="form-error" data-err role="alert"></p><button class="btn primary block" type="submit">${esc(t(create ? 'acc_create' : 'acc_signin'))}</button>
+    ${create ? `<p class="muted small center">${esc(t('acc_stored'))}</p>` : ''}
+    <p class="center"><button class="link-btn" type="button" data-other>${esc(t(create ? 'acc_have' : 'acc_forgot'))}</button></p>`,
+  (f) => (create ? Account.register : Account.signIn)(f.email.value.trim(), f.pw.value),
+  () => { location.hash = '#/konto'; render(); if (create) toast(t('acc_ready')); },
+  (f) => f.querySelector('[data-other]').addEventListener('click', () => { if (create) openAccountSheet('signin', f.email.value.trim()); else openResetSheet(f.email.value.trim()); }));
+}
+function openResetSheet(email) {
+  accountForm(`<h2 class="sheet-title">${esc(t('acc_reset_title'))}</h2><p class="sheet-sub">${esc(t('acc_reset_sub'))}</p>${mailField(email)}
+    <p class="form-error" data-err role="alert"></p><button class="btn primary block" type="submit">${esc(t('acc_reset_send'))}</button>`,
+  (f) => Account.resetPassword(f.email.value.trim()),
+  (f) => {
+    const mail = f.email.value.trim();
+    openSheet(`<h2 class="sheet-title">${esc(t('acc_mail_title'))}</h2><p class="sheet-sub">${esc(t('acc_mail_sub'))}</p><button class="btn primary block" type="submit">${esc(t('acc_to_signin'))}</button>`,
+      (g) => g.addEventListener('submit', (e) => { e.preventDefault(); openAccountSheet('signin', mail); }));
+  });
+}
+function openPasswordSheet() {
+  accountForm(`<h2 class="sheet-title">${esc(t('acc_pw_change'))}</h2>${pwField('old', t('acc_pw_old'), 'current-password')}${pwField('pw', t('acc_pw_new'), 'new-password', true)}
+    <p class="form-error" data-err role="alert"></p><button class="btn primary block" type="submit">${esc(t('fr_save'))}</button>`,
+  (f) => Account.changePassword(f.old.value, f.pw.value), () => toast(t('acc_pw_changed')));
+}
+function openSignOutSheet() {
+  openSheet(`<h2 class="sheet-title">${esc(t('acc_signout'))}</h2><p class="sheet-sub">${esc(t('acc_signout_sub'))}</p>
+    ${AI.hasKey() ? `<label class="pick-row"><input type="checkbox" name="key"><span class="pick-txt"><b>${esc(t('acc_remove_key'))}</b></span></label>` : ''}
+    <div class="btn-col"><button class="btn primary block" type="button" data-out="keep">${esc(t('acc_keep'))}</button><button class="btn outline block" type="button" data-out="remove">${esc(t('acc_remove'))}</button></div>
+    <p class="muted small center">${esc(t('acc_remove_note'))}</p>`, (f) => f.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-out]');
+    if (!b) return;
+    const all = b.dataset.out === 'remove';
+    if (all && recipes.some((r) => r.source?.pageIds?.length) && !confirm(t('acc_remove_pages'))) return;
+    const dropKey = !!f.key?.checked;
+    closeSheet();
+    accountDo(() => Account.signOut(all), () => { if (dropKey) AI.setKey(''); location.hash = '#/einstellungen'; render(); toast(t('acc_signed_out')); });
+  }));
+}
+function openDeleteAccountSheet() {
+  accountForm(`<h2 class="sheet-title">${esc(t('acc_delete'))}</h2><p class="sheet-sub">${esc(t('acc_delete_sub'))}</p>
+    <ul class="li"><li>${esc(t('acc_delete_1'))}</li><li>${esc(t('acc_delete_2'))}</li><li>${esc(t('acc_delete_3'))}</li></ul>${pwField('pw', t('acc_delete_pw'), 'current-password')}
+    <p class="form-error" data-err role="alert"></p><button class="btn block kill" type="submit">${esc(t('acc_delete_do'))}</button>`,
+  (f) => Account.deleteAccount(f.pw.value), () => { location.hash = '#/einstellungen'; render(); toast(t('acc_deleted')); });
+}
+function openHoldSheet() {
+  const h = Account.info()?.hold;
+  if (!h) return;
+  openSheet(`<h2 class="sheet-title">${esc(t('acc_hold_title'))}</h2><p class="sheet-sub">${esc(t('acc_hold_sub'))}</p>
+    <div class="btn-col"><button class="btn primary block" type="button" data-keep="account">${esc(t('acc_hold_account', { n: h.account }))}</button><button class="btn outline block" type="button" data-keep="phone">${esc(t('acc_hold_phone', { n: h.phone }))}</button></div>
+    <p class="muted small center">${esc(t('acc_hold_note'))}</p>`, (f) => f.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-keep]');
+    if (!b) return;
+    closeSheet();
+    accountDo(() => Account.chooseFriends(b.dataset.keep), () => render());
+  }));
+}
+// Aus der Sicherung ist etwas angekommen: neu laden, aber niemandem die Eingabe wegnehmen
+let holdShown = false;
+Account.onChange(async (what) => {
+  if (what.photos) for (const id of what.photos) { Img.forget(id); photos.delete(id); }
+  if (what.data) await loadAll().catch(() => {});
+  const { page } = route();
+  const typing = document.activeElement?.matches?.('input, textarea, select');
+  const pages = what.data ? ['home', 'regal', 'buch', 'r', 'einkauf', 'einstellungen', 'konto'] : ['einstellungen', 'konto'];
+  if (pages.includes(page) && !typing && !document.querySelector('.sheet-wrap.open')) render();
+  const hold = !!Account.info()?.hold;
+  if (hold && !holdShown && !document.querySelector('.sheet-wrap.open')) { holdShown = true; openHoldSheet(); }
+  if (!hold) holdShown = false;
+});
+
 // ---------- Freunde
 const avatar = (f, big = false) => `<span class="av${big ? ' big' : ''}" style="background:${Friends.colorFor(f.id)}" aria-hidden="true">${esc((f.name || '?').slice(0, 1).toUpperCase())}</span>`;
 const friendById = (id) => Friends.load().friends.find((f) => f.id === id) || null;
 
 // Server-Aktion: ohne Verbindung oder bei Fehler nur ein Hinweis
-const FR_ERRORS = ['moved', 'code_unknown', 'code_own', 'code_used', 'already', 'lost', 'gone', 'too_big', 'picked_up'];
+const FR_ERRORS = ['moved', 'code_unknown', 'code_own', 'code_used', 'already', 'lost', 'gone', 'too_big', 'picked_up', 'login', 'choose'];
 let friendsBusy = false;
 async function friendsDo(fn, done, busyText = t('fr_busy')) {
   if (friendsBusy) return;
@@ -2999,14 +3194,18 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   setTimeout(checkForUpdate, 2500);
   syncLibraryToLanguage(I18n.getLang(), { silentIfEmpty: true });
-  startFriends();
+  startOnline();
 })();
 // Freunde verbinden, wenn die App geöffnet oder wieder nach vorn geholt wird, höchstens einmal je Minute
-let friendsAt = 0;
-function startFriends() {
-  if (document.hidden || Date.now() - friendsAt < 60000) return;
-  friendsAt = Date.now();
-  Friends.start().catch(() => { friendsAt = 0; });
+// Erst das Konto abgleichen, weil dabei die Freundesliste eines anderen eigenen Geräts ankommen kann
+let onlineAt = 0;
+async function startOnline() {
+  // Beim Weglegen des Handys schnell noch sichern, was offen ist
+  if (document.hidden) { if (Account.signedIn() && Account.pending()) Account.syncNow().catch(() => {}); return; }
+  if (Date.now() - onlineAt < 60000) return;
+  onlineAt = Date.now();
+  if (Account.signedIn()) await Account.syncNow().catch(() => { onlineAt = 0; });
+  Friends.start().catch(() => { onlineAt = 0; });
 }
-document.addEventListener('visibilitychange', startFriends);
-window.addEventListener('online', startFriends);
+document.addEventListener('visibilitychange', startOnline);
+window.addEventListener('online', startOnline);
