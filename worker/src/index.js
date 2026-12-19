@@ -330,6 +330,10 @@ async function handlePage(request, rawUrl) {
         'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8',
       },
     });
+    if (res.url && BLOCKED_HOST.test(new URL(res.url).hostname)) {
+      await res.body?.cancel();
+      return json({ ok: false, error: 'Diese Adresse ist nicht erlaubt.' }, request, 403);
+    }
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !/html|xml/i.test(ct)) {
       await res.body?.cancel();
@@ -427,6 +431,16 @@ async function handleYouTube(request, id, env) {
   }
 }
 
+// Mengenbegrenzung je Internet-Adresse und Minute, damit fremde Programme die kostenlosen Kontingente
+// nicht leeren. Ein Import braucht nur eine Handvoll Abrufe. Ohne die Bindung (Tests) gibt es keine Grenze.
+async function tooMany(request, limiter) {
+  if (!limiter) return false;
+  try {
+    const { success } = await limiter.limit({ key: request.headers.get('CF-Connecting-IP') || 'unbekannt' });
+    return !success;
+  } catch { return false; } // Zähler gestört: lieber durchlassen als den Import lahmlegen
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -437,6 +451,9 @@ export default {
     }
     const url = new URL(request.url);
     const target = url.searchParams.get('url') || '';
+    // Bilder dürfen öfter (ein Import lädt mehrere), Nachschlagen (YouTube, TikTok, Seiten) seltener
+    const limiter = url.pathname === '/img' ? env?.LIMIT_BILDER : (target || url.pathname === '/yt') ? env?.LIMIT_IMPORT : null;
+    if (await tooMany(request, limiter)) return json({ ok: false, error: 'Zu viele Anfragen. Bitte in einer Minute noch einmal versuchen.' }, request, 429);
     if (url.pathname === '/img') return handleImage(request, target);
     if (url.pathname === '/page') return handlePage(request, target);
     if (url.pathname === '/yt') return handleYouTube(request, url.searchParams.get('id') || '', env);

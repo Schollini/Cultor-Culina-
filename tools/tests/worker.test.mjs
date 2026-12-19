@@ -27,3 +27,13 @@ test('fremde Webseiten bekommen keine Freigabe', async () => {
   const r = await get('/', {}, { Origin: 'https://boese.example' });
   assert.equal(r.headers.get('access-control-allow-origin'), APP);
 });
+
+test('Mengenbegrenzung stoppt zu viele Abrufe, die Lebenszeichen-Seite bleibt frei', async () => {
+  calls = [];
+  const env = { LIMIT_IMPORT: { limit: async () => ({ success: false }) }, LIMIT_BILDER: { limit: async () => ({ success: false }) } };
+  for (const p of ['/yt?id=abcdefghijk', '/page?url=https%3A%2F%2Fexample.org', '/img?url=https%3A%2F%2Fexample.org%2Fa.jpg', '/?url=https%3A%2F%2Fvm.tiktok.com%2Fx']) {
+    assert.equal((await get(p, env)).status, 429, p);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await get('/', env)).status, 200);
+});
