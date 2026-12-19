@@ -962,11 +962,13 @@ export async function rankDishPhotos(blobs, recipe, { timeoutMs = 30000 } = {}) 
   if (!list.length) return [];
   const answer = await askAboutImages(list, [
     `Gesucht ist ein Foto, das so aussieht wie das Gericht „${recipe.title}“. Zutaten: ${(recipe.ingredients || []).slice(0, 10).map((i) => i.name).join(', ')}.`,
-    'match: 0–10, wie nah das Bild diesem Gericht kommt (gleiche Art, gleiche Hauptzutaten, gleiche Form). dish = true nur bei einem echten Foto von fertigem Essen (keine Zeichnung, Verpackung, Schrift oder Speisekarte). people = true, wenn irgendein Teil eines Menschen außer Händen zu sehen ist.',
-  ].join('\n'), { match: { type: 'integer' }, dish: { type: 'boolean' }, people: { type: 'boolean' } }, timeoutMs);
+    'match: 0–10, wie nah das Bild diesem Gericht kommt (gleiche Art, gleiche Hauptzutaten, gleiche Form).',
+    'quality: 0–10 wie für das Titelbild eines Kochbuchs, sei streng: scharf, gut und natürlich belichtet, appetitlich angerichtet, Gericht groß und vollständig, ruhiger Hintergrund. Höchstens 4 bei unscharf, dunkel, farbstichig, Handy-Schnappschuss in Kantine oder Verpackung, Wasserzeichen oder Schrift.',
+    'dish = true nur bei einem echten Foto von fertigem Essen (keine Zeichnung, Verpackung, Schrift oder Speisekarte). people = true, wenn irgendein Teil eines Menschen außer Händen zu sehen ist.',
+  ].join('\n'), { match: { type: 'integer' }, quality: { type: 'integer' }, dish: { type: 'boolean' }, people: { type: 'boolean' } }, timeoutMs);
   return answer
-    .filter((x) => x.index >= 0 && x.index < list.length && x.dish && x.people === false && x.match >= 5)
-    .sort((a, b) => b.match - a.match)
+    .filter((x) => x.index >= 0 && x.index < list.length && x.dish && x.people === false && x.match >= 6 && x.quality >= 6)
+    .sort((a, b) => (b.match + b.quality) - (a.match + a.quality))
     .map((x) => x.index);
 }
 
@@ -994,6 +996,7 @@ async function askAboutImages(blobs, prompt, fields, timeoutMs) {
 }
 
 // ---------- Ersatzbild aus dem Internet: nur frei nutzbare Fotos (Wikimedia Commons, Openverse)
+const MIN_PHOTO_PX = 900; // lange Seite; kleinere Fotos wirken als Titelbild matschig
 const bare = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 async function getJson(url) {
   const limit = timeLimit(8000);
@@ -1007,16 +1010,16 @@ async function getJson(url) {
   }
 }
 async function searchCommons(q) {
-  const d = await getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=6&gsrsearch=${encodeURIComponent(`${q} filetype:bitmap`)}&prop=imageinfo&iiprop=url%7Cmime%7Cextmetadata&iiurlwidth=1280`);
-  return Object.values(d?.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => p.imageinfo?.[0]).filter((i) => i?.thumburl && /jpe?g|webp/i.test(i.mime)).map((i) => ({
+  const d = await getJson(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=15&gsrsearch=${encodeURIComponent(`${q} filetype:bitmap`)}&prop=imageinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata&iiurlwidth=1280`);
+  return Object.values(d?.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => p.imageinfo?.[0]).filter((i) => i?.thumburl && /jpe?g|webp/i.test(i.mime) && Math.max(i.width, i.height) >= MIN_PHOTO_PX).map((i) => ({
     preview: i.thumburl,
     full: i.thumburl,
     credit: { source: 'Wikimedia Commons', url: i.descriptionurl, author: bare(i.extmetadata?.Artist?.value), license: bare(i.extmetadata?.LicenseShortName?.value), symbol: true },
   }));
 }
 async function searchOpenverse(q) {
-  const d = await getJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=6&license_type=commercial,modification`);
-  return (d?.results || []).filter((x) => x.thumbnail).map((x) => ({
+  const d = await getJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=20&license_type=commercial,modification`);
+  return (d?.results || []).filter((x) => x.thumbnail && Math.max(x.width || 0, x.height || 0) >= MIN_PHOTO_PX).map((x) => ({
     preview: x.thumbnail,
     full: x.url || x.thumbnail,
     credit: { source: 'Openverse', url: x.foreign_landing_url || x.url, author: bare(x.creator), license: `CC ${String(x.license || '').toUpperCase()} ${x.license_version || ''}`.trim(), symbol: true },
@@ -1028,40 +1031,12 @@ export async function searchFreePhotos(queries) {
   const seen = new Set();
   for (const q of queries.filter(Boolean).slice(0, 3)) {
     const [a, b] = await Promise.all([searchCommons(q), searchOpenverse(q)]);
-    for (const x of [...a.slice(0, 3), ...b.slice(0, 3)]) {
+    for (const x of [...a.slice(0, 4), ...b.slice(0, 4)]) {
       if (!seen.has(x.preview)) { seen.add(x.preview); out.push(x); }
     }
-    if (out.length >= 6) break;
+    if (out.length >= 8) break;
   }
   return out.slice(0, 8);
-}
-
-// Bild vom Gericht von der KI malen lassen. Mit dem kostenlosen Schlüssel geht das oft nicht
-// (Bildmodelle brauchen meist ein Bezahlkonto); dann kommt eine verständliche Meldung.
-export const IMAGE_MODEL = 'gemini-2.5-flash-image';
-export async function dishImage(recipe, { timeoutMs = 90000 } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const data = await call({
-      contents: [{ role: 'user', parts: [{ text: `Appetitliches, realistisches Food-Foto von „${recipe.title}“, fertig angerichtet, von schräg oben, natürliches Tageslicht, ruhiger Hintergrund, ohne Text und ohne Menschen. ${recipe.description || ''} Hauptzutaten: ${recipe.ingredients.slice(0, 8).map((i) => i.name).join(', ')}.` }] }],
-      generationConfig: { responseModalities: ['IMAGE'] },
-    }, controller.signal, IMAGE_MODEL);
-    const part = (data?.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData || p.inline_data);
-    const inline = part?.inlineData || part?.inline_data;
-    if (!inline?.data) throw new AiError('Die KI hat kein Bild geliefert.');
-    const bin = atob(inline.data);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    return new Blob([bytes], { type: inline.mimeType || inline.mime_type || 'image/png' });
-  } catch (ex) {
-    if (ex instanceof AiError && (ex.status === 429 || ex.status === 403 || ex.status === 400)) {
-      throw new AiError('Bilder malen kann die KI mit dem kostenlosen Schlüssel gerade nicht (Google bietet das meist nur mit Bezahlkonto an). Nimm stattdessen ein eigenes Foto.');
-    }
-    throw ex;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // Nährwerte für ein bestehendes Rezept anhand von Zutaten & Portionen schätzen

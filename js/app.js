@@ -1147,7 +1147,7 @@ async function internetPhotos(r, max = 1) {
     const order = await twice(() => AI.rankDishPhotos(small, r));
     const best = order.slice(0, max + 1).map((i) => loaded[i]);
     const checked = (await withoutPeople(best)).slice(0, max);
-    return Promise.all(checked.map(async (x) => ({ blob: await Img.shrink((x.full !== x.preview && await fetchBlob(x.full)) || x.blob, DISH_MAX, null, DISH_Q), credit: x.credit })));
+    return Promise.all(checked.map(async (x) => ({ blob: await Img.shrink((x.full !== x.preview && await fetchAnyImage(x.full)) || x.blob, DISH_MAX, null, DISH_Q), credit: x.credit })));
   } catch {
     return [];
   }
@@ -1440,7 +1440,6 @@ function viewRecipe(id) {
       <div class="btn-col">
         <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
         ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="safe-image">${icon.image}${esc(t('btn_safe_image'))}</button>` : ''}
-        <button class="btn outline block" type="button" data-act="ai-image">${icon.sparkle}${esc(t('btn_ai_image'))}</button>
         <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
       </div>
@@ -2421,19 +2420,6 @@ document.addEventListener('click', async (e) => {
     }
     case 'pages': if (r) openPagesSheet(r); break;
     case 'own-photo': ownInput.click(); break;
-    case 'ai-image': {
-      if (!r) break;
-      if (!AI.hasKey()) { openKeySheet(); break; }
-      el.disabled = true;
-      el.innerHTML = `${icon.sparkle}${esc(t('ai_image_busy'))}`;
-      try {
-        const blob = await AI.dishImage(r);
-        await setRecipeImage(r, blob);
-        toast(t('ai_image_done'));
-      } catch (ex) { toast(ex.message, null, 7000); }
-      render();
-      break;
-    }
     case 'video-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickVideoForImage(r); } break;
     case 'safe-image': {
       if (!r) break;
