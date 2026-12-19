@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.0';
+export const APP_VERSION = '0.19.2';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');

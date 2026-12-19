@@ -40,6 +40,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Versteckt bleibt versteckt, auch wenn eine Klasse ein eigenes display setzt */
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
 body {
   margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 var(--font);
