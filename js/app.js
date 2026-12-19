@@ -12,7 +12,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.18.0';
+export const APP_VERSION = '0.18.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -335,10 +335,20 @@ function spotlightCard(r) {
   </a>`;
 }
 
+// Konto-Einstieg auf der Startseite: ohne Rezepte immer, sonst bis man ihn wegtippt
+function accHomeCard() {
+  if (Account.signedIn() || (recipes.length && ls.get('culina.accLater', false))) return '';
+  return `<section class="card acc-home"><h2>${esc(t('acc_off_title'))}</h2><p>${esc(t('acc_off_text'))}</p>
+    <div class="acc-home-btns"><button class="btn primary sm" type="button" data-act="acc-create">${esc(t('acc_create'))}</button><button class="btn outline sm" type="button" data-act="acc-signin">${esc(t('acc_signin'))}</button></div>
+    ${recipes.length ? `<button class="link-btn" type="button" data-act="acc-later">${esc(t('acc_later'))}</button>` : ''}</section>`;
+}
+const testBadge = () => (location.hostname.startsWith('culina-test') ? '<p class="test-badge">Test-App</p>' : '');
+
 function viewHome() {
   document.title = 'Cultor Culina';
   if (!recipes.length) {
-    return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_empty_sub'))}</p></header>
+    return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_empty_sub'))}</p>${testBadge()}</header>
+      ${accHomeCard()}
       <div class="empty">
         <span class="empty-illus"><img src="img/empty-recipes.jpg" alt="" loading="lazy"></span>
         <p>${esc(t('home_empty_desc'))}</p>
@@ -358,7 +368,8 @@ function viewHome() {
       : `<div class="rgrid">${list.map(card).join('')}</div>`)
     : `<div class="empty-filter"><p class="muted">${esc(t('empty_filter'))}</p>
           <button class="btn outline sm" type="button" data-act="reset-filters">${esc(t('reset_filters'))}</button></div>`;
-  return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_count_sub', { count: pl(recipes.length, 'recipe') }))}</p></header>
+  return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_count_sub', { count: pl(recipes.length, 'recipe') }))}</p>${testBadge()}</header>
+    ${accHomeCard()}
     <label class="search search-top">${icon.search}<span class="visually-hidden">${esc(t('search_sr'))}</span><input type="search" id="q" placeholder="${esc(t('search_ph'))}" value="${esc(query)}" autocomplete="off"></label>
     ${fitBannerHtml()}
     ${filterBarHtml({ cat: catFilter, cuisine: cuisineFilter, sort: sortBy, count: list.length })}
@@ -3062,6 +3073,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'acc-create': openAccountSheet('create'); break;
+    case 'acc-later': ls.set('culina.accLater', true); render(); toast(t('acc_later_toast')); break;
     case 'acc-signin': openAccountSheet('signin'); break;
     case 'acc-sync': accountDo(() => Account.syncNow(), () => render()); break;
     case 'acc-resend': accountDo(() => Account.resendMail(), () => toast(t('acc_resent'))); break;
