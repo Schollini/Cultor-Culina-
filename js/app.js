@@ -10,7 +10,7 @@ import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.13.1';
+export const APP_VERSION = '0.14.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
