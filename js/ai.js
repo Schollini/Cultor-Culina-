@@ -1,6 +1,6 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
-import { getLang } from './i18n.js';
+import { getLang, t as tr_ } from './i18n.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -123,27 +123,81 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 
 const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
-// Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
+// Feste Obergrenzen für alles zusammen (nicht pro Versuch)
+export const LIMIT_TEXT = 30000; // Text, Rezeptseiten, TikTok
+export const LIMIT_VIDEO = 90000; // YouTube und eigene Videos
+export const LIMIT_PHOTO = 60000; // mehrere Kochbuchseiten auf einmal
+const HEDGE_MS = 8000; // so lange wartet die App, bevor sie zusätzlich ein zweites Modell fragt
+const TOO_SLOW = 'Die KI hat zu lange gebraucht. Versuch es noch einmal.';
+
+// Abbruch-Signal mit Zeitlimit, das auch mit einem übergeordneten Limit abbricht
+export function timeLimit(ms, parent = null) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, Math.max(0, ms));
+  if (parent?.aborted) abort();
+  else parent?.addEventListener('abort', abort, { once: true });
+  return {
+    signal: controller.signal,
+    done: () => { clearTimeout(timer); parent?.removeEventListener('abort', abort); },
+  };
+}
+
+// Erst das gewählte Modell. Antwortet es nach 8 s nicht, läuft zusätzlich ein zweites mit und die
+// erste brauchbare Antwort gewinnt. Bei Serverfehler oder Kontingent kommt sofort das nächste dran.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das schlechter liest.
 const isLite = (id) => /lite/i.test(id);
-async function withFallback(run, signal, { strong = false } = {}) {
+function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS } = {}) {
   const first = getModel();
-  const order = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
-  let lastErr;
-  for (const model of order) {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        return { data: await run(model), model };
-      } catch (ex) {
-        lastErr = ex;
-        if (!retryable(ex)) throw ex;
-        if (ex.status === 404 || ex.status === 429) break;
-        if (attempt === 0) await sleep(2000, signal);
-      }
-    }
-  }
-  if (lastErr instanceof AiError) lastErr.message = `Keines der KI-Modelle hat geantwortet. ${lastErr.message}`;
-  throw lastErr;
+  const queue = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+  return new Promise((resolve, reject) => {
+    const open = new Set();
+    const retried = new Set();
+    let lastErr = null;
+    let settled = false;
+    let hedgeTimer = 0;
+    let retryTimer = 0;
+    let onAbort = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hedgeTimer);
+      clearTimeout(retryTimer);
+      signal?.removeEventListener('abort', onAbort);
+      open.forEach((c) => c.abort());
+      fn(value);
+    };
+    onAbort = () => finish(reject, new AiError(TOO_SLOW));
+    const start = () => {
+      const model = queue.shift();
+      const controller = new AbortController();
+      open.add(controller);
+      Promise.resolve()
+        .then(() => run(model, controller.signal))
+        .then((data) => finish(resolve, { data, model }), (ex) => {
+          open.delete(controller);
+          if (settled) return;
+          lastErr = ex;
+          if (!retryable(ex)) {
+            if (!open.size) finish(reject, ex);
+            return;
+          }
+          // Serverfehler sind oft nach Sekunden vorbei: dasselbe Modell am Ende noch einmal
+          if (ex.status >= 500 && !retried.has(model)) { retried.add(model); queue.push(model); }
+          if (open.size) return;
+          if (!queue.length) {
+            if (lastErr instanceof AiError) lastErr.message = `Keines der KI-Modelle hat geantwortet. ${lastErr.message}`;
+            finish(reject, lastErr);
+            return;
+          }
+          if (retried.has(queue[0])) retryTimer = setTimeout(start, 1500); else start();
+        });
+    };
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    start();
+    if (hedgeMs) hedgeTimer = setTimeout(() => { if (!settled && open.size === 1 && queue.length) start(); }, hedgeMs);
+  });
 }
 
 // Schnelle, robuste Schlüsselprüfung direkt gegen GET /v1beta/models (kein Token-Verbrauch,
@@ -386,46 +440,58 @@ export function thinkingConfigFor(model, level = 'MINIMAL') {
   return { thinkingLevel: lvl };
 }
 
-async function structured(parts, { timeoutMs = 120000, thinking = 'MINIMAL', mediaResolution = '' } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => {
+async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '' } = {}) {
+  const limit = timeLimit(timeoutMs, signal);
+  const run = async (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: RECIPE_SCHEMA, temperature: 0.2 };
     const tc = thinkingConfigFor(model, thinking);
     if (tc) generationConfig.thinkingConfig = tc;
     if (mediaResolution) generationConfig.mediaResolution = mediaResolution;
-    return call({ contents: [{ role: 'user', parts }], generationConfig }, controller.signal, model);
+    return parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal);
-    return { recipe: normRecipe(parseJson(textOf(data))), model };
+    const { data, model } = await withFallback(run, limit.signal);
+    return { recipe: normRecipe(data), model };
   } finally {
-    clearTimeout(timer);
+    limit.done();
   }
 }
 
 // Eine oder mehrere Fotos von Kochbuchseiten
-export async function recipeFromPhotos(blobs) {
+export async function recipeFromPhotos(blobs, { context = '', timeoutMs = LIMIT_PHOTO, signal = null } = {}) {
   const parts = [];
   for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(b) } });
   parts.push({ text: [
     `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten, die zusammen ein Rezept ergeben` : 'ein Foto einer Kochbuch- oder Rezeptseite'}. Lies das Rezept vollständig ab.`,
     ...rulesForLang(),
     'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Sonst page -1 und box leer.',
-  ].join('\n') });
-  return structured(parts, { thinking: 'LOW' });
+    context ? `Das ist der Text zum Beitrag. Nutze ihn zusätzlich zu den Bildern (Titel, Mengen, Zeiten):\n${context.slice(0, 4000)}` : '',
+  ].filter(Boolean).join('\n') });
+  return structured(parts, { thinking: 'LOW', timeoutMs, signal });
 }
 
 // Rezept aus Text (z. B. eingefügte Videobeschreibung)
-export async function recipeFromText(text, source = '') {
+// stepsFromTextOnly: Videobeschreibungen haben oft nur die Zutaten; dann keine Schritte erfinden,
+// damit die App sie anschließend aus dem Video holt.
+export async function recipeFromText(text, source = '', { timeoutMs = LIMIT_TEXT, signal = null, stepsFromTextOnly = false } = {}) {
   return structured([{ text: [
     `Hier ist ein Text${source ? ` (aus ${source})` : ''}, der ein Rezept enthält oder beschreibt. Mach daraus ein vollständiges Rezept.`,
     ...rulesForLang(),
     'Fehlen Mengen im Text, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
+    'Ignoriere Werbung, Rabattcodes, Links und Aufrufe zum Folgen.',
+    stepsFromTextOnly ? 'Wichtig: steps darf NUR Zubereitungsschritte enthalten, die wirklich im Text stehen (auch als Fließtext oder ein langer Satz). Stehen keine im Text, gib steps als leere Liste zurück und erfinde keine.' : '',
     '',
     String(text).slice(0, 20000),
-  ].join('\n') }], { thinking: 'MINIMAL' });
+  ].join('\n') }], { thinking: 'MINIMAL', timeoutMs, signal });
 }
+
+// Koch-Videos sind oft Unterhaltung: Comedy, Werbung, Nachkochen eines fremden Rezepts
+const VIDEO_RULES = [
+  'Das Video kann Unterhaltung, Comedy, Werbung oder das Nachkochen eines fremden Rezepts sein. Ignoriere Witze, Reaktionen, Geplauder, Sponsoren- und Produktwerbung, Rabattcodes und Aufrufe zum Folgen.',
+  'Lehne ein Video nie wegen Humor ab: Wird darin ein Gericht zubereitet, ist es ein Rezept.',
+  'Kochen zwei oder mehr Personen (abwechselnd, gegeneinander oder als Nachkochen), erstelle EIN gemeinsames Rezept in sinnvoller Reihenfolge, ohne die Personen zu nennen. Weichen ihre Angaben ab, gilt die Videobeschreibung, sonst das fertige Gericht.',
+  'Nenne Zutaten ohne Markennamen.',
+];
 
 export const TIKTOK_WORKER = 'https://culina-tiktok.alexschollenberger.workers.dev';
 export const MAX_INLINE_VIDEO_BYTES = 14 * 1024 * 1024;
@@ -500,18 +566,17 @@ export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
 
 // Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI). Liefert das strukturierte
 // Rezept der Seite (schema.org) oder den bereinigten Seitentext. null, wenn es nicht klappt.
-export async function fetchRecipePage(url, { timeoutMs = 15000 } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+export async function fetchRecipePage(url, { timeoutMs = 15000, signal = null } = {}) {
+  const limit = timeLimit(timeoutMs, signal);
   try {
-    const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(url)}`, { signal: controller.signal });
+    const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(url)}`, { signal: limit.signal });
     if (!res.ok) return null;
     const d = await res.json();
     return d?.ok ? d : null;
   } catch {
     return null;
   } finally {
-    clearTimeout(timer);
+    limit.done();
   }
 }
 const isoMin = (iso) => {
@@ -572,14 +637,15 @@ export function looksLikeRecipeText(text) {
 export async function fetchTikTokMeta(url, opts = {}) {
   if (!isTikTokUrl(url)) return null;
   // TikTok liefert die Beitragsdaten nicht jedes Mal mit; ein zweiter Abruf klappt meist.
-  for (let i = 0; i < 3; i += 1) {
+  const started = Date.now();
+  for (let i = 0; i < 3 && Date.now() - started < 9000; i += 1) {
     const meta = await fetchTikTokMetaOnce(url, opts);
     if (meta) return meta;
     await new Promise((r) => setTimeout(r, 700 + i * 600));
   }
   return null;
 }
-async function fetchTikTokMetaOnce(url, { timeoutMs = 15000 } = {}) {
+async function fetchTikTokMetaOnce(url, { timeoutMs = 8000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -656,6 +722,7 @@ async function deleteUploadedFile(name, key = getKey()) {
 
 // Hochgeladenes Koch-Video (z. B. gespeichertes TikTok / Reel): Bild + Sprache + eingeblendeter Text
 export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000 } = {}) {
+  // timeoutMs gilt für das Hochladen; für die KI selbst gilt LIMIT_VIDEO
   if (!getKey()) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du trägst ihn unter Einstellungen ein.');
   if (!file) throw new AiError('Keine Videodatei gewählt.');
   if (file.size > MAX_VIDEO_BYTES) throw new AiError('Das Video ist größer als 120 MB. Bitte wähle ein kürzeres Video.');
@@ -663,6 +730,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
   const prompt = [
     'Das ist ein Koch-Video (z. B. TikTok oder Reel). Schau dir das gesamte Video aufmerksam an und hör zu.',
     'Lies alle eingeblendeten Texte/Untertitel, erfasste Zutaten im Bild und gesprochene Anweisungen aus, und mach daraus ein vollständiges Rezept zum Nachkochen.',
+    ...VIDEO_RULES,
     ...rulesForLang(),
     'Fehlen genaue Mengen im Video, schätze realistische Mengen passend zum Gezeigten und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
   ].join('\n');
@@ -672,7 +740,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
     const data = await blobToBase64(file);
     return structured(
       [{ inline_data: { mime_type: mime, data }, videoMetadata: { fps: 0.5 } }, { text: prompt }],
-      { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' },
+      { timeoutMs: LIMIT_VIDEO, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' },
     );
   }
 
@@ -691,115 +759,110 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
     return await structured([
       { file_data: { mime_type: uploaded.mimeType || mime, file_uri: uploaded.uri }, videoMetadata: { fps: 0.5 } },
       { text: prompt },
-    ], { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+    ], { timeoutMs: LIMIT_VIDEO, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
   } finally {
     clearTimeout(timer);
     deleteUploadedFile(uploadedName);
   }
 }
 
-// Video- oder Webseiten-Link. YouTube prüft zuerst blitzschnell die Videobeschreibung (3–5 s),
-// und schaut sich das Video nur bei Bedarf mit kompakter Auflösung (0,5 fps + LOW) an.
-export async function recipeFromLink(url, { meta = null, extraText = '', onStage = null, timeoutMs = 180000 } = {}) {
+// Video- oder Webseiten-Link. Alle Wege zusammen haben eine feste Obergrenze.
+// YouTube: erst die Beschreibung, das Video nur, wenn dort Rezept oder Schritte fehlen.
+export async function recipeFromLink(url, { meta = null, extraText = '', onStage = null, timeoutMs = 0, signal = null } = {}) {
+  const limit = timeLimit(timeoutMs || (youTubeId(url) ? LIMIT_VIDEO : LIMIT_TEXT), signal);
+  try {
+    return await readLink(url, { meta, extraText, onStage, signal: limit.signal });
+  } finally {
+    limit.done();
+  }
+}
+
+async function readLink(url, { meta, extraText, onStage, signal }) {
   const yt = youTubeId(url);
+  const tiktok = isTikTokUrl(url);
   // Steht in der Beschreibung kein Rezept, aber ein Link zur Rezept-Webseite: dort lesen
-  const descText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
-  const siteLink = (isTikTokUrl(url) || yt) ? recipeSiteLink(descText) : '';
-  if (siteLink && !hasAmounts(descText)) {
+  const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
+  const siteLink = (tiktok || yt) ? recipeSiteLink(captionText) : '';
+  if (siteLink && !hasAmounts(captionText)) {
     onStage?.('recipe-site');
     try {
-      const viaSite = await recipeFromLink(siteLink, { timeoutMs: 60000 });
+      const viaSite = await recipeFromLink(siteLink, { timeoutMs: 20000, signal });
       if (viaSite.recipe?.isRecipe && viaSite.recipe.ingredients?.length) return { ...viaSite, viaLink: siteLink };
     } catch { /* weiter mit Beschreibung bzw. Video */ }
   }
   if (yt) {
-    const ytText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
-    if (looksLikeRecipeText(ytText)) {
+    const ytUrl = `https://www.youtube.com/watch?v=${yt}`;
+    if (looksLikeRecipeText(captionText)) {
       onStage?.('fast-text');
-      const fromDesc = await recipeFromText(ytText, `https://www.youtube.com/watch?v=${yt}`);
-      if (fromDesc.recipe?.isRecipe && fromDesc.recipe.ingredients.length >= 2 && fromDesc.recipe.steps.length >= 2) {
-        return fromDesc;
+      try {
+        const fromDesc = await recipeFromText(captionText, ytUrl, { timeoutMs: 25000, signal, stepsFromTextOnly: true });
+        if (fromDesc.recipe?.isRecipe && fromDesc.recipe.ingredients.length >= 2 && fromDesc.recipe.steps.length >= 2) return fromDesc;
+      } catch (ex) {
+        // Ungültiger Schlüssel oder Zeit um: nicht weiter probieren
+        if (signal.aborted || ex.status === 401 || ex.status === 403) throw ex;
       }
     }
     onStage?.('yt-video');
-    const ctxHint = [meta?.title ? `Videotitel: ${meta.title}` : '', meta?.desc ? `Videobeschreibung:\n${meta.desc.slice(0, 2000)}` : ''].filter(Boolean).join('\n');
+    const ctxHint = [meta?.title ? `Videotitel: ${meta.title}` : '', meta?.desc ? `Videobeschreibung:\n${meta.desc.slice(0, 5000)}` : '', extraText ? `Mitgesendeter Text:\n${extraText.slice(0, 3000)}` : ''].filter(Boolean).join('\n');
     const fps = meta?.lengthSeconds > 900 ? 0.2 : meta?.lengthSeconds > 300 ? 0.33 : 0.5;
-    return structured([
-      { file_data: { file_uri: `https://www.youtube.com/watch?v=${yt}` }, videoMetadata: { fps } },
-      { text: ['Das ist ein Koch-Video. Schau es dir an und mach daraus ein Rezept zum Nachkochen: alle Zutaten mit Mengen (gesprochen, eingeblendet oder in der Beschreibung) und alle Schritte.', ctxHint, ...rulesForLang(), 'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.'].filter(Boolean).join('\n') },
-    ], { timeoutMs, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+    const res = await structured([
+      { file_data: { file_uri: ytUrl }, videoMetadata: { fps } },
+      { text: [
+        'Das ist ein Koch-Video. Mach daraus ein Rezept zum Nachkochen mit allen Zutaten und allen Schritten.',
+        'Mengen: Stehen sie in der Videobeschreibung unten, übernimm genau diese, auch wenn im Video nichts oder etwas anderes gesagt wird. Sonst nimm die gesprochenen oder eingeblendeten Mengen.',
+        'Schritte: Nimm sie aus dem Video (Bild, Ton, eingeblendeter Text). Temperaturen und Zeiten aus der Beschreibung gehören dazu.',
+        ...VIDEO_RULES,
+        ctxHint,
+        ...rulesForLang(),
+        'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
+      ].filter(Boolean).join('\n') },
+    ], { timeoutMs: LIMIT_VIDEO, signal, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+    if (!meta?.desc && !extraText && res.recipe.isRecipe) res.recipe.problem = [res.recipe.problem, tr_('yt_no_desc')].filter(Boolean).join(' ');
+    return res;
   }
-  const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
-  if (captionText.length >= 40) {
-    const fromTxt = await recipeFromText(captionText, meta?.canonicalUrl || url);
-    if (fromTxt.recipe?.isRecipe) return fromTxt;
-  }
-  if (isTikTokUrl(url)) {
-    return {
-      recipe: {
-        isRecipe: false,
-        problem: siteLink
-          ? `In der Beschreibung dieses TikToks steht kein Rezept, und die verlinkte Seite (${new URL(siteLink).hostname}) ließ sich nicht auslesen. Öffne die Seite und kopiere das Rezept als Text hierher, oder tippe unten auf „Gespeichertes Video auswählen“.`
-          : 'In der Beschreibung dieses TikToks steht kein Rezept (vermutlich wird es nur im Video gesprochen). Tippe unten auf „Gespeichertes Video auswählen“ – dann liest die KI das Rezept direkt aus dem Video.',
-      },
+  if (tiktok) {
+    const noRecipe = {
+      recipe: { isRecipe: false, problem: siteLink ? tr_('tiktok_site_failed', { host: new URL(siteLink).hostname }) : tr_('tiktok_no_recipe') },
       model: '',
     };
+    // Ohne KI vorab prüfen: Ein kurzer Spruch ohne Mengen oder Rezeptwörter ist kein Rezept
+    if (captionText.length < 40 || (captionText.length < 120 && !looksLikeRecipeText(captionText))) return noRecipe;
+    const fromTxt = await recipeFromText(captionText, meta?.canonicalUrl || url, { signal });
+    return fromTxt.recipe?.isRecipe ? fromTxt : noRecipe;
+  }
+  if (captionText.length >= 40) {
+    const fromTxt = await recipeFromText(captionText, url, { signal });
+    if (fromTxt.recipe?.isRecipe) return fromTxt;
   }
   // Webseiten zuerst selbst lesen (Rezept-Block der Seite), erst danach Geminis Seitenleser
-  const page = await fetchRecipePage(url);
+  const page = await fetchRecipePage(url, { timeoutMs: 12000, signal });
   const pageText = pageRecipeText(page);
   if (pageText) {
-    const fromPage = await recipeFromText(pageText, page.url || url);
+    const fromPage = await recipeFromText(pageText, page.url || url, { signal });
     if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImage: page.recipe?.image || '', pageImages: page.recipe?.images || [] };
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const metaLines = [
-    meta?.title ? `Videotitel / Beschreibung laut TikTok: ${meta.title}` : '',
-    meta?.authorName ? `Kanal / Ersteller: ${meta.authorName}` : '',
-    meta?.videoId ? `Video-ID: ${meta.videoId}` : '',
-    extraText ? `Mitgesendeter Text: ${extraText}` : '',
-  ].filter(Boolean);
   const prompt = [
     `Öffne diesen Link: ${url}`,
-    ...metaLines,
-    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. TikTok, Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
+    extraText ? `Mitgesendeter Text: ${extraText}` : '',
+    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
     'Steht auf einer Rezeptseite ein Rezept-Block (Zutatenliste mit Mengen und Zubereitungsschritte, oft unten auf der Seite), übernimm genau dieses Rezept vollständig.',
-    isTikTokUrl(url)
-      ? 'Wichtig: Erfinde KEIN fremdes Rezept, wenn die Seite und Beschreibung keine konkreten Angaben zu genau diesem Gericht liefern. Setze in diesem Fall isRecipe auf false und schreib in problem: „TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf ‚Gespeichertes Video auswählen‘ – dann liest die KI das Rezept direkt aus dem Video.“'
-      : 'Wichtig: Erfinde KEIN Rezept. Steht auf der Seite kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
+    'Wichtig: Erfinde KEIN Rezept. Steht auf der Seite kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
     ...rulesForLang(),
     'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
-  ].join('\n');
-  const run = (model) => {
+  ].filter(Boolean).join('\n');
+  const run = async (model, sig) => {
     const generationConfig = { temperature: 0.2 };
     const tc = thinkingConfigFor(model, 'LOW');
     if (tc) generationConfig.thinkingConfig = tc;
-    return call({
+    return parseJson(textOf(await call({
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       tools: [{ url_context: {} }],
       generationConfig,
-    }, controller.signal, model);
+    }, sig, model)));
   };
-  try {
-    const { data, model } = await withFallback(run, controller.signal);
-    const parsed = normRecipe(parseJson(textOf(data)));
-    return { recipe: parsed, model };
-  } catch (ex) {
-    if (isTikTokUrl(url) && ex instanceof AiError && (ex.status === 429 || ex.status === 400)) {
-      return {
-        recipe: {
-          isRecipe: false,
-          problem: 'TikTok gibt das Rezept über den Link nicht frei. Tippe unten auf „Gespeichertes Video auswählen“ – dann liest die KI das Rezept direkt aus dem Video.',
-        },
-        model: '',
-      };
-    }
-    throw ex;
-  } finally {
-    clearTimeout(timer);
-  }
+  const { data, model } = await withFallback(run, signal);
+  return { recipe: normRecipe(data), model };
 }
 
 // ---------- Gerichtsbild aus dem Video selbst
@@ -852,11 +915,11 @@ export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000 } = {
     parts.push({ inline_data: { mime_type: list[i].type || 'image/jpeg', data: await blobToBase64(list[i]) } });
   }
   parts.push({ text: prompt });
-  const run = (model) => {
+  const run = (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: FRAME_SCHEMA, temperature: 0 };
     const tc = thinkingConfigFor(model, 'LOW');
     if (tc) generationConfig.thinkingConfig = tc;
-    return call({ contents: [{ role: 'user', parts }], generationConfig }, controller.signal, model);
+    return call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model);
   };
   try {
     const { data } = await withFallback(run, controller.signal);
@@ -963,14 +1026,14 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
   ].filter(Boolean).join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => {
+  const run = (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: NUTRITION_SCHEMA, temperature: 0.2 };
     const tc = thinkingConfigFor(model, 'MINIMAL');
     if (tc) generationConfig.thinkingConfig = tc;
-    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, controller.signal, model);
+    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal);
+    const { data, model } = await withFallback(run, controller.signal, { hedgeMs: 0 });
     const nutrition = normNutrition(parseJson(textOf(data)));
     if (!nutrition) throw new AiError('Die KI konnte keine Nährwerte schätzen. Versuch es noch einmal.');
     return { nutrition, model };
@@ -1154,14 +1217,14 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => {
+  const run = (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: TRANSLATE_SCHEMA, temperature: 0.15 };
     const tc = thinkingConfigFor(model, 'MINIMAL');
     if (tc) generationConfig.thinkingConfig = tc;
-    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, controller.signal, model);
+    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal);
+    const { data, model } = await withFallback(run, controller.signal, { hedgeMs: 0 });
     const tr = parseJson(textOf(data));
     const translated = mergeRecipeSnapshot(recipe, tr, target, i18n);
     translated.i18n = { ...i18n, [target]: recipeTextSnapshot(translated) };
@@ -1198,14 +1261,14 @@ export async function translateBookMeta(book, targetLang = getLang(), { timeoutM
   ].join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => {
+  const run = (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: BOOK_META_SCHEMA, temperature: 0.15 };
     const tc = thinkingConfigFor(model, 'MINIMAL');
     if (tc) generationConfig.thinkingConfig = tc;
-    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, controller.signal, model);
+    return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data } = await withFallback(run, controller.signal);
+    const { data } = await withFallback(run, controller.signal, { hedgeMs: 0 });
     const tr = parseJson(textOf(data));
     const title = String(tr?.title || '').trim() || book?.title || '';
     const subtitle = String(tr?.subtitle || '').trim();

@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.12.1';
+export const APP_VERSION = '0.13.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -629,7 +629,7 @@ async function checkForUpdate() {
     const reg = await navigator.serviceWorker?.getRegistration?.();
     await reg?.update?.().catch(() => {});
     await newWorkerReady(reg);
-    const busy = [...jobs.values()].some((x) => x.status === 'busy');
+    const busy = imagePending.size > 0 || [...jobs.values()].some((x) => x.status === 'busy');
     const tried = sessionStorage.getItem('culina.reloadFor') === latest;
     if (busy || tried || route().page === 'bearbeiten' || document.querySelector('.sheet-wrap.open')) {
       toast(t('update_ready', { v: latest }), { label: t('update_reload'), run: () => location.reload() }, 12000);
@@ -870,6 +870,9 @@ async function runJob(token) {
       });
     } else if (j.kind === 'link') {
       const yt = AI.youTubeId(j.link);
+      // Eine Obergrenze für den ganzen Auftrag: Abrufen, Lesen und KI zusammen
+      const deadline = Date.now() + (yt ? AI.LIMIT_VIDEO : AI.LIMIT_TEXT);
+      const remaining = () => Math.max(8000, deadline - Date.now());
       if (AI.isTikTokUrl(j.link)) {
         j.stage = t('new_busy_tiktok_load');
         jobUpdate(j);
@@ -878,8 +881,8 @@ async function runJob(token) {
         // Gerichtsfoto direkt parallel zur KI laden (spart Wartezeit nach der KI-Antwort)
         const coverSrcs = [...(meta?.covers || []), meta?.cover, meta?.images?.[0]].filter(Boolean);
         if (coverSrcs.length) coverPromise = bestImage(coverSrcs, fetchProxiedImage);
-        const textLen = [meta?.title, meta?.desc, j.extraText].filter(Boolean).join(' ').trim().length;
-        if (meta?.isPhoto && meta.images?.length && textLen < 80) {
+        // Fotobeiträge: immer die Bilder lesen, der Beschreibungstext kommt als Zusatz dazu
+        if (meta?.isPhoto && meta.images?.length) {
           j.stage = t('new_busy_tiktok_slides');
           jobUpdate(j);
           const slideBlobs = (await Promise.all(meta.images.slice(0, 4).map(fetchProxiedImage))).filter(Boolean);
@@ -887,7 +890,9 @@ async function runJob(token) {
             pages = await Promise.all(slideBlobs.map((b) => Img.shrink(b, 1600)));
             slideOriginals = slideBlobs;
             coverBlob = slideBlobs[0];
-            res = await AI.recipeFromPhotos(pages);
+            const context = [meta.title, meta.desc, j.extraText].filter(Boolean).join('\n\n');
+            res = await AI.recipeFromPhotos(pages, { context, timeoutMs: remaining() });
+            if (!res.recipe.isRecipe) res.recipe.problem = t('tiktok_no_recipe');
           }
         }
         if (!res) {
@@ -896,6 +901,7 @@ async function runJob(token) {
           res = await AI.recipeFromLink(j.link, {
             meta,
             extraText: j.extraText || '',
+            timeoutMs: remaining(),
             onStage: (st) => {
               if (!alive(token) || st !== 'recipe-site') return;
               j.stage = t('new_busy_site');
@@ -913,6 +919,7 @@ async function runJob(token) {
         res = await AI.recipeFromLink(j.link, {
           meta,
           extraText: j.extraText || '',
+          timeoutMs: remaining(),
           onStage: (st) => {
             if (!alive(token)) return;
             j.stage = st === 'fast-text' ? t('new_busy_tiktok_ai') : st === 'recipe-site' ? t('new_busy_site') : (ytMin ? t('new_busy_yt_len', { min: ytMin }) : t('new_busy_yt'));
@@ -944,35 +951,61 @@ async function runJob(token) {
       r.source.pageIds.push(pid);
     }
     const yt = j.kind === 'link' ? AI.youTubeId(j.link) : '';
-    if (j.kind === 'photo' && rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
+    // Fotos mit Link sind Screenshots fremder Beiträge: wie Videobilder behandeln (nie Personen)
+    const ownPhoto = j.kind === 'photo' && !j.link;
+    if (ownPhoto && rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
       // Eigene Kochbuch-Fotos: Bild des Gerichts direkt ausschneiden
       const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
       await storeDishImage(r, await Img.shrink(srcBlob, DISH_MAX, rec.dishPhoto.box, DISH_Q));
-    } else if (j.kind !== 'photo' && j.kind !== 'text') {
-      // Bilder aus Videos und Beiträgen fremder Leute: nur das Gericht, nie Personen
-      j.stage = t('new_busy_image');
-      jobUpdate(j);
-      // Alle Bilder aus dem Video/Beitrag sammeln (volle Auflösung); die KI wählt das schönste
-      let frames = [];
-      if (slideOriginals.length) frames = slideOriginals.slice(0, 4);
-      if (!frames.length && framePromise) frames = await framePromise;
-      if (!frames.length && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
-        const c = coverBlob || (coverPromise ? await coverPromise : await bestImage([...(meta.covers || []), meta.cover, meta.images?.[0]], fetchProxiedImage));
-        if (c) frames = [c];
-      }
-      if (!frames.length && yt) frames = await youTubeFrames(yt);
-      const pick = await safeDishImage(frames, r.title, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
-      if (pick) await storeDishImage(r, pick.blob, pick.credit);
     }
     await DB.putRecipe(r);
     await loadAll();
+    // Bilder aus Videos und Beiträgen kommen danach: Das Rezept ist sofort da
+    const wantsImage = !ownPhoto && j.kind !== 'text';
+    if (wantsImage) imagePending.add(r.id);
     jobDone(j, `#/r/${r.id}`, t('job_done_title', { title: r.title }));
+    if (wantsImage) {
+      addDishImage(r.id, r.title, async () => {
+        // Alle Bilder aus dem Video/Beitrag sammeln (volle Auflösung); die KI wählt das schönste
+        let frames = [];
+        if (slideOriginals.length) frames = slideOriginals.slice(0, 4);
+        if (!frames.length && j.kind === 'photo') frames = pages;
+        if (!frames.length && framePromise) frames = await framePromise;
+        if (!frames.length && (coverBlob || coverPromise || meta?.cover || meta?.images?.[0])) {
+          const c = coverBlob || (coverPromise ? await coverPromise : await bestImage([...(meta.covers || []), meta.cover, meta.images?.[0]], fetchProxiedImage));
+          if (c) frames = [c];
+        }
+        if (!frames.length && yt) frames = await youTubeFrames(yt);
+        return safeDishImage(frames, r.title, { siteImage: res?.pageImages?.length ? res.pageImages : (res?.pageImage || ''), siteUrl: res?.viaLink || (j.kind === 'link' && !yt && !AI.isTikTokUrl(j.link) ? j.link : '') });
+      });
+    }
   } catch (ex) {
     if (!alive(token)) return;
     j.status = 'error';
     j.error = ex.message || 'Unbekannter Fehler';
     jobFailed(j);
   }
+}
+
+// Rezepte, deren Bild noch gesucht wird
+const imagePending = new Set();
+// Sucht das Gerichtsbild im Hintergrund und hängt es an das schon gespeicherte Rezept
+async function addDishImage(id, title, findImage) {
+  let pick = null;
+  try { pick = await findImage(); } catch { /* ohne Bild */ }
+  imagePending.delete(id);
+  // Inzwischen gelöscht oder selbst ein Bild gewählt: nichts überschreiben
+  const r = byId(id);
+  if (!r) return;
+  if (pick && !r.imageId) {
+    try {
+      await storeDishImage(r, pick.blob, pick.credit);
+      await DB.putRecipe(r);
+    } catch { /* Speicher voll: Rezept bleibt ohne Bild */ }
+  }
+  const { page, arg } = route();
+  if (document.querySelector('.sheet-wrap.open')) return;
+  if (page === 'home' || page === 'regal' || (page === 'r' && arg === id)) render();
 }
 
 // Speichert ein Gerichtsbild am Rezept (offline in IndexedDB)
@@ -1226,6 +1259,7 @@ function viewNew() {
   return `${top}${what}<div class="status"><h1>${esc(j.status === 'none' ? t('new_none') : t('new_err'))}</h1><p>${esc(j.error)}</p></div>
     ${linkHelp}
     <div class="btn-col">
+      ${j.kind === 'link' ? `<button class="btn primary block" type="button" data-act="job-shot">${icon.camera}${esc(t('shot_btn'))}</button>` : ''}
       <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">${esc(t('new_retry'))}</button>
       ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}${esc(t('new_photo_again'))}</button>` : ''}
     </div>`;
@@ -1337,6 +1371,7 @@ function viewRecipe(id) {
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
+      ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
       <section class="sec">
@@ -1723,8 +1758,11 @@ function openShareRecipeSheet(r) {
     else share(r.title, recipeText(r));
   }));
 }
-function pickPhotos() {
-  if (!AI.hasKey()) { openKeySheet(pickPhotos); return; }
+// link: Screenshots zu einem Link, der sich nicht lesen ließ (der Link bleibt als Quelle)
+let photoLink = '';
+function pickPhotos(link = '') {
+  if (!AI.hasKey()) { openKeySheet(() => pickPhotos(link)); return; }
+  photoLink = link || '';
   photoInput.click();
 }
 function openLinkSheet() {
@@ -2314,7 +2352,8 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'book-flip': flipBook(el.dataset.id, Number(el.dataset.d) || 0); break;
-    case 'add-photo': pickPhotos(); break;
+    case 'add-photo': pickPhotos(job?.kind === 'photo' && route().page === 'neu' ? job.link : ''); break;
+    case 'job-shot': if (job) pickPhotos(job.link); break;
     case 'add-link': openLinkSheet(); break;
     case 'add-shared': shareInput.click(); break;
     case 'add-text': openTextSheet(); break;
@@ -2512,7 +2551,9 @@ async function setRecipeImage(r, blob) {
 photoInput.addEventListener('change', () => {
   const files = [...(photoInput.files || [])].slice(0, 4);
   photoInput.value = '';
-  if (files.length) startJob('photo', { files });
+  const link = photoLink;
+  photoLink = '';
+  if (files.length) startJob('photo', link ? { files, link } : { files });
 });
 ownInput.addEventListener('change', async () => {
   const file = ownInput.files?.[0];

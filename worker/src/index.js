@@ -361,13 +361,41 @@ function ytFromPlayer(j) {
     author: String(vd.author || ''),
   };
 }
-async function handleYouTube(request, id) {
+// Offizielle YouTube Data API (10.000 Abrufe am Tag kostenlos). Der Schlüssel liegt als Geheimnis
+// YOUTUBE_API_KEY bei Cloudflare, nie im Repository. null, wenn die Abfrage nicht klappt.
+async function ytFromApi(id, key, signal) {
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${id}`, {
+    signal,
+    headers: { 'X-Goog-Api-Key': key },
+  });
+  if (!res.ok) {
+    console.error(JSON.stringify({ event: 'yt_api_http', status: res.status, id }));
+    await res.body?.cancel();
+    return null;
+  }
+  const v = (await res.json())?.items?.[0];
+  if (!v?.snippet) return null;
+  const d = String(v.contentDetails?.duration || '').match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+  return {
+    title: String(v.snippet.title || ''),
+    desc: String(v.snippet.description || ''),
+    lengthSeconds: d ? (Number(d[1] || 0) * 86400) + (Number(d[2] || 0) * 3600) + (Number(d[3] || 0) * 60) + Number(d[4] || 0) : 0,
+    author: String(v.snippet.channelTitle || ''),
+    via: 'api',
+  };
+}
+async function handleYouTube(request, id, env) {
   if (!/^[\w-]{11}$/.test(id)) return json({ ok: false, error: 'Ungültige Video-ID.' }, request, 400);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
     let info = null;
-    try {
+    const key = String(env?.YOUTUBE_API_KEY || '').trim();
+    if (key) {
+      try { info = await ytFromApi(id, key, controller.signal); } catch { /* Rückfall unten */ }
+    }
+    // Ohne Schlüssel (oder wenn die Schnittstelle ausfällt): bisheriger Weg
+    if (!info) try {
       const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         signal: controller.signal,
@@ -400,7 +428,7 @@ async function handleYouTube(request, id) {
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
     }
@@ -411,7 +439,7 @@ export default {
     const target = url.searchParams.get('url') || '';
     if (url.pathname === '/img') return handleImage(request, target);
     if (url.pathname === '/page') return handlePage(request, target);
-    if (url.pathname === '/yt') return handleYouTube(request, url.searchParams.get('id') || '');
+    if (url.pathname === '/yt') return handleYouTube(request, url.searchParams.get('id') || '', env);
     if (!target) return json({ ok: true, service: 'culina-tiktok' }, request, 200, 'public, max-age=60');
     return handleLookup(request, target);
   },
