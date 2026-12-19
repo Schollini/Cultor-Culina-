@@ -205,14 +205,14 @@ ok('im Konto fehlt dadurch nichts', (await recipes(a)).length === 6, await title
 
 // ---------- 7. Passwort
 const codes = async () => (await (await fetch(`${AUTH}/emulator/v1/projects/demo-culina/oobCodes`, owner)).json()).oobCodes || [];
-const verify = (await codes()).find((x) => x.requestType === 'VERIFY_EMAIL');
+const verify = (await codes()).findLast((x) => x.requestType === 'VERIFY_EMAIL' && x.email === MAIL);
 ok('Bestätigungsmail wurde verschickt', !!verify);
 await fetch(verify.oobLink); await syncNow(a);
 ok('Bestätigung kommt in der App an', (await info(a)).verified === true);
 await form(e, 'acc-signin', { email: MAIL }).catch(() => {});
 await e.click('[data-other]'); await e.click('.sheet [type="submit"]');
 ok('Passwort vergessen: Hinweis auf das Postfach', await until(async () => /Postfach/.test(await e.textContent('.sheet'))));
-const reset = (await codes()).find((x) => x.requestType === 'PASSWORD_RESET');
+const reset = (await codes()).findLast((x) => x.requestType === 'PASSWORD_RESET' && x.email === MAIL);
 await fetch(`${reset.oobLink}&newPassword=ganz-neu-456`);
 ok('unbekannte Adresse verrät nichts', !(await call(e, 'account', 'resetPassword', 'niemand@beispiel.de')).e);
 ok('Adresse schon vergeben', (await call(g, 'account', 'register', MAIL, 'egal-12345')).e === 'in_use');
