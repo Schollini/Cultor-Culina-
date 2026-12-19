@@ -34,4 +34,19 @@ export const icon = {
   filter: svg('<path d="M4 6h16M7 12h10M10 18h4"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>'),
   sort: svg('<path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/>'),
+  chevronDown: svg('<path d="M6 9l6 6 6-6"/>'),
+  shield: svg('<path d="M12 3l7 3v5c0 4.8-3 8.8-7 10-4-1.2-7-5.2-7-10V6l7-3z"/>'),
 };
+
+export function flagSvg(id) {
+  if (id === 'de') {
+    return '<svg class="flag-ico" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="5.67" fill="#181818"/><rect y="5.67" width="24" height="5.67" fill="#DD2E2E"/><rect y="11.33" width="24" height="5.67" fill="#FFCE00"/></svg>';
+  }
+  if (id === 'en') {
+    return '<svg class="flag-ico" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="17" fill="#012169"/><path d="M0 0L24 17M24 0L0 17" stroke="#FFF" stroke-width="3.2"/><path d="M0 0L24 17M24 0L0 17" stroke="#C8102E" stroke-width="1.6"/><path d="M12 0V17M0 8.5H24" stroke="#FFF" stroke-width="5"/><path d="M12 0V17M0 8.5H24" stroke="#C8102E" stroke-width="2.8"/></svg>';
+  }
+  if (id === 'ru') {
+    return '<svg class="flag-ico" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="5.67" fill="#FFFFFF"/><rect y="5.67" width="24" height="5.67" fill="#0039A6"/><rect y="11.33" width="24" height="5.67" fill="#D52B1E"/></svg>';
+  }
+  return '';
+}

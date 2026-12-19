@@ -2,13 +2,13 @@
 import * as DB from './db.js';
 import * as AI from './ai.js';
 import * as Img from './images.js';
-import { icon } from './icons.js';
+import { icon, flagSvg } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.11.3';
+export const APP_VERSION = '0.12.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -288,6 +288,28 @@ function filterBarHtml({ cat = 'all', cuisine = 'all', sort = 'newest', count = 
     </div>` : ''}`;
 }
 
+function spotlightCard(r) {
+  const img = imageUrl(r);
+  const cat = Catalog.categoryById(Catalog.primaryCategory(r));
+  const cui = Catalog.cuisineById(Catalog.primaryCuisine(r));
+  const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
+  const kcal = r.nutrition?.per100g?.kcal > 0 ? `~${r.nutrition.per100g.kcal} kcal` : '';
+  const metaParts = [cat?.label || '', cui?.label || '', kcal || (r.servings ? pl(r.servings, 'portion') : '')].filter(Boolean);
+  return `<a class="spot-card" href="#/r/${esc(r.id)}">
+    <span class="spot-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
+      <span class="spot-eyebrow">${esc(t('home_spotlight'))}</span>
+      ${time ? `<span class="rc-time spot-time">${esc(time)}</span>` : ''}
+    </span>
+    <span class="spot-body">
+      <span class="spot-txt">
+        <b>${esc(r.title)}</b>
+        <span>${esc(metaParts.join(' · ') || t('recipe_fallback'))}</span>
+      </span>
+      <span class="spot-cta">${esc(t('home_open'))}</span>
+    </span>
+  </a>`;
+}
+
 function viewHome() {
   document.title = 'Cultor Culina';
   if (!recipes.length) {
@@ -304,13 +326,17 @@ function viewHome() {
       </div>`;
   }
   const list = Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, cuisine: cuisineFilter, sort: sortBy });
+  const showSpot = !query.trim() && catFilter === 'all' && cuisineFilter === 'all' && sortBy === 'newest' && list.length >= 2;
+  const gridHtml = list.length
+    ? (showSpot
+      ? `${spotlightCard(list[0])}<div class="rgrid">${list.slice(1).map(card).join('')}</div>`
+      : `<div class="rgrid">${list.map(card).join('')}</div>`)
+    : `<div class="empty-filter"><p class="muted">${esc(t('empty_filter'))}</p>
+          <button class="btn outline sm" type="button" data-act="reset-filters">${esc(t('reset_filters'))}</button></div>`;
   return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_count_sub', { count: pl(recipes.length, 'recipe') }))}</p></header>
     <label class="search search-top">${icon.search}<span class="visually-hidden">${esc(t('search_sr'))}</span><input type="search" id="q" placeholder="${esc(t('search_ph'))}" value="${esc(query)}" autocomplete="off"></label>
     ${filterBarHtml({ cat: catFilter, cuisine: cuisineFilter, sort: sortBy, count: list.length })}
-    ${list.length
-      ? `<div class="rgrid">${list.map(card).join('')}</div>`
-      : `<div class="empty-filter"><p class="muted">${esc(t('empty_filter'))}</p>
-          <button class="btn outline sm" type="button" data-act="reset-filters">${esc(t('reset_filters'))}</button></div>`}
+    ${gridHtml}
     <button class="fab" type="button" data-act="add" aria-label="${esc(t('add_recipe_aria'))}">${icon.plus}</button>`;
 }
 
@@ -1427,13 +1453,18 @@ function viewShopping() {
       <span class="tick" aria-hidden="true">${icon.check}</span>
       <span class="amt">${esc([fmtAmount(x.amount), x.unit].filter(Boolean).join(' '))}</span>
       <span class="nm">${esc(x.name)}${x.from?.length ? `<small>${esc(x.from.join(', '))}</small>` : ''}</span></button></li>`;
+  const pct = list.length ? Math.round((done.length / list.length) * 100) : 0;
   const sub = list.length
     ? t('shop_status', { open: open.length, done: done.length ? t('shop_status_done', { n: done.length }) : '' })
     : t('shop_empty_sub');
-  return `<header class="page-hero"><h1 class="display">${esc(t('shop_title'))}</h1><p class="hero-sub">${esc(sub)}</p></header>
+  return `<header class="page-hero shop-hero">
+      <div><h1 class="display">${esc(t('shop_title'))}</h1><p class="hero-sub">${esc(sub)}</p></div>
+      ${list.length ? `<span class="shop-pct">${pct} %</span>` : ''}
+    </header>
+    ${list.length ? `<div class="shop-progress" aria-hidden="true"><span style="width:${pct}%"></span></div>` : ''}
     <form class="add-item" data-form="shop-add"><input name="t" placeholder="${esc(t('shop_add_ph'))}" autocomplete="off"><button class="icon-btn" type="submit" aria-label="+">${icon.plus}</button></form>
-    ${open.length ? `<ul class="ingr shop">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-art">${icon.cart}</span><p>${esc(t('shop_empty_hint'))}</p></div>`}
-    ${done.length ? `<h2 class="sub-title">${esc(t('shop_done_title'))}</h2><ul class="ingr shop">${done.map(row).join('')}</ul>` : ''}
+    ${open.length ? `<ul class="ingr shop shop-card">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-art">${icon.cart}</span><p>${esc(t('shop_empty_hint'))}</p></div>`}
+    ${done.length ? `<h2 class="sub-title">${esc(t('shop_done_title'))}</h2><ul class="ingr shop shop-card">${done.map(row).join('')}</ul>` : ''}
     ${list.length ? `<div class="btn-col">
       <button class="btn primary block" type="button" data-act="shop-share">${icon.share}${esc(t('shop_share'))}</button>
       <p class="muted small center">${esc(t('shop_share_hint'))}</p>
@@ -1461,38 +1492,114 @@ function shoppingText() {
   return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), x.unit, x.name].filter(Boolean).join(' ')}`).join('\n');
 }
 
-// ---------- Einstellungen
+// ---------- Einstellungen (Atelier Bistro kompakt + aufklappbare Flaggen-Sprachliste)
+let setLangOpen = false;
+let setAiOpen = false;
+
 function viewSettings() {
   document.title = `${t('set_title')} · Cultor Culina`;
   const other = AI.otherKey();
   const curLang = I18n.getLang();
+  const curInfo = I18n.langInfo(curLang);
+  const hasKey = AI.hasKey();
+  const aiExpanded = setAiOpen || !hasKey;
+  const bookCount = Books.getBooks().length;
   return `<header class="page-hero"><h1 class="display">${esc(t('set_title'))}</h1></header>
-    <section class="sec">
-      <h2>${esc(t('set_lang_title'))}</h2>
-      <p class="muted">${esc(t('set_lang_desc'))}</p>
-      <div class="seg tri" role="group" aria-label="${esc(t('set_lang_title'))}">
-        ${I18n.LANGS.map((l) => `<button type="button" data-act="set-lang" data-lang="${l.id}" aria-pressed="${l.id === curLang}">${esc(l.native)}</button>`).join('')}
-      </div>
-      ${langSync ? `<p class="sync-inline"><span class="spinner sm" aria-hidden="true"></span><span>${esc(t('sync_translating', { lang: t(`lang_name_${langSync.targetLang}`), done: langSync.done, total: langSync.total }))}</span></p>` : ''}
-    </section>
-    <section class="sec">
-      <h2>${esc(t('set_ai_title'))}</h2>
-      <p class="muted">${esc(AI.hasKey() ? t('set_ai_has_key') : t('set_ai_no_key'))}</p>
-      <div class="btn-col">
-        <button class="btn ${AI.hasKey() ? 'outline' : 'primary'} block" type="button" data-act="key">${esc(AI.hasKey() ? t('set_key_change') : t('set_key_add'))}</button>
-        ${other ? `<button class="btn outline block" type="button" data-act="key-take">${esc(t('set_key_take'))}</button>` : ''}
-      </div>
-      <label class="field"><span>${esc(t('set_model'))}</span><select data-act="model">${AI.MODELS.map((m) => `<option value="${m.id}" ${m.id === AI.getModel() ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
-    </section>
-    <section class="sec">
-      <h2>${esc(t('set_backup_title'))}</h2>
-      <p class="muted">${esc(t('set_backup_desc'))}</p>
-      <div class="btn-col">
-        <button class="btn outline block" type="button" data-act="export">${icon.download}${esc(t('set_export'))}</button>
-        <button class="btn outline block" type="button" data-act="import">${icon.upload}${esc(t('set_import'))}</button>
-      </div>
-    </section>
-    <p class="muted small center">Cultor Culina ${APP_VERSION}<br>${esc(t('rights'))}</p>`;
+    <div class="set-stack">
+      <section class="set-group">
+        <h2 class="set-grp-lbl">${esc(t('set_grp_lang'))}</h2>
+        <div class="set-card">
+          <button class="set-row" type="button" data-act="toggle-set-lang" aria-expanded="${setLangOpen}">
+            <span class="set-row-l">
+              ${flagSvg(curLang)}
+              <span class="set-row-txt"><b>${esc(t('set_lang_title'))}</b><span>${esc(curInfo.native)}</span></span>
+            </span>
+            <span class="set-chevron${setLangOpen ? ' is-open' : ''}">${icon.chevronDown}</span>
+          </button>
+          ${setLangOpen ? `<div class="set-lang-list" role="group" aria-label="${esc(t('set_lang_title'))}">
+            ${I18n.LANGS.map((l) => {
+              const on = l.id === curLang;
+              return `<button class="set-lang-item${on ? ' is-on' : ''}" type="button" data-act="set-lang" data-lang="${l.id}" aria-pressed="${on}">
+                <span class="set-row-l">
+                  ${flagSvg(l.id)}
+                  <span class="set-row-txt"><b>${esc(l.native)}</b><span>${esc(t(`lang_name_${l.id}`))}</span></span>
+                </span>
+                <span class="set-check" aria-hidden="true">${on ? icon.check : ''}</span>
+              </button>`;
+            }).join('')}
+          </div>` : ''}
+          ${langSync ? `<p class="sync-inline set-sync"><span class="spinner sm" aria-hidden="true"></span><span>${esc(t('sync_translating', { lang: t(`lang_name_${langSync.targetLang}`), done: langSync.done, total: langSync.total }))}</span></p>` : ''}
+        </div>
+      </section>
+
+      <section class="set-group">
+        <h2 class="set-grp-lbl">${esc(t('set_grp_ai'))}</h2>
+        <div class="set-card">
+          <button class="set-row" type="button" data-act="toggle-set-ai" aria-expanded="${aiExpanded}">
+            <span class="set-row-l">
+              <span class="set-icon accent">${icon.sparkle}</span>
+              <span class="set-row-txt">
+                <b>${esc(t('set_ai_title'))}</b>
+                <span class="set-status"><i class="set-dot ${hasKey ? 'is-ok' : 'is-warn'}" aria-hidden="true"></i>${esc(hasKey ? t('set_ai_active', { model: AI.modelName(AI.getModel()) }) : t('set_ai_missing'))}</span>
+              </span>
+            </span>
+            <span class="set-chevron${aiExpanded ? ' is-open' : ''}">${icon.chevronDown}</span>
+          </button>
+          ${aiExpanded ? `<div class="set-ai-body">
+            <p class="muted small" style="margin:0">${esc(hasKey ? t('set_ai_has_key') : t('set_ai_no_key'))}</p>
+            <div class="set-btn-row flush">
+              <button class="btn ${hasKey ? 'outline' : 'primary'} sm" type="button" data-act="key">${esc(hasKey ? t('set_key_change') : t('set_key_add'))}</button>
+              ${other ? `<button class="btn outline sm" type="button" data-act="key-take">${esc(t('set_key_take'))}</button>` : ''}
+            </div>
+            <label class="field" style="margin:0"><span>${esc(t('set_model'))}</span><select data-act="model">${AI.MODELS.map((m) => `<option value="${m.id}" ${m.id === AI.getModel() ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
+          </div>` : ''}
+        </div>
+      </section>
+
+      <section class="set-group">
+        <h2 class="set-grp-lbl">${esc(t('set_grp_backup'))}</h2>
+        <div class="set-card">
+          <div class="set-row is-static">
+            <span class="set-row-l">
+              <span class="set-icon herb">${icon.download}</span>
+              <span class="set-row-txt">
+                <b>${esc(t('set_backup_title'))}</b>
+                <span>${esc(t('set_backup_summary', { recipes: pl(recipes.length, 'recipe'), books: pl(bookCount, 'book') }))}</span>
+              </span>
+            </span>
+          </div>
+          <div class="set-btn-row">
+            <button class="btn outline sm" type="button" data-act="export">${icon.download}${esc(t('set_export_short'))}</button>
+            <button class="btn outline sm" type="button" data-act="import">${icon.upload}${esc(t('set_import_short'))}</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-group">
+        <h2 class="set-grp-lbl">${esc(t('set_grp_app'))}</h2>
+        <div class="set-card">
+          <button class="set-row" type="button" data-act="open-privacy">
+            <span class="set-row-l">
+              <span class="set-icon neutral">${icon.shield}</span>
+              <span class="set-row-txt"><b>${esc(t('set_privacy_title'))}</b></span>
+            </span>
+            <span class="set-ver">v${APP_VERSION}${icon.next}</span>
+          </button>
+        </div>
+      </section>
+    </div>
+    <p class="muted small center" style="margin-top:18px">${esc(t('rights'))}</p>`;
+}
+
+function openPrivacySheet() {
+  openSheet(`<h2 class="sheet-title">${esc(t('set_privacy_title'))}</h2>
+    <div class="privacy-list">
+      <div class="privacy-item"><span class="set-icon herb">${icon.shield}</span><p>${esc(t('set_privacy_local'))}</p></div>
+      <div class="privacy-item"><span class="set-icon accent">${icon.sparkle}</span><p>${esc(t('set_privacy_ai'))}</p></div>
+      <div class="privacy-item"><span class="set-icon neutral">${icon.globe}</span><p>${esc(t('set_privacy_worker'))}</p></div>
+    </div>
+    <p class="muted small center" style="margin:6px 0 14px">Cultor Culina ${APP_VERSION} · ${esc(t('rights'))}</p>
+    <div class="sheet-actions"><button class="btn primary" type="button" data-close>${esc(t('btn_close'))}</button></div>`);
 }
 
 // ---------- Blätter (Sheets)
@@ -2326,7 +2433,11 @@ document.addEventListener('click', async (e) => {
     case 'shop-clear-done': setShopping(shopping().filter((x) => !x.done)); render(); break;
     case 'shop-clear': if (confirm(t('shop_clear_confirm'))) { setShopping([]); render(); } break;
     case 'shop-share': share(t('shop_title'), shoppingText()); break;
+    case 'toggle-set-lang': setLangOpen = !setLangOpen; render(); break;
+    case 'toggle-set-ai': setAiOpen = !setAiOpen; render(); break;
+    case 'open-privacy': openPrivacySheet(); break;
     case 'set-lang': {
+      setLangOpen = false;
       const nextLang = I18n.setLang(el.dataset.lang);
       render();
       syncLibraryToLanguage(nextLang);
