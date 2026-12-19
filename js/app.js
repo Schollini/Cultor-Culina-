@@ -1333,7 +1333,7 @@ function viewNew() {
   const linkHelp = j.kind === 'link' ? `<form class="paste" data-form="paste">
       <p>${esc(t('paste_hint'))}</p>
       <textarea name="t" rows="6" placeholder="${esc(t('paste_ph'))}"></textarea>
-      <button class="btn outline block" type="submit">${icon.sparkle}${esc(t('paste_btn'))}</button></form>` : '';
+      <button class="btn confirm block" type="submit">${icon.sparkle}${esc(t('paste_btn'))}</button></form>` : '';
   return `${top}${what}<div class="status"><h1>${esc(j.status === 'none' ? t('new_none') : t('new_err'))}</h1><p>${esc(j.error)}</p></div>
     ${linkHelp}
     <div class="btn-col">
@@ -1360,7 +1360,7 @@ function nutritionSectionHtml(r) {
       <h2>${esc(t('sec_nutrition'))}</h2>
       <div class="nutr-empty">
         <p class="muted small">${esc(t('nutr_empty_desc'))}</p>
-        <button class="btn outline sm" type="button" data-act="calc-nutrition">${icon.sparkle}${esc(t('nutr_calc_btn'))}</button>
+        <button class="btn confirm sm" type="button" data-act="calc-nutrition">${icon.sparkle}${esc(t('nutr_calc_btn'))}</button>
       </div>
     </section>`;
   }
@@ -1716,7 +1716,7 @@ function viewSettings() {
             <p class="muted small" style="margin:0">${esc(hasKey ? t('set_ai_has_key') : t('set_ai_no_key'))}</p>
             <div class="set-btn-row flush">
               <button class="btn ${hasKey ? 'outline' : 'primary'} sm" type="button" data-act="key">${esc(hasKey ? t('set_key_change') : t('set_key_add'))}</button>
-              ${other ? `<button class="btn outline sm" type="button" data-act="key-take">${esc(t('set_key_take'))}</button>` : ''}
+              ${other ? `<button class="btn confirm sm" type="button" data-act="key-take">${esc(t('set_key_take'))}</button>` : ''}
             </div>
             <label class="field" style="margin:0"><span>${esc(t('set_model'))}</span><select data-act="model">${AI.MODELS.map((m) => `<option value="${m.id}" ${m.id === AI.getModel() ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
           </div>` : ''}
@@ -1780,6 +1780,8 @@ function openPrivacySheet() {
       <div class="privacy-item"><span class="set-icon neutral">${icon.globe}</span><p>${esc(t('set_privacy_worker'))}</p></div>
       <div class="privacy-item"><span class="set-icon herb">${icon.people}</span><p>${esc(t('set_privacy_friends'))}</p></div>
       <div class="privacy-item"><span class="set-icon accent">${icon.shield}</span><p>${esc(t('set_privacy_account'))}</p></div>
+      <div class="privacy-item"><span class="set-icon herb">${icon.target}</span><p>${esc(t('set_privacy_tracker'))}</p></div>
+      <div class="privacy-item"><span class="set-icon neutral">${icon.barcode}</span><p>${esc(t('set_privacy_scan'))} <a href="https://world.openfoodfacts.org/privacy" target="_blank" rel="noopener">openfoodfacts.org/privacy</a></p></div>
     </div>
     <p class="muted small center" style="margin:6px 0 14px">Cultor Culina ${APP_VERSION} · ${esc(t('rights'))}</p>
     <div class="sheet-actions"><button class="btn primary" type="button" data-close>${esc(t('btn_close'))}</button></div>`);
@@ -1926,7 +1928,8 @@ function viewTracker() {
       <h2>${esc(t('fit_micro_title'))}</h2>
       ${fitMicroCardHtml(week)}
     </section>
-    <p class="muted small center" style="margin-top:18px">${esc(t('fit_local_note'))}</p>`;
+    <p class="muted small center" style="margin-top:18px">${esc(t('fit_local_note'))}</p>
+    ${Tracker.hasConfigured() || Object.keys(state.days).length ? `<button class="btn outline block sm" type="button" data-act="fit-wipe">${icon.trash}${esc(t('fit_wipe'))}</button>` : ''}`;
 }
 
 function fitWeekCardHtml(week, selectedKey) {
@@ -2116,6 +2119,7 @@ function openFitGoalSheet() {
     <div class="fit-goal-seg" role="group">
       ${Tracker.GOALS.map((g) => `<button type="button" data-g="${g}" class="${g === goal ? 'is-on' : ''}">${esc(goalLabel(g))}</button>`).join('')}
     </div>
+    <p class="fit-warn" data-block-warn hidden></p>
     <button class="fit-calc-toggle" type="button" data-calc-toggle><span>${esc(t('fit_calc_toggle'))}</span>${icon.chevronDown}</button>
     <div class="fit-calc-box" data-calc-box hidden>
       <div class="fit-grid-2">
@@ -2135,7 +2139,7 @@ function openFitGoalSheet() {
         <label class="field" style="margin:0"><span>${esc(t('fit_calc_height'))}</span><input type="number" name="heightCm" inputmode="numeric" value="${p.heightCm}" min="100" max="240"></label>
         <label class="field" style="margin:0"><span>${esc(t('fit_calc_weight'))}</span><input type="number" name="weightKg" inputmode="decimal" value="${p.weightKg}" min="25" max="300" step="any"></label>
       </div>
-      <button class="btn outline sm" type="button" data-calc-run>${esc(t('fit_calc_apply'))}</button>
+      <button class="btn confirm sm" type="button" data-calc-run>${esc(t('fit_calc_apply'))}</button>
       <p class="muted small" style="margin:0">${esc(t('fit_disclaimer'))}</p>
     </div>
     <label class="field"><span>${esc(t('fit_quick_kcal'))}</span><input type="number" name="kcal" inputmode="numeric" value="${s.targets.kcal}" min="800" max="10000" step="1"></label>
@@ -2160,16 +2164,34 @@ function openFitGoalSheet() {
       warnEl.textContent = t('fit_low_warn', { floor: Tracker.minSafeKcal(profile) });
     };
     form.kcal.addEventListener('input', updateWarn);
-    form.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => {
-      goal = b.dataset.g;
-      form.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('is-on', x === b));
-    }));
+    const pickGoal = (g) => {
+      goal = g;
+      form.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('is-on', x.dataset.g === g));
+    };
+    form.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => pickGoal(b.dataset.g)));
+    // Körperdaten aus dem Rechner, sonst die gespeicherten
+    const currentProfile = () => {
+      if (form.querySelector('[data-calc-box]').hidden) return profile;
+      const p2 = { age: parseNum(form.age.value), heightCm: parseNum(form.heightCm.value), weightKg: parseNum(form.weightKg.value) };
+      return p2.age > 0 && p2.heightCm > 0 && p2.weightKg > 0 ? p2 : profile;
+    };
+    const updateBlock = () => {
+      const why = Tracker.loseBlocked(currentProfile());
+      const el = form.querySelector('[data-block-warn]');
+      el.hidden = !why;
+      el.textContent = why ? t(`fit_block_${why}`) : '';
+      form.querySelector('[data-g="lose"]').disabled = !!why;
+      if (why && goal === 'lose') pickGoal('maintain');
+    };
+    ['age', 'heightCm', 'weightKg'].forEach((n) => form[n].addEventListener('input', updateBlock));
+    updateBlock();
     const tBtn = form.querySelector('[data-calc-toggle]');
     const box = form.querySelector('[data-calc-box]');
     tBtn.addEventListener('click', () => {
       const open = box.hidden;
       box.hidden = !open;
       tBtn.classList.toggle('is-open', open);
+      updateBlock();
     });
     form.querySelector('[data-calc-run]').addEventListener('click', () => {
       const res = Tracker.estimateTargets({
@@ -2188,6 +2210,7 @@ function openFitGoalSheet() {
       form.fat.value = res.targets.fat;
       form.fiber.value = res.targets.fiber;
       updateWarn();
+      updateBlock();
       toast(res.clampedLow ? t('fit_calc_clamped', { floor: res.floor }) : t('fit_calc_applied'));
     });
     form.addEventListener('submit', (e) => {
@@ -2202,7 +2225,7 @@ function openFitGoalSheet() {
         };
         if (maybeProf.age > 0 && maybeProf.heightCm > 0 && maybeProf.weightKg > 0) profile = maybeProf;
       }
-      Tracker.setGoals({
+      const saved = Tracker.setGoals({
         goal,
         profile,
         targets: {
@@ -2215,10 +2238,13 @@ function openFitGoalSheet() {
       });
       closeSheet();
       render();
-      toast(t('fit_goals_saved'));
+      const why = Tracker.loseBlocked(saved.profile);
+      toast(why ? t(`fit_block_${why}`) : t('fit_goals_saved'), null, why ? 7000 : undefined);
     });
   });
 }
+
+const offCredit = () => `${esc(t('fit_scan_source'))}<br><a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">openfoodfacts.org</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a> · ${esc(t('fit_scan_photos'))} <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA</a>`;
 
 function openFitBarcodeSheet(dateKey = fitDate) {
   let scanner = null;
@@ -2254,7 +2280,7 @@ function openFitBarcodeSheet(dateKey = fitDate) {
         ${Tracker.MEALS.map((m) => `<button class="fit-chip-btn${m === activeMeal ? ' is-on' : ''}" type="button" data-meal="${m}">${esc(mealLabel(m))}</button>`).join('')}
       </div>
       <div class="fit-preview" data-prev></div>
-      <p class="muted small" style="margin:0 0 10px">${esc(t('fit_scan_source'))}</p>
+      <p class="muted small" style="margin:0 0 10px">${offCredit()}</p>
       <div class="sheet-actions">
         <button class="btn primary" type="submit">${esc(t('fit_btn_save_entry'))}</button>
         <button class="btn outline" type="button" data-rescan>${esc(t('fit_scan_back'))}</button>
@@ -2331,6 +2357,7 @@ function openFitBarcodeSheet(dateKey = fitDate) {
           <span class="fit-log-txt"><b>${esc(p.name)}</b><span>${esc([p.brand, `${p.per100g.kcal} kcal / 100 g`].filter(Boolean).join(' · '))}</span></span>
         </button>`).join('')}
       </div>
+      <p class="muted small center">${offCredit()}</p>
       <div class="sheet-actions">
         <button class="btn outline" type="button" data-rescan>${esc(t('fit_scan_back'))}</button>
         <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
@@ -2355,7 +2382,7 @@ function openFitBarcodeSheet(dateKey = fitDate) {
       <input type="search" name="query" placeholder="${esc(t('fit_scan_input_ph'))}" autocomplete="off">
       <button class="btn primary sm" type="submit" style="min-height:44px;padding:0 16px">${esc(t('fit_scan_search_btn'))}</button>
     </div>
-    <p class="muted small center" style="margin:0 0 8px">${esc(t('fit_scan_source'))}</p>
+    <p class="muted small center" style="margin:0 0 8px">${offCredit()}</p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button></div>`, (form) => {
     form.noValidate = true;
     const statusEl = form.querySelector('[data-status]');
@@ -2682,7 +2709,7 @@ function openKeySheet(then) {
   const other = AI.otherKey();
   openSheet(`<h2 class="sheet-title">${esc(t('key_sheet_title'))}</h2>
     <p class="sheet-sub">${t('key_sheet_sub')}</p>
-    ${other ? `<button class="btn outline block sm" type="button" data-key-take style="margin-bottom:12px">${esc(t('set_key_take'))}</button>` : ''}
+    ${other ? `<button class="btn confirm block sm" type="button" data-key-take style="margin-bottom:12px">${esc(t('set_key_take'))}</button>` : ''}
     <label class="field"><span>${esc(t('key_field'))}</span><input name="k" placeholder="AIza…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(AI.getKey())}"></label>
     <button class="link-btn sm" type="button" data-key-paste style="margin:-6px 0 8px">${esc(t('key_paste_btn'))}</button>
     <p class="form-error" data-err></p>
@@ -3410,6 +3437,14 @@ document.addEventListener('click', async (e) => {
     case 'fit-barcode': openFitBarcodeSheet(fitDate); break;
     case 'fit-quick': openFitQuickSheet(fitDate); break;
     case 'fit-goals': openFitGoalSheet(); break;
+    case 'fit-wipe':
+      if (confirm(t('fit_wipe_confirm'))) {
+        Tracker.clearAll();
+        fitDate = Tracker.todayKey();
+        render();
+        toast(t('fit_wiped'));
+      }
+      break;
     case 'fit-pick-day':
       if (Tracker.isValidDateKey(el.dataset.day)) { fitDate = el.dataset.day; render(); }
       break;

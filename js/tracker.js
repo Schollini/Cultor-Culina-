@@ -107,6 +107,14 @@ function normProfile(p) {
   return { sex, age, heightCm, weightKg, activity };
 }
 
+// Unter 18 oder bei Untergewicht (BMI unter 18,5) rechnet Culina nie auf Abnehmen.
+export function loseBlocked(profile) {
+  if (!profile) return null;
+  if (profile.age < 18) return 'minor';
+  const m = profile.heightCm / 100;
+  return profile.weightKg / (m * m) < 18.5 ? 'underweight' : null;
+}
+
 function normEntry(e) {
   if (!e || typeof e !== 'object' || !e.id) return null;
   const title = String(e.title || '').trim().slice(0, 140);
@@ -151,13 +159,15 @@ function normState(raw) {
       if (clean.length) days[k] = clean;
     }
   }
-  return {
-    configured: Boolean(raw.configured),
-    goal,
-    targets: normTargets(raw.targets),
-    profile: normProfile(raw.profile),
-    days,
-  };
+  const profile = normProfile(raw.profile);
+  const out = { configured: Boolean(raw.configured), goal, targets: normTargets(raw.targets), profile, days };
+  // Auch gespeicherte oder importierte Ziele dürfen dann nicht unter dem Erhaltungsbedarf liegen
+  if (loseBlocked(profile)) {
+    if (out.goal === 'lose') out.goal = 'maintain';
+    const keep = estimateTargets({ ...profile, goal: 'maintain' });
+    if (out.targets.kcal < keep.targets.kcal) out.targets = keep.targets;
+  }
+  return out;
 }
 
 function pruneOldDays(state) {
@@ -203,7 +213,9 @@ export function estimateTargets({ sex = 'd', age = 30, heightCm = 172, weightKg 
   const sOffset = prof.sex === 'm' ? 5 : prof.sex === 'f' ? -161 : -78;
   const bmr = 10 * prof.weightKg + 6.25 * prof.heightCm - 5 * prof.age + sOffset;
   const tdee = bmr * (ACTIVITIES[prof.activity] || 1.55);
-  const g = GOALS.includes(goal) ? goal : 'maintain';
+  const blocked = loseBlocked(prof);
+  let g = GOALS.includes(goal) ? goal : 'maintain';
+  if (blocked && g === 'lose') g = 'maintain';
   const rawKcal = g === 'lose' ? tdee - 400 : g === 'gain' ? tdee + 250 : tdee;
   const floor = prof.sex === 'm' ? 1500 : prof.sex === 'f' ? 1200 : 1350;
   const clampedLow = rawKcal < floor;
@@ -229,6 +241,7 @@ export function estimateTargets({ sex = 'd', age = 30, heightCm = 172, weightKg 
     targets: normTargets({ kcal, protein, carbs, fat, fiber }),
     floor,
     clampedLow,
+    blocked,
   };
 }
 
@@ -468,6 +481,11 @@ export function recommendRecipes(recipes, remaining, goal = 'maintain', { limit 
   }
   scored.sort((a, b) => (Number(b.fits) - Number(a.fits)) || (b.score - a.score) || (a.nutrition.kcal - b.nutrition.kcal));
   return scored.slice(0, limit);
+}
+
+// Löscht Ziele, Körperdaten und Tagebuch auf diesem Gerät.
+export function clearAll() {
+  try { localStorage.removeItem(KEY); } catch { /* egal */ }
 }
 
 export function exportState() {

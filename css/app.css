@@ -78,6 +78,8 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
 .btn.block { display: flex; width: 100%; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 34%, transparent), inset 0 1px 0 rgba(255, 255, 255, .24); }
 .btn.outline { background: var(--surface-2); color: var(--ink); box-shadow: var(--shadow-btn), inset 0 0 0 1px var(--line); }
+/* Antippen, damit etwas übernommen oder berechnet wird */
+.btn.confirm { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
 .btn:disabled { opacity: .6; }
 .btn-col { display: grid; gap: 10px; margin: 22px 0; }
 .link-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); border: 0; border-radius: 999px; color: var(--accent); font: 600 15px var(--font); padding: 9px 16px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--line)); cursor: pointer; transition: transform .12s ease, background .15s ease; }
@@ -960,8 +962,8 @@ a.set-row { text-decoration: none; }
 }
 .fit-calc-toggle {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 10px 12px; border: 0; border-radius: 12px; background: var(--surface-2);
-  color: var(--ink); font: 600 14px var(--font); cursor: pointer; margin: 6px 0;
+  padding: 10px 12px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); box-shadow: inset 0 0 0 2px var(--accent);
+  color: var(--accent); font: 600 14px var(--font); cursor: pointer; margin: 6px 0;
 }
 .fit-calc-toggle svg { width: 16px; height: 16px; transition: transform .2s ease; }
 .fit-calc-toggle.is-open svg { transform: rotate(180deg); }
@@ -970,6 +972,7 @@ a.set-row { text-decoration: none; }
   min-height: 38px; border: 0; border-radius: 10px; background: transparent; color: var(--ink-2);
   font: 600 13px var(--font); cursor: pointer;
 }
+.fit-goal-seg button:disabled { opacity: .35; cursor: default; }
 .fit-goal-seg button.is-on { background: var(--accent); color: var(--accent-ink); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent); }
 
 /* ---------- 7-Tage-Übersicht, Mikronährstoffe & Barcode-Scanner */
