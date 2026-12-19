@@ -53,14 +53,18 @@ function cleanNutrition(n) {
 
 // Ein empfangenes Rezept kommt von einem fremden Gerät: nur bekannte Felder in der richtigen Form übernehmen
 function cleanIncoming(r) {
+  const opts = Array.isArray(r.servingOptions) ? r.servingOptions.slice(0, 6).map((v) => num(v, 1000)) : [];
+  const columns = opts.length >= 2 && opts.every(Boolean) ? opts : null;
+  const perColumn = (i) => (columns && Array.isArray(i.amounts) && i.amounts.length === columns.length ? { amounts: i.amounts.map((v) => num(v, 1e6)) } : {});
   const out = {
     title: str(r.title, 200),
     description: str(r.description, 3000),
     servings: num(r.servings, 1000),
+    ...(columns ? { servingOptions: columns } : {}),
     prepMinutes: num(r.prepMinutes, 1e5),
     totalMinutes: num(r.totalMinutes, 1e5),
     difficulty: str(r.difficulty, 40),
-    ingredients: rows(r.ingredients, 300).map((i) => ({ amount: num(i.amount, 1e6), unit: str(i.unit, 40), name: str(i.name, 300), note: str(i.note, 500), group: str(i.group, 120) })),
+    ingredients: rows(r.ingredients, 300).map((i) => ({ amount: num(i.amount, 1e6), unit: str(i.unit, 40), name: str(i.name, 300), note: str(i.note, 500), group: str(i.group, 120), ...perColumn(i) })),
     steps: rows(r.steps, 200).map((s) => ({ text: str(s.text, 5000), minutes: num(s.minutes, 1e5) })),
     tags: (Array.isArray(r.tags) ? r.tags : []).filter((x) => typeof x === 'string').slice(0, 30).map((x) => x.slice(0, 60)),
     categories: cleanCategories(r.categories),
@@ -94,6 +98,7 @@ function stripLocalRecipeFields(r) {
     title: r.title || '',
     description: r.description || '',
     servings: r.servings || 0,
+    ...(r.servingOptions ? { servingOptions: r.servingOptions } : {}),
     prepMinutes: r.prepMinutes || 0,
     totalMinutes: r.totalMinutes || 0,
     difficulty: r.difficulty || '',

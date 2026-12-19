@@ -126,7 +126,8 @@ const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.statu
 // Feste Obergrenzen für alles zusammen (nicht pro Versuch)
 export const LIMIT_TEXT = 30000; // Text, Rezeptseiten, TikTok
 export const LIMIT_VIDEO = 90000; // YouTube und eigene Videos
-export const LIMIT_PHOTO = 60000; // mehrere Kochbuchseiten auf einmal
+export const LIMIT_PHOTO = 90000; // mehrere Kochbuchseiten auf einmal
+const HEDGE_PHOTO_MS = 20000; // viele Fotos: Ersatzmodell später, sonst zählt jedes Einlesen doppelt
 const HEDGE_MS = 8000; // so lange wartet die App, bevor sie zusätzlich ein zweites Modell fragt
 const TOO_SLOW = 'Die KI hat zu lange gebraucht. Versuch es noch einmal.';
 
@@ -411,11 +412,21 @@ function normRecipe(r) {
   })).filter((i) => i.name);
   const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s) => (typeof s === 'string' ? { text: str(s), minutes: 0 } : { text: str(s?.text), minutes: int(s?.minutes) })).filter((s) => s.text);
   const dp = r?.dishPhoto;
+  // Mengen je Personenzahl (Rezeptkarten mit Spalten 2P/3P/4P)
+  const opts = (Array.isArray(r?.servingOptions) ? r.servingOptions : []).map(int);
+  const columns = opts.length >= 2 && opts.length <= 6 && opts.every((v, k) => v > 0 && (!k || v > opts[k - 1])) ? opts : null;
+  if (columns) {
+    (Array.isArray(r.ingredients) ? r.ingredients : []).filter((i) => str(i?.name)).forEach((raw, k) => {
+      const a = (Array.isArray(raw.amounts) ? raw.amounts : []).map((v) => (Number(v) > 0 ? Number(v) : 0));
+      if (a.length === columns.length && a[0] > 0) Object.assign(ingredients[k], { amount: a[0], amounts: a });
+    });
+  } else steps.forEach((s) => { s.text = s.text.replace(/\{([^{}|]*)\|[^{}]*\}/g, '$1'); });
   return {
     isRecipe: r?.isRecipe !== false && !!str(r?.title) && (ingredients.length > 0 || steps.length > 0),
     title: str(r?.title),
     description: str(r?.description),
-    servings: int(r?.servings),
+    servings: columns ? columns[0] : int(r?.servings),
+    ...(columns ? { servingOptions: columns } : {}),
     prepMinutes: int(r?.prepMinutes),
     totalMinutes: int(r?.totalMinutes),
     difficulty: str(r?.difficulty),
@@ -427,7 +438,7 @@ function normRecipe(r) {
     cuisine: CUISINE_IDS.includes(str(r?.cuisine)) ? str(r.cuisine) : '',
     textLang: getLang(),
     language: str(r?.language).toLowerCase().slice(0, 2),
-    dishPhoto: dp && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number) } : null,
+    dishPhoto: dp && !dp.person && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number), rotate: [90, 180, 270].includes(dp.rotate) ? dp.rotate : 0 } : null,
     problem: str(r?.problem),
     imageQuery: (Array.isArray(r?.imageQuery) ? r.imageQuery : []).map(str).filter(Boolean).slice(0, 3),
   };
@@ -442,34 +453,66 @@ export function thinkingConfigFor(model, level = 'MINIMAL') {
   return { thinkingLevel: lvl };
 }
 
-async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '' } = {}) {
+async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   const run = async (model, sig) => {
-    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: RECIPE_SCHEMA, temperature: 0.2 };
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0.2 };
     const tc = thinkingConfigFor(model, thinking);
     if (tc) generationConfig.thinkingConfig = tc;
     if (mediaResolution) generationConfig.mediaResolution = mediaResolution;
     return parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
   };
   try {
-    const { data, model } = await withFallback(run, limit.signal);
+    const { data, model } = await withFallback(run, limit.signal, { hedgeMs });
     return { recipe: normRecipe(data), model };
   } finally {
     limit.done();
   }
 }
 
+// Fotos zusätzlich: Mengen je Personenzahl, Drehung des Titelbilds, keine Personen darauf
+const PHOTO_SCHEMA = {
+  ...RECIPE_SCHEMA,
+  properties: {
+    ...RECIPE_SCHEMA.properties,
+    servingOptions: { type: 'array', items: { type: 'integer' }, description: 'Nur wenn die Vorlage Mengen für mehrere Personenzahlen nebeneinander nennt (z. B. 2P, 3P, 4P): diese Zahlen aufsteigend, sonst leer' },
+    ingredients: {
+      type: 'array',
+      items: {
+        ...INGREDIENT,
+        properties: { ...INGREDIENT.properties, amounts: { type: 'array', items: { type: 'number' }, description: 'Menge je Eintrag in servingOptions, gleiche Reihenfolge; leer, wenn servingOptions leer ist' } },
+        required: [...INGREDIENT.required, 'amounts'],
+      },
+    },
+    dishPhoto: {
+      ...RECIPE_SCHEMA.properties.dishPhoto,
+      properties: {
+        ...RECIPE_SCHEMA.properties.dishPhoto.properties,
+        rotate: { type: 'integer', description: 'Um wie viele Grad im Uhrzeigersinn (0, 90, 180, 270) dieses Foto gedreht werden muss, damit die Schrift auf der Seite aufrecht lesbar ist' },
+        person: { type: 'boolean', description: 'Ist im Rahmen box irgendein Teil eines Menschen zu sehen (auch Hände)?' },
+      },
+      required: ['page', 'box', 'rotate', 'person'],
+    },
+  },
+  required: [...RECIPE_SCHEMA.required, 'servingOptions'],
+};
+
 // Eine oder mehrere Fotos von Kochbuchseiten
 export async function recipeFromPhotos(blobs, { context = '', timeoutMs = LIMIT_PHOTO, signal = null } = {}) {
   const parts = [];
   for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(b) } });
   parts.push({ text: [
-    `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten, die zusammen ein Rezept ergeben` : 'ein Foto einer Kochbuch- oder Rezeptseite'}. Lies das Rezept vollständig ab.`,
+    `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten (z. B. Vorder- und Rückseite einer Rezeptkarte), die zusammen GENAU EIN Rezept ergeben` : 'ein Foto einer Kochbuch- oder Rezeptseite'}. Lies das Rezept vollständig ab. Die Fotos können gedreht sein.`,
     ...rulesForLang(),
-    'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Sonst page -1 und box leer.',
+    'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Nimm das größte, schönste Bild (meist auf der Vorderseite), nie ein kleines Bild eines Zubereitungsschritts und nie ein Bild mit Personen. Sonst page -1 und box leer.',
+    'Stehen Mengen für mehrere Personenzahlen da (z. B. Spalten 2P | 3P | 4P): trage die Zahlen in servingOptions ein und gib bei jeder Zutat in amounts die gedruckte Menge je Spalte an (nicht selbst hochrechnen). amount und servings gelten für die kleinste Zahl.',
+    'Stehen dann in den Schritten Mengen in der Form „1 TL [1,5 TL | 2 TL]“, schreib sie als {1 TL|1,5 TL|2 TL} mit genau einem Wert je Personenzahl in derselben Reihenfolge. Die geschweiften Klammern nur dafür verwenden.',
+    'Zutaten, die nur im Text oder in den Schritten vorkommen (z. B. „Basiszutaten aus Deiner Küche“ wie Butter, Öl, Salz, Milch, Honig), gehören auch in ingredients, mit group „Aus deiner Küche“ (in der Zielsprache) und den Mengen aus den Schritten.',
+    'Stehen Nährwerte gedruckt da, übernimm genau diese in nutrition (statt zu schätzen) und vermerke in nutrition.note, dass sie aus der Vorlage stammen.',
+    'Schritte, die vor dem ersten nummerierten Schritt stehen (z. B. Gemüse waschen), gehören als erster Schritt dazu.',
     context ? `Das ist der Text zum Beitrag. Nutze ihn zusätzlich zu den Bildern (Titel, Mengen, Zeiten):\n${context.slice(0, 4000)}` : '',
   ].filter(Boolean).join('\n') });
-  return structured(parts, { thinking: 'LOW', timeoutMs, signal });
+  return structured(parts, { thinking: 'LOW', timeoutMs, signal, schema: PHOTO_SCHEMA, hedgeMs: timeoutMs >= LIMIT_PHOTO ? HEDGE_PHOTO_MS : HEDGE_MS });
 }
 
 // Rezept aus Text (z. B. eingefügte Videobeschreibung)
@@ -1123,6 +1166,7 @@ function mergeRecipeSnapshot(recipe, snap, targetLang, i18n) {
     const ti = trIngr[idx];
     return {
       amount: orig.amount || 0,
+      ...(orig.amounts ? { amounts: orig.amounts } : {}),
       unit: ti ? str(ti.unit) : (orig.unit || ''),
       name: ti && str(ti.name) ? str(ti.name) : (orig.name || ''),
       note: ti ? str(ti.note) : (orig.note || ''),
@@ -1240,6 +1284,7 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
     '- Behalte die EXAKTE Reihenfolge und Anzahl der ingredients-Einträge und steps-Einträge bei.',
     '- Übersetze Einheiten passend (z. B. EL/TL ↔ tbsp/tsp ↔ ст. л./ч. л., Stück ↔ pcs ↔ шт., Prise ↔ pinch ↔ щепотка; g/kg/ml/l in Russisch г/кг/мл/л).',
     '- Lass leere Felder leer.',
+    '- Angaben in geschweiften Klammern wie {1 TL|1,5 TL|2 TL} behalten diese Form (gleich viele Werte, durch | getrennt); übersetze darin nur die Einheiten.',
     '',
     JSON.stringify(payload),
   ].join('\n');

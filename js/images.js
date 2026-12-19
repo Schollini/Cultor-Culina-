@@ -11,7 +11,8 @@ function load(blob) {
 const toBlob = (c, q = 0.85) => new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Foto konnte nicht verarbeitet werden.'))), 'image/jpeg', q));
 
 // Auf höchstens max Pixel an der langen Seite verkleinern; crop = Ausschnitt in 0–1000 [ymin, xmin, ymax, xmax]
-export async function shrink(blob, max = 1600, crop = null, q = 0.85) {
+// rotate: 90, 180 oder 270 Grad im Uhrzeigersinn (schräg fotografierte Rezeptkarten)
+export async function shrink(blob, max = 1600, crop = null, q = 0.85, rotate = 0) {
   const { img, url } = await load(blob);
   try {
     const W = img.naturalWidth;
@@ -24,9 +25,15 @@ export async function shrink(blob, max = 1600, crop = null, q = 0.85) {
     }
     const k = Math.min(1, max / Math.max(sw, sh));
     const c = document.createElement('canvas');
-    c.width = Math.round(sw * k);
-    c.height = Math.round(sh * k);
-    c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const dw = Math.round(sw * k);
+    const dh = Math.round(sh * k);
+    const turn = [90, 180, 270].includes(rotate) ? rotate : 0;
+    c.width = turn % 180 ? dh : dw;
+    c.height = turn % 180 ? dw : dh;
+    const ctx = c.getContext('2d');
+    ctx.translate(c.width / 2, c.height / 2);
+    ctx.rotate((turn * Math.PI) / 180);
+    ctx.drawImage(img, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
     return await toBlob(c, q);
   } finally {
     URL.revokeObjectURL(url);

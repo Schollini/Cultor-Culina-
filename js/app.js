@@ -10,9 +10,10 @@ import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.14.0';
+export const APP_VERSION = '0.15.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
+const cameraInput = document.getElementById('camera-input');
 const ownInput = document.getElementById('own-input');
 const shareInput = document.getElementById('share-input');
 const importInput = document.getElementById('import-input');
@@ -56,6 +57,19 @@ function scaleAmount(i, k) {
   const v = i.amount * k;
   return /^(g|ml)$/i.test(i.unit) && v >= 50 ? Math.round(v / 5) * 5 : v;
 }
+
+// Menge für die gewählte Personenzahl: gedruckte Spalte der Rezeptkarte, sonst hochrechnen
+const columnOf = (r, want) => (r.servingOptions ? r.servingOptions.indexOf(want) : -1);
+function amountFor(r, i, want) {
+  const c = columnOf(r, want);
+  if (c >= 0 && i.amounts?.length > c) return i.amounts[c];
+  return scaleAmount(i, r.servings && want ? want / r.servings : 1);
+}
+// {1 TL|1,5 TL|2 TL} in Schritten → Wert der gewählten Spalte
+const stepText = (s, column = 0) => String(s.text || '').replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => {
+  const v = g.split('|');
+  return (v[Math.max(0, column)] ?? v[0]).trim();
+});
 
 let toastTimer = 0;
 const hideToast = () => { clearTimeout(toastTimer); document.querySelector('.toast')?.classList.remove('show'); };
@@ -587,7 +601,7 @@ function viewBook(id) {
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
       ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
-      ${stepList.length ? `<div class="bp-sec"><h3>${esc(t('sec_steps'))}</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(s.text)}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">${esc(t('book_more_steps', { n: r.steps.length - stepList.length }))}</li>` : ''}</ol></div>` : ''}
+      ${stepList.length ? `<div class="bp-sec"><h3>${esc(t('sec_steps'))}</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(stepText(s))}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">${esc(t('book_more_steps', { n: r.steps.length - stepList.length }))}</li>` : ''}</ol></div>` : ''}
       <a class="btn primary block" href="#/r/${esc(r.id)}">${esc(t('book_open_cook'))}</a>
       <button class="link-btn danger block" type="button" data-act="book-remove-recipe" data-id="${esc(book.id)}" data-rid="${esc(r.id)}">${icon.trash}${esc(t('book_page_remove'))}</button>
     </div>`;
@@ -869,7 +883,7 @@ async function runJob(token) {
     let coverBlob = null;
     let slideOriginals = [];
     if (j.kind === 'photo') {
-      pages = await Promise.all(j.files.map((f) => Img.shrink(f, 1600)));
+      pages = await Promise.all(j.files.map((f) => Img.shrink(f, 2200)));
       res = await AI.recipeFromPhotos(pages);
     } else if (j.kind === 'video') {
       framePromise = Img.videoFrames(j.file);
@@ -964,7 +978,7 @@ async function runJob(token) {
     if (ownPhoto && rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
       // Eigene Kochbuch-Fotos: Bild des Gerichts direkt ausschneiden
       const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
-      await storeDishImage(r, await Img.shrink(srcBlob, DISH_MAX, rec.dishPhoto.box, DISH_Q));
+      await storeDishImage(r, await Img.shrink(srcBlob, DISH_MAX, rec.dishPhoto.box, DISH_Q, rec.dishPhoto.rotate));
     }
     await DB.putRecipe(r);
     await loadAll();
@@ -1371,7 +1385,7 @@ function viewRecipe(id) {
   const img = imageUrl(r);
   const base = r.servings || 0;
   const want = portions.get(id) || base;
-  const k = base ? want / base : 1;
+  const column = columnOf(r, want);
   const done = doneSteps.get(id) || new Set();
   const have = haveIngr.get(id) || new Set();
   const groups = [];
@@ -1413,13 +1427,14 @@ function viewRecipe(id) {
 
       <section class="sec">
         <div class="sec-head"><h2>${esc(t('sec_ingredients'))}</h2>
-          ${base ? `<span class="stepper" role="group" aria-label="${esc(t('edit_servings'))}">
+          ${base && !r.servingOptions ? `<span class="stepper" role="group" aria-label="${esc(t('edit_servings'))}">
             <button class="icon-btn" type="button" data-act="por" data-d="-1" ${want <= 1 ? 'disabled' : ''} aria-label="-1">${icon.minus}</button>
             <output>${esc(pl(want, 'portion'))}</output>
             <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="+1">${icon.plus}</button></span>` : ''}
         </div>
+        ${r.servingOptions ? `<div class="chip-wrap persons" role="group" aria-label="${esc(t('edit_servings'))}">${r.servingOptions.map((n) => `<button class="fchip" type="button" data-act="por-set" data-v="${n}" aria-pressed="${n === want}">${esc(t('persons_n', { n }))}</button>`).join('')}</div>` : ''}
         ${groups.map((g) => `${g.name ? `<h3 class="grp">${esc(g.name)}</h3>` : ''}<ul class="ingr">${g.items.map(([n, i]) => {
-          const a = fmtAmount(scaleAmount(i, k));
+          const a = fmtAmount(amountFor(r, i, want));
           return `<li><button type="button" class="ing ${have.has(n) ? 'have' : ''}" data-act="have" data-n="${n}" aria-pressed="${have.has(n)}">
             <span class="tick" aria-hidden="true">${icon.check}</span>
             <span class="amt">${esc([a, i.unit].filter(Boolean).join(' '))}</span>
@@ -1434,7 +1449,7 @@ function viewRecipe(id) {
       <section class="sec">
         <h2>${esc(t('sec_steps'))}</h2>
         <ol class="steps">${(r.steps || []).map((s, n) => `<li><button type="button" class="step ${done.has(n) ? 'done' : ''}" data-act="step" data-n="${n}" aria-pressed="${done.has(n)}">
-          <span class="num">${n + 1}</span><span class="tx">${esc(s.text)}${s.minutes ? `<small>${icon.clock}${fmtMin(s.minutes)}</small>` : ''}</span></button></li>`).join('')}</ol>
+          <span class="num">${n + 1}</span><span class="tx">${esc(stepText(s, column))}${s.minutes ? `<small>${icon.clock}${fmtMin(s.minutes)}</small>` : ''}</span></button></li>`).join('')}</ol>
       </section>
 
       <section class="sec">
@@ -1460,7 +1475,7 @@ function recipeText(r) {
   lines.push(`${t('sec_ingredients')}:`);
   for (const i of r.ingredients || []) lines.push(`- ${[fmtAmount(i.amount), i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`);
   lines.push('', `${t('sec_steps')}:`);
-  (r.steps || []).forEach((s, n) => lines.push(`${n + 1}. ${s.text}`));
+  (r.steps || []).forEach((s, n) => lines.push(`${n + 1}. ${stepText(s)}`));
   if (r.nutrition?.per100g?.kcal > 0) {
     const p = r.nutrition.per100g;
     lines.push('', `${t('sec_nutrition')} (${t('nutr_100g')}): ~${p.kcal} kcal · ${t('nutr_protein')} ${fmtMacro(p.protein)} · ${t('nutr_carbs')} ${fmtMacro(p.carbs)} · ${t('nutr_fat')} ${fmtMacro(p.fat)}`);
@@ -1474,7 +1489,7 @@ function viewEdit(id) {
   const r = byId(id);
   if (!r) { location.replace('#/'); return null; }
   document.title = `${t('edit_title')} · Cultor Culina`;
-  const ingr = (r.ingredients || []).map((i) => [[fmtAmount(i.amount), i.unit].filter(Boolean).join(' '), i.name + (i.note ? `, ${i.note}` : '')].filter(Boolean).join(' | ')).join('\n');
+  const ingr = (r.ingredients || []).map(editLine).join('\n');
   return `<div class="top-bar"><a class="glass-btn" href="#/r/${esc(r.id)}" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
     <h1 class="display small">${esc(t('edit_title'))}</h1>
     <form class="edit" data-form="edit" data-id="${esc(r.id)}">
@@ -1497,6 +1512,7 @@ function viewEdit(id) {
       <button class="btn primary block" type="submit">${esc(t('btn_save'))}</button>
     </form>`;
 }
+const editLine = (i) => [[fmtAmount(i.amount), i.unit].filter(Boolean).join(' '), i.name + (i.note ? `, ${i.note}` : '')].filter(Boolean).join(' | ');
 function parseIngredientLine(line) {
   const [left, right] = line.includes('|') ? line.split('|').map((s) => s.trim()) : ['', line.trim()];
   let amount = 0;
@@ -1542,12 +1558,12 @@ function viewShopping() {
       ${done.length ? `<button class="btn outline block" type="button" data-act="shop-clear-done">${esc(t('shop_clear_done'))}</button>` : ''}
       <button class="link-btn danger" type="button" data-act="shop-clear">${icon.trash}${esc(t('shop_clear'))}</button></div>` : ''}`;
 }
-function addToShopping(r, k, skip) {
+function addToShopping(r, want, skip) {
   const list = shopping();
   let added = 0;
   for (const [n, i] of (r.ingredients || []).entries()) {
     if (skip.has(n)) continue;
-    const amount = scaleAmount(i, k);
+    const amount = amountFor(r, i, want);
     const key = `${plain(i.name)}|${plain(i.unit)}`;
     const same = list.find((x) => !x.done && `${plain(x.name)}|${plain(x.unit)}` === key);
     if (same) {
@@ -1814,8 +1830,66 @@ function openShareRecipeSheet(r) {
 let photoLink = '';
 function pickPhotos(link = '') {
   if (!AI.hasKey()) { openKeySheet(() => pickPhotos(link)); return; }
+  // Nach einem Fehlschlag mit den bisherigen Fotos weitermachen, damit man eins ergänzen kann
+  const failed = job?.kind === 'photo' && route().page === 'neu' && job.status !== 'busy';
+  collected = failed ? [...job.files] : [];
   photoLink = link || '';
-  photoInput.click();
+  openCollectSheet();
+}
+
+// Fotos sammeln (Kamera mehrmals, Galerie), ordnen, dann alle zusammen lesen lassen
+const MAX_PHOTOS = 6;
+let collected = [];
+let collectUrls = [];
+function openCollectSheet() {
+  openSheet(`<h2 class="sheet-title">${esc(t('collect_title'))}</h2>
+    <p class="sheet-sub">${esc(t('collect_sub', { n: MAX_PHOTOS }))}</p>
+    <div data-collect></div>`, (f) => {
+    f.addEventListener('submit', (e) => e.preventDefault());
+    f.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-c]');
+      if (!b) return;
+      const n = Number(b.dataset.n);
+      const act = b.dataset.c;
+      if (act === 'camera') cameraInput.click();
+      else if (act === 'gallery') photoInput.click();
+      else if (act === 'remove') { collected.splice(n, 1); drawCollected(); }
+      else if (act === 'left' || act === 'right') {
+        const m = act === 'left' ? n - 1 : n + 1;
+        [collected[n], collected[m]] = [collected[m], collected[n]];
+        drawCollected();
+      } else if (act === 'read' && collected.length) {
+        const files = collected;
+        const link = photoLink;
+        collected = [];
+        photoLink = '';
+        closeSheet();
+        startJob('photo', link ? { files, link } : { files });
+      }
+    });
+    drawCollected(f);
+  });
+}
+function drawCollected(sheet = document.querySelector('.sheet-wrap:not([data-closing]) .sheet')) {
+  const box = sheet?.querySelector('[data-collect]');
+  if (!box) return;
+  collectUrls.forEach((u) => URL.revokeObjectURL(u));
+  collectUrls = collected.map((f) => URL.createObjectURL(f));
+  const n = collected.length;
+  const tool = (act, k, label, text, off = false) => `<button type="button" class="icon-btn" data-c="${act}" data-n="${k}" aria-label="${esc(label)}" ${off ? 'disabled' : ''}>${text}</button>`;
+  box.innerHTML = `${n ? `<ol class="collect">${collectUrls.map((u, k) => `<li><img src="${esc(u)}" alt="${k + 1}"><span>${tool('left', k, t('collect_left'), '←', k === 0)}${tool('remove', k, t('collect_remove'), icon.close)}${tool('right', k, t('collect_right'), '→', k === n - 1)}</span></li>`).join('')}</ol>` : ''}
+    <div class="row2">
+      <button class="btn outline" type="button" data-c="camera" ${n >= MAX_PHOTOS ? 'disabled' : ''}>${icon.camera}${esc(t('collect_camera'))}</button>
+      <button class="btn outline" type="button" data-c="gallery" ${n >= MAX_PHOTOS ? 'disabled' : ''}>${icon.image}${esc(t('collect_gallery'))}</button>
+    </div>
+    <div class="btn-col"><button class="btn primary block" type="button" data-c="read" ${n ? '' : 'disabled'}>${icon.sparkle}${esc(t('collect_read'))}${n ? ` (${n})` : ''}</button></div>`;
+}
+function addCollected(input) {
+  const files = [...(input.files || [])];
+  input.value = '';
+  if (files.length > MAX_PHOTOS - collected.length) toast(t('collect_max', { n: MAX_PHOTOS }));
+  collected.push(...files.slice(0, MAX_PHOTOS - collected.length));
+  drawCollected();
 }
 function openLinkSheet() {
   openSheet(`<h2 class="sheet-title">${esc(t('link_sheet_title'))}</h2>
@@ -2232,6 +2306,10 @@ document.addEventListener('submit', async (e) => {
     if (!r) return;
     const num = (v) => Math.max(0, parseInt(v, 10) || 0);
     const el = f.elements;
+    // Unveränderte Zutatenzeilen behalten Gruppe und Mengen je Personenzahl
+    const before = new Map((r.ingredients || []).map((i) => [editLine(i), i]));
+    const keepColumns = num(el.servings.value) === r.servings;
+    if (!keepColumns) delete r.servingOptions;
     Object.assign(r, {
       title: el.title.value.trim() || r.title,
       description: el.description.value.trim(),
@@ -2245,7 +2323,12 @@ document.addEventListener('submit', async (e) => {
         const same = picked.length === auto.length && picked.every((x) => auto.includes(x));
         return same ? (r.categories || []) : picked;
       })(),
-      ingredients: el.ingredients.value.split('\n').map((l) => l.trim()).filter(Boolean).map(parseIngredientLine),
+      ingredients: el.ingredients.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+        const old = before.get(l);
+        if (!old) return parseIngredientLine(l);
+        const { amounts, ...rest } = old;
+        return keepColumns && amounts ? { ...rest, amounts } : rest;
+      }),
       steps: el.steps.value.split('\n').map((l) => l.trim()).filter(Boolean).map((text, n) => ({ text, minutes: r.steps?.[n]?.text === text ? r.steps[n].minutes : 0 })),
       textLang: I18n.getLang(),
       isNew: false,
@@ -2424,6 +2507,7 @@ document.addEventListener('click', async (e) => {
     case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg, onSaved: job.onSaved }); break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': if (r) { portions.set(r.id, Math.max(1, (portions.get(r.id) || r.servings) + Number(el.dataset.d))); render(); } break;
+    case 'por-set': if (r) { portions.set(r.id, Number(el.dataset.v)); render(); } break;
     case 'have': case 'step': {
       if (!r) break;
       const map = act === 'have' ? haveIngr : doneSteps;
@@ -2437,8 +2521,7 @@ document.addEventListener('click', async (e) => {
     }
     case 'to-list': {
       if (!r) break;
-      const k = r.servings ? (portions.get(r.id) || r.servings) / r.servings : 1;
-      const n = addToShopping(r, k, haveIngr.get(r.id) || new Set());
+      const n = addToShopping(r, portions.get(r.id) || r.servings, haveIngr.get(r.id) || new Set());
       toast(n ? t('added_to_list', { count: pl(n, 'ingr') }) : t('all_checked_toast'), n ? { label: t('btn_view'), run: () => { location.hash = '#/einkauf'; } } : null);
       break;
     }
@@ -2831,12 +2914,9 @@ async function setRecipeImage(r, blob) {
   await DB.putRecipe(r);
 }
 
+cameraInput.addEventListener('change', () => addCollected(cameraInput));
 photoInput.addEventListener('change', () => {
-  const files = [...(photoInput.files || [])].slice(0, 4);
-  photoInput.value = '';
-  const link = photoLink;
-  photoLink = '';
-  if (files.length) startJob('photo', link ? { files, link } : { files });
+  addCollected(photoInput);
 });
 ownInput.addEventListener('change', async () => {
   const file = ownInput.files?.[0];
