@@ -237,7 +237,8 @@ ok('Rezepte auf dem Handy bleiben', (await recipes(c)).length === 6);
 ok('Ben sieht: nicht mehr verbunden', await until(async () => (await call(b, 'friends', 'start'), (await friends(b)).friends[0]?.lost)));
 await syncNow(a);
 ok('anderes Handy: neu anmelden, Rezepte noch da', (await info(a)).problem === 'login' && (await recipes(a)).length === 6, JSON.stringify(await info(a)));
-ok('und kein neues Freunde-Konto aus Versehen', (await call(a, 'friends', 'createInvite')).e === 'login');
+const ghost = await call(a, 'friends', 'createInvite');
+ok('und kein neues Freunde-Konto aus Versehen', ghost.e === 'login' && !(await docs('accounts')).some((x) => x.fields?.uid?.stringValue === ia.uid), JSON.stringify(ghost));
 
 await browser.close();
 console.log(`${n} Prüfungen, ${bad} Fehler`);

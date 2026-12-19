@@ -207,6 +207,7 @@ export function syncNow() {
     } catch (ex) {
       const e = explain(ex);
       if (A.signedIn()) A.setInfo({ problem: e.message });
+      if (e.message === 'login') await Friends.reset().catch(() => {}); // sonst liefe die alte Verbindung weiter
       throw e;
     } finally {
       running = null;
