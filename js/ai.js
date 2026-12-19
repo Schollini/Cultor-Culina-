@@ -404,6 +404,10 @@ export function normNutrition(n) {
   };
 }
 
+// Die KI sagt nur, wohin die Oberkante der Schrift zeigt; den Drehwinkel (im Uhrzeigersinn) rechnet die App.
+// Fragt man sie nach dem Winkel, verwechselt sie leicht 90 und 270 und das Bild steht auf dem Kopf.
+const TURN_FOR_TOP = { oben: 0, rechts: 270, unten: 180, links: 90 };
+
 function normRecipe(r) {
   const str = (v) => String(v ?? '').trim();
   const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
@@ -438,7 +442,7 @@ function normRecipe(r) {
     cuisine: CUISINE_IDS.includes(str(r?.cuisine)) ? str(r.cuisine) : '',
     textLang: getLang(),
     language: str(r?.language).toLowerCase().slice(0, 2),
-    dishPhoto: dp && !dp.person && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number), rotate: [90, 180, 270].includes(dp.rotate) ? dp.rotate : 0 } : null,
+    dishPhoto: dp && !dp.person && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number), rotate: TURN_FOR_TOP[dp.textTop] || 0 } : null,
     problem: str(r?.problem),
     imageQuery: (Array.isArray(r?.imageQuery) ? r.imageQuery : []).map(str).filter(Boolean).slice(0, 3),
   };
@@ -488,10 +492,10 @@ const PHOTO_SCHEMA = {
       ...RECIPE_SCHEMA.properties.dishPhoto,
       properties: {
         ...RECIPE_SCHEMA.properties.dishPhoto.properties,
-        rotate: { type: 'integer', description: 'Um wie viele Grad im Uhrzeigersinn (0, 90, 180, 270) dieses Foto gedreht werden muss, damit die Schrift auf der Seite aufrecht lesbar ist' },
+        textTop: { type: 'string', enum: ['oben', 'rechts', 'unten', 'links'], description: 'Schau dir die große Überschrift auf diesem Foto an, so wie es vor dir liegt: Zu welchem Bildrand zeigen die Oberseiten der Buchstaben? Normal lesbar = oben; kopfüber = unten; Zeile läuft von oben nach unten = rechts; Zeile läuft von unten nach oben = links. Ohne Schrift: oben.' },
         person: { type: 'boolean', description: 'Ist im Rahmen box irgendein Teil eines Menschen zu sehen (auch Hände)?' },
       },
-      required: ['page', 'box', 'rotate', 'person'],
+      required: ['page', 'box', 'textTop', 'person'],
     },
   },
   required: [...RECIPE_SCHEMA.required, 'servingOptions'],

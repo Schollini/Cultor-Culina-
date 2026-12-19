@@ -10,7 +10,7 @@ import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.15.0';
+export const APP_VERSION = '0.15.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -1411,7 +1411,8 @@ function viewRecipe(id) {
     <div class="hero ${img ? '' : 'no-img'}"${img && r.imageAspect ? ` style="aspect-ratio:${heroAspect(r.imageAspect)}"` : ''}>
       ${img ? `<img src="${esc(img)}" alt="" data-hero-img>` : `<span class="hero-ph">${icon.pot}</span>`}
       <div class="hero-bar"><a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
-        <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="${esc(t('edit_title'))}">${icon.edit}</a></div>
+        <span class="hero-tools">${img && r.imageId ? `<button class="glass-btn" type="button" data-act="rotate-image" aria-label="${esc(t('btn_rotate'))}" title="${esc(t('btn_rotate'))}">${icon.rotate}</button>` : ''}
+        <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="${esc(t('edit_title'))}">${icon.edit}</a></span></div>
     </div>
     <article class="recipe">
       ${r.isNew ? `<p class="new-note">${icon.sparkle}<span>${esc(t('recipe_new_note', { src: srcName }))}</span><button class="link-btn" type="button" data-act="seen">${esc(t('btn_ok'))}</button></p>` : ''}
@@ -2527,6 +2528,17 @@ document.addEventListener('click', async (e) => {
     }
     case 'pages': if (r) openPagesSheet(r); break;
     case 'own-photo': ownInput.click(); break;
+    case 'rotate-image': {
+      if (!r?.imageId) break;
+      el.disabled = true; // Doppeltipp: erst fertig drehen
+      try {
+        const blob = photos.get(r.imageId) || await DB.getPhoto(r.imageId);
+        await storeDishImage(r, await Img.shrink(blob, DISH_MAX, null, DISH_Q, 90), r.imageCredit);
+        await DB.putRecipe(r);
+      } catch (ex) { toast(ex.message); }
+      render();
+      break;
+    }
     case 'video-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickVideoForImage(r); } break;
     case 'safe-image': {
       if (!r) break;
