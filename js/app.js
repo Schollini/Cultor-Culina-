@@ -12,7 +12,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.18.5';
+export const APP_VERSION = '0.18.6';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1942,7 +1942,7 @@ function openFitLogSheet(r, dateKey = fitDate) {
     <div class="sheet-actions">
       <button class="btn primary" type="submit">${esc(t('fit_btn_save_entry'))}</button>
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
-    </div>`, (form, close) => {
+    </div>`, (form) => {
     const paint = () => {
       const s = Tracker.scaleNutrition(base, mult);
       const meta = [
@@ -1981,9 +1981,9 @@ function openFitLogSheet(r, dateKey = fitDate) {
         fat: s.fat,
         fiber: s.fiber,
       });
-      close();
-      toast(t('fit_log_added'), { label: t('fit_title'), run: () => { fitDate = dateKey; location.hash = '#/tracker'; } });
+      closeSheet();
       render();
+      toast(t('fit_log_added'), { label: t('fit_title'), run: () => { fitDate = dateKey; location.hash = '#/tracker'; } });
     });
   });
 }
@@ -2006,7 +2006,7 @@ function openFitQuickSheet(dateKey = fitDate) {
     <div class="sheet-actions">
       <button class="btn primary" type="submit">${esc(t('fit_btn_save_entry'))}</button>
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
-    </div>`, (form, close) => {
+    </div>`, (form) => {
     form.noValidate = true;
     const parseNum = (v) => Number(String(v ?? '').trim().replace(',', '.'));
     form.querySelectorAll('[data-meal]').forEach((b) => b.addEventListener('click', () => {
@@ -2030,7 +2030,7 @@ function openFitQuickSheet(dateKey = fitDate) {
         fat: parseNum(form.fat.value) || 0,
         fiber: parseNum(form.fiber.value) || 0,
       });
-      close();
+      closeSheet();
       render();
       toast(t('fit_log_added'));
     });
@@ -2081,7 +2081,7 @@ function openFitGoalSheet() {
     <div class="sheet-actions">
       <button class="btn primary" type="submit">${esc(t('btn_save'))}</button>
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
-    </div>`, (form, close) => {
+    </div>`, (form) => {
     form.noValidate = true;
     const parseNum = (v) => Number(String(v ?? '').trim().replace(',', '.'));
     const warnEl = form.querySelector('[data-low-warn]');
@@ -2144,7 +2144,7 @@ function openFitGoalSheet() {
           fiber: parseNum(form.fiber.value) || s.targets.fiber,
         },
       });
-      close();
+      closeSheet();
       render();
       toast(t('fit_goals_saved'));
     });
