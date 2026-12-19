@@ -10,7 +10,7 @@ import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.16.0';
+export const APP_VERSION = '0.16.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -1580,6 +1580,33 @@ function shoppingText() {
   return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), x.unit, x.name].filter(Boolean).join(' ')}`).join('\n');
 }
 
+// ---------- Erscheinungsbild (Hell / Dunkel / System)
+const APPEARANCE_KEY = 'culina.appearance';
+function getAppearance() {
+  try { const v = localStorage.getItem(APPEARANCE_KEY); return v === 'light' || v === 'dark' ? v : 'auto'; } catch { return 'auto'; }
+}
+function applyAppearance(mode) {
+  const m = mode === 'light' || mode === 'dark' ? mode : 'auto';
+  const root = document.documentElement;
+  if (m === 'auto') delete root.dataset.appearance; else root.dataset.appearance = m;
+  const [light, dark] = document.querySelectorAll('meta[name="theme-color"]');
+  if (light && dark) {
+    if (m === 'auto') {
+      light.setAttribute('media', '(prefers-color-scheme: light)'); light.content = '#FBF7F0';
+      dark.setAttribute('media', '(prefers-color-scheme: dark)'); dark.content = '#130F0C';
+    } else {
+      const c = m === 'dark' ? '#130F0C' : '#FBF7F0';
+      light.removeAttribute('media'); dark.removeAttribute('media');
+      light.content = c; dark.content = c;
+    }
+  }
+}
+function setAppearance(mode) {
+  const m = mode === 'light' || mode === 'dark' ? mode : 'auto';
+  try { if (m === 'auto') localStorage.removeItem(APPEARANCE_KEY); else localStorage.setItem(APPEARANCE_KEY, m); } catch { /* voll */ }
+  applyAppearance(m);
+}
+
 // ---------- Einstellungen (Atelier Bistro kompakt + aufklappbare Flaggen-Sprachliste)
 let setLangOpen = false;
 let setAiOpen = false;
@@ -1589,6 +1616,7 @@ function viewSettings() {
   const other = AI.otherKey();
   const curLang = I18n.getLang();
   const curInfo = I18n.langInfo(curLang);
+  const curAppearance = getAppearance();
   const hasKey = AI.hasKey();
   const aiExpanded = setAiOpen || !hasKey;
   const bookCount = Books.getBooks().length;
@@ -1617,6 +1645,22 @@ function viewSettings() {
             }).join('')}
           </div>` : ''}
           ${langSync ? `<p class="sync-inline set-sync"><span class="spinner sm" aria-hidden="true"></span><span>${esc(t('sync_translating', { lang: t(`lang_name_${langSync.targetLang}`), done: langSync.done, total: langSync.total }))}</span></p>` : ''}
+        </div>
+      </section>
+
+      <section class="set-group">
+        <h2 class="set-grp-lbl">${esc(t('set_grp_theme'))}</h2>
+        <div class="set-card set-seg-wrap">
+          <div class="set-seg" role="group" aria-label="${esc(t('set_grp_theme'))}">
+            ${[
+              { id: 'light', ico: icon.sun, lbl: t('theme_light') },
+              { id: 'dark', ico: icon.moon, lbl: t('theme_dark') },
+              { id: 'auto', ico: icon.monitor, lbl: t('theme_auto') },
+            ].map((o) => {
+              const on = curAppearance === o.id;
+              return `<button class="set-seg-btn${on ? ' is-on' : ''}" type="button" data-act="set-appearance" data-mode="${o.id}" aria-pressed="${on}">${o.ico}<span>${esc(o.lbl)}</span></button>`;
+            }).join('')}
+          </div>
         </div>
       </section>
 
@@ -2617,6 +2661,7 @@ document.addEventListener('click', async (e) => {
       syncLibraryToLanguage(nextLang);
       break;
     }
+    case 'set-appearance': setAppearance(el.dataset.mode); render(); break;
     case 'fr-invite': openInviteSheet(); break;
     case 'fr-enter': openCodeSheet(); break;
     case 'fr-accept': friendsDo(() => Friends.accept(el.dataset.id), () => render()); break;
@@ -2991,6 +3036,7 @@ importInput.addEventListener('change', async () => {
 });
 
 // ---------- Start
+applyAppearance(getAppearance());
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 (async () => {
   try { await loadAll(); } catch (ex) { console.error(ex); }
