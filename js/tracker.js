@@ -7,6 +7,46 @@ export const GOALS = ['lose', 'maintain', 'gain'];
 export const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
 export const ACTIVITIES = { low: 1.35, mid: 1.55, high: 1.75 };
 
+export const MICRO_DEFS = [
+  { id: 'sugar', unit: 'g', ref: 50, kind: 'max', max: 100, dec: 1 },
+  { id: 'satFat', unit: 'g', ref: 20, kind: 'max', max: 100, dec: 1 },
+  { id: 'salt', unit: 'g', ref: 6, kind: 'max', max: 50, dec: 2 },
+  { id: 'vitC', unit: 'mg', ref: 100, kind: 'target', max: 2000, dec: 1 },
+  { id: 'vitD', unit: 'µg', ref: 20, kind: 'target', max: 200, dec: 1 },
+  { id: 'iron', unit: 'mg', ref: 14, kind: 'target', max: 100, dec: 1 },
+  { id: 'calcium', unit: 'mg', ref: 1000, kind: 'target', max: 4000, dec: 0 },
+  { id: 'magnesium', unit: 'mg', ref: 350, kind: 'target', max: 1500, dec: 0 },
+];
+
+export function normMicros(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  let any = false;
+  for (const def of MICRO_DEFS) {
+    const n = Number(raw[def.id]);
+    const val = Number.isFinite(n) && n > 0 ? Math.min(def.max, n) : 0;
+    const f = 10 ** def.dec;
+    const rounded = Math.round(val * f) / f;
+    out[def.id] = rounded;
+    if (rounded > 0) any = true;
+  }
+  return any ? out : null;
+}
+
+export function scaleMicros(micros, mult = 1) {
+  if (!micros || typeof micros !== 'object') return null;
+  const m = Math.max(0.01, Number(mult) || 1);
+  const out = {};
+  let any = false;
+  for (const def of MICRO_DEFS) {
+    const f = 10 ** def.dec;
+    const val = Math.max(0, Math.round((Number(micros[def.id]) || 0) * m * f) / f);
+    out[def.id] = val;
+    if (val > 0) any = true;
+  }
+  return any ? out : null;
+}
+
 export const DEFAULT_TARGETS = {
   kcal: 2000,
   protein: 120,
@@ -85,6 +125,8 @@ function normEntry(e) {
     carbs: clampNum(e.carbs, 0, 1000),
     fat: clampNum(e.fat, 0, 500),
     fiber: clampNum(e.fiber, 0, 200),
+    micros: normMicros(e.micros),
+    barcode: e.barcode ? String(e.barcode).replace(/\D+/g, '').slice(0, 24) : '',
   };
 }
 
@@ -245,20 +287,76 @@ export function restoreEntry(dateKey, entry) {
 
 export function totalsFor(dateKey = todayKey()) {
   const list = entriesFor(dateKey);
-  const out = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, count: list.length };
+  const micros = {};
+  for (const def of MICRO_DEFS) micros[def.id] = 0;
+  let microEntries = 0;
+  const out = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, count: list.length, micros, microEntries: 0 };
   for (const e of list) {
     out.kcal += Number(e.kcal) || 0;
     out.protein += Number(e.protein) || 0;
     out.carbs += Number(e.carbs) || 0;
     out.fat += Number(e.fat) || 0;
     out.fiber += Number(e.fiber) || 0;
+    if (e.micros) {
+      microEntries++;
+      for (const def of MICRO_DEFS) micros[def.id] += Number(e.micros[def.id]) || 0;
+    }
   }
   out.kcal = Math.round(out.kcal);
   out.protein = Math.round(out.protein * 10) / 10;
   out.carbs = Math.round(out.carbs * 10) / 10;
   out.fat = Math.round(out.fat * 10) / 10;
   out.fiber = Math.round(out.fiber * 10) / 10;
+  for (const def of MICRO_DEFS) {
+    const f = 10 ** def.dec;
+    micros[def.id] = Math.round(micros[def.id] * f) / f;
+  }
+  out.microEntries = microEntries;
   return out;
+}
+
+export function weekSummary(endDateKey = todayKey()) {
+  const end = isValidDateKey(endDateKey) ? endDateKey : todayKey();
+  const s = getState();
+  const days = [];
+  let sumKcal = 0;
+  let sumProt = 0;
+  let loggedDays = 0;
+  let microDays = 0;
+  const microSum = {};
+  for (const def of MICRO_DEFS) microSum[def.id] = 0;
+
+  for (let offset = -6; offset <= 0; offset++) {
+    const dk = shiftDateKey(end, offset);
+    const tot = totalsFor(dk);
+    days.push({ dateKey: dk, ...tot });
+    if (tot.count > 0) {
+      loggedDays++;
+      sumKcal += tot.kcal;
+      sumProt += tot.protein;
+    }
+    if (tot.microEntries > 0) {
+      microDays++;
+      for (const def of MICRO_DEFS) microSum[def.id] += tot.micros[def.id] || 0;
+    }
+  }
+
+  const microAvg = {};
+  for (const def of MICRO_DEFS) {
+    const f = 10 ** def.dec;
+    microAvg[def.id] = microDays > 0 ? Math.round((microSum[def.id] / microDays) * f) / f : 0;
+  }
+
+  return {
+    days,
+    targetKcal: s.targets.kcal,
+    targetProtein: s.targets.protein,
+    loggedDays,
+    microDays,
+    avgKcal: loggedDays > 0 ? Math.round(sumKcal / loggedDays) : 0,
+    avgProtein: loggedDays > 0 ? Math.round(sumProt / loggedDays) : 0,
+    microAvg,
+  };
 }
 
 export function remainingFor(dateKey = todayKey()) {
@@ -289,6 +387,7 @@ export function recipeBasis(recipe) {
       carbs: Number(n.perServing.carbs) || 0,
       fat: Number(n.perServing.fat) || 0,
       fiber: Number(n.perServing.fiber) || 0,
+      micros: normMicros(n.perServing.micros),
     };
   }
   if (n.per100g?.kcal > 0) {
@@ -300,6 +399,7 @@ export function recipeBasis(recipe) {
       carbs: Number(n.per100g.carbs) || 0,
       fat: Number(n.per100g.fat) || 0,
       fiber: Number(n.per100g.fiber) || 0,
+      micros: normMicros(n.per100g.micros),
     };
   }
   return null;
@@ -315,6 +415,7 @@ export function scaleNutrition(base, mult = 1) {
     carbs: Math.round(base.carbs * m * 10) / 10,
     fat: Math.round(base.fat * m * 10) / 10,
     fiber: Math.round(base.fiber * m * 10) / 10,
+    micros: scaleMicros(base.micros, m),
   };
 }
 

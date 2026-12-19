@@ -284,12 +284,28 @@ const INGREDIENT = {
   required: ['amount', 'unit', 'name', 'note', 'group'],
 };
 
+const MICROS_SCHEMA = {
+  type: 'object',
+  description: 'Optionale geschätzte Kern-Mikronährstoffe (nur ungefähre Richtwerte)',
+  properties: {
+    sugar: { type: 'number', description: 'Zucker in g' },
+    satFat: { type: 'number', description: 'Gesättigte Fettsäuren in g' },
+    salt: { type: 'number', description: 'Salz in g' },
+    vitC: { type: 'number', description: 'Vitamin C in mg' },
+    vitD: { type: 'number', description: 'Vitamin D in µg' },
+    iron: { type: 'number', description: 'Eisen in mg' },
+    calcium: { type: 'number', description: 'Kalzium in mg' },
+    magnesium: { type: 'number', description: 'Magnesium in mg' },
+  },
+};
+
 const NUTRITION_FIELDS = {
   kcal: { type: 'integer', description: 'Kalorien (kcal)' },
   protein: { type: 'number', description: 'Eiweiß in Gramm' },
   carbs: { type: 'number', description: 'Kohlenhydrate in Gramm' },
   fat: { type: 'number', description: 'Fett in Gramm' },
   fiber: { type: 'number', description: 'Ballaststoffe in Gramm' },
+  micros: MICROS_SCHEMA,
 };
 
 const NUTRITION_BLOCK = {
@@ -380,6 +396,26 @@ export function normNutrition(n) {
   const num1 = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v) * 10) / 10) : 0);
   const p100 = n.per100g || {};
   const pSrv = n.perServing || {};
+  const normM = (m) => {
+    if (!m || typeof m !== 'object') return null;
+    const cap = (v, max, dec = 1) => {
+      const x = Number(v);
+      if (!Number.isFinite(x) || x <= 0) return 0;
+      const f = 10 ** dec;
+      return Math.min(max, Math.round(x * f) / f);
+    };
+    const out = {
+      sugar: cap(m.sugar, 100, 1),
+      satFat: cap(m.satFat, 100, 1),
+      salt: cap(m.salt, 50, 2),
+      vitC: cap(m.vitC, 2000, 1),
+      vitD: cap(m.vitD, 200, 1),
+      iron: cap(m.iron, 100, 1),
+      calcium: cap(m.calcium, 4000, 0),
+      magnesium: cap(m.magnesium, 1500, 0),
+    };
+    return Object.values(out).some((v) => v > 0) ? out : null;
+  };
   const per100g = {
     kcal: int0(p100.kcal),
     protein: num1(p100.protein),
@@ -387,6 +423,8 @@ export function normNutrition(n) {
     fat: num1(p100.fat),
     fiber: num1(p100.fiber),
   };
+  const m100 = normM(p100.micros);
+  if (m100) per100g.micros = m100;
   const perServing = {
     kcal: int0(pSrv.kcal),
     protein: num1(pSrv.protein),
@@ -395,6 +433,8 @@ export function normNutrition(n) {
     fiber: num1(pSrv.fiber),
     grams: int0(pSrv.grams),
   };
+  const mSrv = normM(pSrv.micros);
+  if (mSrv) perServing.micros = mSrv;
   if (per100g.kcal <= 0 && perServing.kcal <= 0) return null;
   return {
     per100g,
@@ -1097,6 +1137,7 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
     recipe?.description ? `Beschreibung: ${recipe.description}` : '',
     ingrLines ? `Zutaten:\n${ingrLines}` : 'Zutatenliste leer – schätze typische Werte für dieses Gericht.',
     'Berechne per100g (Werte pro 100 g des fertigen Gerichts) und perServing (Werte pro 1 Portion inkl. ungefährem Portionsgewicht grams in g).',
+    'Schätze nach Möglichkeit auch micros (sugar, satFat, salt in g; vitC, iron, calcium, magnesium in mg; vitD in µg) als grobe Richtwerte.',
     'Berücksichtige typische Garverluste / Wasseraufnahme (z. B. gekochte Nudeln oder Reis). Wenn Mengen fehlen, nutze übliche Mengen und vermerke das kurz in note.',
     `Schreib note in folgender Sprache: ${getLang() === 'ru' ? 'Russisch (Русский)' : getLang() === 'en' ? 'English' : 'Deutsch'}.`,
   ].filter(Boolean).join('\n');

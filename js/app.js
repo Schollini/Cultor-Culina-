@@ -6,13 +6,14 @@ import { icon, flagSvg } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 import * as Tracker from './tracker.js';
+import * as Barcode from './barcode.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.18.6';
+export const APP_VERSION = '0.19.0';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -20,6 +21,7 @@ const cameraInput = document.getElementById('camera-input');
 const ownInput = document.getElementById('own-input');
 const shareInput = document.getElementById('share-input');
 const importInput = document.getElementById('import-input');
+const barcodeInput = document.getElementById('barcode-input');
 
 // ---------- Hilfen
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1398,6 +1400,7 @@ function nutritionSectionHtml(r) {
         <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-f"></span>${esc(t('nutr_fat'))}</span><b>${esc(fmtMacro(cur.fat))}</b></div>
         <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-fb"></span>${esc(t('nutr_fiber'))}</span><b>${esc(fmtMacro(cur.fiber))}</b></div>
       </div>
+      ${cur.micros ? `<div class="nutr-micros">${Tracker.MICRO_DEFS.filter((d) => (cur.micros[d.id] || 0) > 0).map((d) => `${esc(t(`micro_${d.id}`))} ${Number(cur.micros[d.id]).toLocaleString(I18n.locale(), { maximumFractionDigits: d.dec })} ${d.unit}`).join(' · ')}</div>` : ''}
       <div class="nutr-foot">
         <span class="muted small">${esc(t('nutr_disclaimer'))}${n.note ? ` · ${esc(n.note)}` : ''}</span>
         <div class="fit-foot-btns">
@@ -1811,6 +1814,7 @@ function viewTracker() {
   const dash = circ * (1 - pct);
   const recs = Tracker.recommendRecipes(recipes, rem, rem.goal, { limit: 6 });
   const entries = Tracker.entriesFor(fitDate);
+  const week = Tracker.weekSummary(Tracker.todayKey());
 
   const macroRow = (lbl, val, goal, cls) => {
     const mp = goal > 0 ? Math.min(100, Math.round((val / goal) * 100)) : 0;
@@ -1903,8 +1907,8 @@ function viewTracker() {
       ${Tracker.isLowKcal(tg.kcal, state.profile) ? `<p class="fit-warn">${esc(t('fit_low_warn', { floor: Tracker.minSafeKcal(state.profile) }))}</p>` : ''}
     </section>
     <div class="fit-actions">
-      <button class="btn primary" type="button" data-act="fit-quick">${icon.plus}${esc(t('fit_btn_quick'))}</button>
-      <button class="btn outline" type="button" data-act="fit-goals">${icon.target}${esc(t('fit_btn_goals'))}</button>
+      <button class="btn primary" type="button" data-act="fit-barcode">${icon.barcode}${esc(t('fit_btn_barcode'))}</button>
+      <button class="btn outline" type="button" data-act="fit-quick">${icon.plus}${esc(t('fit_btn_quick'))}</button>
     </div>
     <section class="fit-sec">
       <h2>${esc(t('fit_sec_recs'))}</h2>
@@ -1914,7 +1918,71 @@ function viewTracker() {
       <h2>${esc(t('fit_sec_log'))}</h2>
       ${logHtml}
     </section>
+    <section class="fit-sec">
+      <h2>${esc(t('fit_week_title'))}</h2>
+      ${fitWeekCardHtml(week, fitDate)}
+    </section>
+    <section class="fit-sec">
+      <h2>${esc(t('fit_micro_title'))}</h2>
+      ${fitMicroCardHtml(week)}
+    </section>
     <p class="muted small center" style="margin-top:18px">${esc(t('fit_local_note'))}</p>`;
+}
+
+function fitWeekCardHtml(week, selectedKey) {
+  const maxVal = Math.max(week.targetKcal * 1.15, ...week.days.map((d) => d.kcal), 100);
+  const targetBottomPct = Math.min(96, Math.max(4, Math.round((week.targetKcal / maxVal) * 100)));
+  const dayShort = (dk) => {
+    const [y, m, d] = dk.split('-').map(Number);
+    return new Date(y, m - 1, d, 12).toLocaleDateString(I18n.locale(), { weekday: 'short' }).replace(/\.$/, '');
+  };
+  const cols = week.days.map((d) => {
+    const pct = d.kcal > 0 ? Math.min(100, Math.max(6, Math.round((d.kcal / maxVal) * 100))) : 0;
+    const isOver = d.kcal > week.targetKcal;
+    const isSel = d.dateKey === selectedKey;
+    const kLabel = d.kcal > 0 ? (d.kcal >= 1000 ? `${(d.kcal / 1000).toLocaleString(I18n.locale(), { maximumFractionDigits: 1 })}k` : String(d.kcal)) : '–';
+    return `<button class="fit-wcol${isSel ? ' is-sel' : ''}" type="button" data-act="fit-pick-day" data-day="${esc(d.dateKey)}" aria-pressed="${isSel}">
+      <span class="fit-wbar-wrap"><span class="fit-wbar${d.kcal <= 0 ? ' is-empty' : isOver ? ' is-over' : ''}" style="height:${pct}%"></span></span>
+      <span class="fit-wlbl">${esc(dayShort(d.dateKey))}</span>
+      <span class="fit-wkcal">${esc(kLabel)}</span>
+    </button>`;
+  }).join('');
+  const foot = week.loggedDays > 0
+    ? t('fit_week_avg', { kcal: week.avgKcal.toLocaleString(I18n.locale()), p: week.avgProtein, days: week.loggedDays })
+    : t('fit_week_empty');
+  return `<div class="fit-week-card">
+    <div class="fit-week-bars">
+      <div class="fit-wtarget" style="bottom:calc(${targetBottomPct}% * 0.92 + 34px)" aria-hidden="true"></div>
+      ${cols}
+    </div>
+    <p class="fit-week-foot">${esc(foot)}</p>
+  </div>`;
+}
+
+function fitMicroCardHtml(week) {
+  if (!week.microDays) {
+    return `<div class="fit-micro-card"><p class="muted small" style="margin:0;text-align:center">${esc(t('fit_micro_empty'))}</p></div>`;
+  }
+  const dayWord = week.microDays === 1 ? t('fit_day_sg') : t('fit_day_pl');
+  const items = Tracker.MICRO_DEFS.map((def) => {
+    const val = week.microAvg[def.id] || 0;
+    const pct = def.ref > 0 ? Math.min(100, Math.round((val / def.ref) * 100)) : 0;
+    const isWarn = def.kind === 'max' && val > def.ref;
+    const valTxt = `${val.toLocaleString(I18n.locale(), { maximumFractionDigits: def.dec })} ${def.unit}`;
+    const refTxt = def.kind === 'max'
+      ? t('fit_micro_max', { ref: def.ref.toLocaleString(I18n.locale()), unit: def.unit })
+      : t('fit_micro_target', { ref: def.ref.toLocaleString(I18n.locale()), unit: def.unit });
+    return `<div class="fit-micro-item">
+      <div class="fit-micro-top"><span>${esc(t(`micro_${def.id}`))}</span><b>${esc(valTxt)}</b></div>
+      <div class="fit-micro-bar${isWarn ? ' is-warn' : ''}"><span style="width:${pct}%"></span></div>
+      <span class="fit-micro-ref">${esc(refTxt)}</span>
+    </div>`;
+  }).join('');
+  return `<div class="fit-micro-card">
+    <p class="muted small" style="margin:0;font-weight:600">${esc(t('fit_micro_sub', { days: week.microDays, dayWord }))}</p>
+    <div class="fit-micro-grid">${items}</div>
+    <p class="muted small" style="margin:0">${esc(t('fit_micro_disclaimer'))}</p>
+  </div>`;
 }
 
 function openFitLogSheet(r, dateKey = fitDate) {
@@ -1980,6 +2048,7 @@ function openFitLogSheet(r, dateKey = fitDate) {
         carbs: s.carbs,
         fat: s.fat,
         fiber: s.fiber,
+        micros: s.micros,
       });
       closeSheet();
       render();
@@ -2151,7 +2220,237 @@ function openFitGoalSheet() {
   });
 }
 
+function openFitBarcodeSheet(dateKey = fitDate) {
+  let scanner = null;
+  let activeMeal = Tracker.defaultMealSlot();
+  let selectedProd = null;
+  let prodResults = [];
+  let closed = false;
+  const stopCam = () => {
+    if (scanner) { try { scanner.stop(); } catch { /* egal */ } scanner = null; }
+  };
+
+  const renderProductView = (form, prod) => {
+    stopCam();
+    selectedProd = prod;
+    const presetGrams = [...new Set([prod.servingGrams || 100, 50, 100, 200])].sort((a, b) => a - b).slice(0, 4);
+    let grams = prod.servingGrams && prod.servingGrams >= 10 ? prod.servingGrams : 100;
+    form.innerHTML = `<div class="sheet-handle" aria-hidden="true"><span></span></div>
+      <h2 class="sheet-title">${esc(t('fit_log_title'))}</h2>
+      <div class="scan-prod-head">
+        ${prod.image ? `<img class="scan-prod-img" src="${esc(prod.image)}" alt="">` : `<span class="scan-prod-ph">${icon.barcode}</span>`}
+        <div class="scan-prod-txt">
+          <b>${esc(prod.name)}</b>
+          <span>${esc([prod.brand, prod.servingLabel].filter(Boolean).join(' · ') || prod.code)}</span>
+        </div>
+      </div>
+      <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_scan_grams'))}</p>
+      <div class="scan-gram-row">
+        ${presetGrams.map((g) => `<button class="fit-chip-btn${g === grams ? ' is-on' : ''}" type="button" data-g="${g}">${g} g</button>`).join('')}
+      </div>
+      <label class="field" style="margin-bottom:10px"><span>${esc(t('fit_scan_grams'))}</span><input type="number" name="grams" inputmode="numeric" value="${grams}" min="1" max="5000" step="any"></label>
+      <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_meal_label'))}</p>
+      <div class="fit-chip-row">
+        ${Tracker.MEALS.map((m) => `<button class="fit-chip-btn${m === activeMeal ? ' is-on' : ''}" type="button" data-meal="${m}">${esc(mealLabel(m))}</button>`).join('')}
+      </div>
+      <div class="fit-preview" data-prev></div>
+      <p class="muted small" style="margin:0 0 10px">${esc(t('fit_scan_source'))}</p>
+      <div class="sheet-actions">
+        <button class="btn primary" type="submit">${esc(t('fit_btn_save_entry'))}</button>
+        <button class="btn outline" type="button" data-rescan>${esc(t('fit_scan_back'))}</button>
+      </div>`;
+    const paint = () => {
+      const s = Barcode.scaleProduct(prod, grams);
+      const microLine = s.micros
+        ? Tracker.MICRO_DEFS.filter((d) => (s.micros[d.id] || 0) > 0)
+          .map((d) => `${esc(t(`micro_${d.id}`))} ${Number(s.micros[d.id]).toLocaleString(I18n.locale(), { maximumFractionDigits: d.dec })} ${d.unit}`).join(' · ')
+        : '';
+      form.querySelector('[data-prev]').innerHTML = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong class="fit-preview-kcal">${s.kcal.toLocaleString(I18n.locale())} kcal</strong>
+          <span class="small muted" style="font-weight:600">${s.grams.toLocaleString(I18n.locale())} g</span>
+        </div>
+        <span class="fit-preview-macros">${esc(t('nutr_protein'))} ${esc(fmtMacro(s.protein))} · ${esc(t('nutr_carbs'))} ${esc(fmtMacro(s.carbs))} · ${esc(t('nutr_fat'))} ${esc(fmtMacro(s.fat))} · ${esc(t('nutr_fiber'))} ${esc(fmtMacro(s.fiber))}</span>
+        ${microLine ? `<span class="nutr-micros">${microLine}</span>` : ''}`;
+    };
+    paint();
+    form.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => {
+      grams = Number(b.dataset.g);
+      form.grams.value = grams;
+      form.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('is-on', x === b));
+      paint();
+    }));
+    form.grams.addEventListener('input', () => {
+      const v = Number(String(form.grams.value).replace(',', '.'));
+      if (Number.isFinite(v) && v > 0) {
+        grams = v;
+        form.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('is-on', Number(x.dataset.g) === Math.round(v)));
+        paint();
+      }
+    });
+    form.querySelectorAll('[data-meal]').forEach((b) => b.addEventListener('click', () => {
+      activeMeal = b.dataset.meal;
+      form.querySelectorAll('[data-meal]').forEach((x) => x.classList.toggle('is-on', x === b));
+    }));
+    form.querySelector('[data-rescan]').addEventListener('click', () => {
+      closeSheet();
+      openFitBarcodeSheet(dateKey);
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!selectedProd) return;
+      const g = Math.max(1, Number(String(form.grams.value).replace(',', '.')) || grams);
+      const s = Barcode.scaleProduct(selectedProd, g);
+      Tracker.addEntry(dateKey, {
+        meal: activeMeal,
+        title: selectedProd.brand ? `${selectedProd.name} (${selectedProd.brand})` : selectedProd.name,
+        amount: 1,
+        basis: '100g',
+        grams: s.grams,
+        kcal: s.kcal,
+        protein: s.protein,
+        carbs: s.carbs,
+        fat: s.fat,
+        fiber: s.fiber,
+        micros: s.micros,
+        barcode: selectedProd.code,
+      });
+      closeSheet();
+      render();
+      toast(t('fit_log_added'));
+    });
+  };
+
+  const renderResultsView = (form, list) => {
+    stopCam();
+    prodResults = list;
+    form.innerHTML = `<div class="sheet-handle" aria-hidden="true"><span></span></div>
+      <h2 class="sheet-title">${esc(t('fit_scan_results'))}</h2>
+      <div class="scan-res-list">
+        ${list.map((p, idx) => `<button class="scan-res-row" type="button" data-pidx="${idx}">
+          ${p.image ? `<img class="scan-prod-img" style="width:44px;height:44px" src="${esc(p.image)}" alt="">` : `<span class="scan-prod-ph" style="width:44px;height:44px">${icon.barcode}</span>`}
+          <span class="fit-log-txt"><b>${esc(p.name)}</b><span>${esc([p.brand, `${p.per100g.kcal} kcal / 100 g`].filter(Boolean).join(' · '))}</span></span>
+        </button>`).join('')}
+      </div>
+      <div class="sheet-actions">
+        <button class="btn outline" type="button" data-rescan>${esc(t('fit_scan_back'))}</button>
+        <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
+      </div>`;
+    form.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', () => closeSheet()));
+    form.querySelector('[data-rescan]').addEventListener('click', () => { closeSheet(); openFitBarcodeSheet(dateKey); });
+    form.querySelectorAll('[data-pidx]').forEach((b) => b.addEventListener('click', () => {
+      const p = prodResults[Number(b.dataset.pidx)];
+      if (p) renderProductView(form, p);
+    }));
+  };
+
+  openSheet(`<h2 class="sheet-title">${esc(t('fit_scan_title'))}</h2>
+    <div class="scan-box" data-cam-box>
+      <video class="scan-video" data-video playsinline muted></video>
+      <div class="scan-guide" aria-hidden="true"><div class="scan-line"></div></div>
+    </div>
+    <p class="scan-status" data-status>${esc(t('fit_scan_hint'))}</p>
+    <button class="btn outline block sm" type="button" data-photo-scan style="margin-bottom:12px">${icon.camera}${esc(t('fit_scan_photo'))}</button>
+    <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_scan_or_input'))}</p>
+    <div class="scan-search-row" style="margin-bottom:12px">
+      <input type="search" name="query" placeholder="${esc(t('fit_scan_input_ph'))}" autocomplete="off">
+      <button class="btn primary sm" type="submit" style="min-height:44px;padding:0 16px">${esc(t('fit_scan_search_btn'))}</button>
+    </div>
+    <p class="muted small center" style="margin:0 0 8px">${esc(t('fit_scan_source'))}</p>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button></div>`, (form) => {
+    form.noValidate = true;
+    const statusEl = form.querySelector('[data-status]');
+    const camBox = form.querySelector('[data-cam-box]');
+    const videoEl = form.querySelector('[data-video]');
+    const setStatus = (msg) => { if (statusEl && statusEl.isConnected) statusEl.textContent = msg; };
+
+    const lookupCode = async (code) => {
+      stopCam();
+      if (closed) return;
+      setStatus(t('fit_scan_searching'));
+      try {
+        const prod = await Barcode.fetchProduct(code, I18n.getLang());
+        if (closed || !form.isConnected) return;
+        if (!prod) { setStatus(t('fit_scan_not_found')); return; }
+        renderProductView(form, prod);
+      } catch {
+        setStatus(t('fit_scan_off_err'));
+      }
+    };
+
+    const lookupQuery = async (raw) => {
+      const q = String(raw || '').trim();
+      if (!q) return;
+      const digitsOnly = q.replace(/[\s-]+/g, '');
+      if (/^\d{8,14}$/.test(digitsOnly)) {
+        await lookupCode(digitsOnly);
+        return;
+      }
+      stopCam();
+      setStatus(t('fit_scan_searching'));
+      try {
+        const list = await Barcode.searchProducts(q, I18n.getLang());
+        if (closed || !form.isConnected) return;
+        if (!list.length) { setStatus(t('fit_scan_not_found')); return; }
+        if (list.length === 1) renderProductView(form, list[0]);
+        else renderResultsView(form, list);
+      } catch {
+        setStatus(t('fit_scan_off_err'));
+      }
+    };
+
+    const onPhoto = async () => {
+      const file = barcodeInput?.files?.[0];
+      if (barcodeInput) barcodeInput.value = '';
+      if (!file || closed) return;
+      setStatus(t('fit_scan_searching'));
+      try {
+        const code = await Barcode.decodeFromBlob(file);
+        if (!code) { setStatus(t('fit_scan_no_code')); return; }
+        await lookupCode(code);
+      } catch {
+        setStatus(t('fit_scan_no_code'));
+      }
+    };
+    if (barcodeInput) barcodeInput.addEventListener('change', onPhoto);
+
+    form.querySelector('[data-photo-scan]').addEventListener('click', () => {
+      if (barcodeInput) barcodeInput.click();
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!selectedProd) lookupQuery(form.query?.value);
+    });
+
+    Barcode.startLiveScanner(videoEl, {
+      onCode: (code) => { lookupCode(code); },
+      onError: () => {
+        if (camBox && camBox.isConnected) camBox.hidden = true;
+        setStatus(t('fit_scan_camera_err'));
+      },
+    }).then((handle) => {
+      if (closed) handle.stop();
+      else scanner = handle;
+    });
+
+    setSheetCleanup(() => {
+      closed = true;
+      stopCam();
+      if (barcodeInput) barcodeInput.removeEventListener('change', onPhoto);
+    });
+  });
+}
+
 // ---------- Blätter (Sheets)
+let sheetCleanup = null;
+function setSheetCleanup(fn) {
+  sheetCleanup = typeof fn === 'function' ? fn : null;
+}
+function runSheetCleanup() {
+  if (!sheetCleanup) return;
+  const fn = sheetCleanup;
+  sheetCleanup = null;
+  try { fn(); } catch { /* egal */ }
+}
 function openSheet(html, init) {
   closeSheet({ immediate: true });
   const wrap = document.createElement('div');
@@ -2228,6 +2527,7 @@ function openSheet(html, init) {
 }
 
 function closeSheet({ immediate = false } = {}) {
+  runSheetCleanup();
   const wraps = [...document.querySelectorAll('.sheet-wrap')];
   if (!wraps.length) return;
   if (immediate) { wraps.forEach((w) => w.remove()); return; }
@@ -3107,8 +3407,12 @@ document.addEventListener('click', async (e) => {
       if (rec) openFitLogSheet(rec, fitDate);
       break;
     }
+    case 'fit-barcode': openFitBarcodeSheet(fitDate); break;
     case 'fit-quick': openFitQuickSheet(fitDate); break;
     case 'fit-goals': openFitGoalSheet(); break;
+    case 'fit-pick-day':
+      if (Tracker.isValidDateKey(el.dataset.day)) { fitDate = el.dataset.day; render(); }
+      break;
     case 'fit-prev-day': fitDate = Tracker.shiftDateKey(fitDate, -1); render(); break;
     case 'fit-next-day': fitDate = Tracker.shiftDateKey(fitDate, 1); render(); break;
     case 'fit-today': fitDate = Tracker.todayKey(); render(); break;

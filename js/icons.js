@@ -42,6 +42,7 @@ export const icon = {
   monitor: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
   target: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>'),
   flame: svg('<path d="M12 3c2.5 3.2 6 6.2 6 10.5a6 6 0 0 1-12 0c0-2.1 1-4.1 2.4-5.7.2 1.7 1.1 2.7 2.2 3-.4-2.7.2-5.4 1.4-7.8z"/>'),
+  barcode: svg('<path d="M3 5v14M6.5 5v14M9.5 5v14M13 5v14M16 5v14M19.5 5v14M21 5v14" stroke-width="1.6"/>'),
 };
 
 export function flagSvg(id) {
