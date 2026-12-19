@@ -128,6 +128,7 @@ function normEntry(e) {
     amount: clampNum(e.amount ?? 1, 0.1, 20),
     basis: e.basis === '100g' ? '100g' : 'serving',
     grams: clampInt(e.grams || 0, 0, 5000),
+    unit: e.unit === 'ml' ? 'ml' : 'g',
     kcal: clampInt(e.kcal, 0, 10000),
     protein: clampNum(e.protein, 0, 500),
     carbs: clampNum(e.carbs, 0, 1000),

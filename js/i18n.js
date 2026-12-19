@@ -551,6 +551,8 @@ const STRINGS = {
     fit_scan_off_err: 'Open Food Facts gerade nicht erreichbar.',
     fit_scan_results: 'Treffer auswählen',
     fit_scan_grams: 'Menge (g)',
+
+    fit_scan_ml: 'Menge (ml)',
     fit_scan_back: 'Neu scannen',
     fit_scan_source: 'Daten: Open Food Facts (kostenlos)',
     fit_block_minor: 'Unter 18 Jahren rechnet Culina nicht auf Abnehmen und setzt das Ziel nicht unter deinen Erhaltungsbedarf. Sprich dazu mit einem Arzt.',
@@ -1213,6 +1215,8 @@ const STRINGS = {
     fit_scan_off_err: 'Open Food Facts is temporarily unreachable.',
     fit_scan_results: 'Pick a product',
     fit_scan_grams: 'Amount (g)',
+
+    fit_scan_ml: 'Amount (ml)',
     fit_scan_back: 'Scan again',
     fit_scan_source: 'Data: Open Food Facts (free)',
     fit_block_minor: 'Under 18, Culina does not calculate for weight loss and keeps your target at maintenance or above. Please talk to a doctor.',
@@ -1875,6 +1879,8 @@ const STRINGS = {
     fit_scan_off_err: 'Open Food Facts сейчас недоступен.',
     fit_scan_results: 'Выберите продукт',
     fit_scan_grams: 'Количество (г)',
+
+    fit_scan_ml: 'Количество (мл)',
     fit_scan_back: 'Сканировать снова',
     fit_scan_source: 'Данные: Open Food Facts (бесплатно)',
     fit_block_minor: 'До 18 лет Culina не рассчитывает похудение и не ставит цель ниже нормы поддержания веса. Обсуди это с врачом.',

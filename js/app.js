@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.2';
+export const APP_VERSION = '0.19.3';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1835,7 +1835,7 @@ function viewTracker() {
         <div class="fit-log-card">
           ${list.map((e) => {
             const sub = [
-              e.recipeId ? `${String(e.amount).replace('.', I18n.getLang() === 'en' ? '.' : ',')}× ${e.basis === '100g' ? t('fit_portion_100g') : t('fit_portion_unit')}` : '',
+              e.recipeId ? `${String(e.amount).replace('.', I18n.getLang() === 'en' ? '.' : ',')}× ${e.basis === '100g' ? t('fit_portion_100g') : t('fit_portion_unit')}` : e.grams ? `${e.grams.toLocaleString(I18n.locale())} ${e.unit}` : '',
               e.protein ? `P ${Math.round(e.protein)}g` : '',
               e.carbs ? `KH ${Math.round(e.carbs)}g` : '',
               e.fat ? `F ${Math.round(e.fat)}g` : '',
@@ -2259,7 +2259,10 @@ function openFitBarcodeSheet(dateKey = fitDate) {
   const renderProductView = (form, prod) => {
     stopCam();
     selectedProd = prod;
-    const presetGrams = [...new Set([prod.servingGrams || 100, 50, 100, 200])].sort((a, b) => a - b).slice(0, 4);
+    const unit = prod.unit === 'ml' ? 'ml' : 'g';
+    const amountLabel = t(unit === 'ml' ? 'fit_scan_ml' : 'fit_scan_grams');
+    const presets = unit === 'ml' ? [prod.servingGrams, 500, 330, 200] : [prod.servingGrams || 100, 50, 100, 200];
+    const presetGrams = [...new Set(presets)].slice(0, 4).sort((a, b) => a - b);
     let grams = prod.servingGrams && prod.servingGrams >= 10 ? prod.servingGrams : 100;
     form.innerHTML = `<div class="sheet-handle" aria-hidden="true"><span></span></div>
       <h2 class="sheet-title">${esc(t('fit_log_title'))}</h2>
@@ -2270,11 +2273,11 @@ function openFitBarcodeSheet(dateKey = fitDate) {
           <span>${esc([prod.brand, prod.servingLabel].filter(Boolean).join(' · ') || prod.code)}</span>
         </div>
       </div>
-      <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_scan_grams'))}</p>
+      <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(amountLabel)}</p>
       <div class="scan-gram-row">
-        ${presetGrams.map((g) => `<button class="fit-chip-btn${g === grams ? ' is-on' : ''}" type="button" data-g="${g}">${g} g</button>`).join('')}
+        ${presetGrams.map((g) => `<button class="fit-chip-btn${g === grams ? ' is-on' : ''}" type="button" data-g="${g}">${g} ${unit}</button>`).join('')}
       </div>
-      <label class="field" style="margin-bottom:10px"><span>${esc(t('fit_scan_grams'))}</span><input type="number" name="grams" inputmode="numeric" value="${grams}" min="1" max="5000" step="any"></label>
+      <label class="field" style="margin-bottom:10px"><span>${esc(amountLabel)}</span><input type="number" name="grams" inputmode="numeric" value="${grams}" min="1" max="5000" step="any"></label>
       <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_meal_label'))}</p>
       <div class="fit-chip-row">
         ${Tracker.MEALS.map((m) => `<button class="fit-chip-btn${m === activeMeal ? ' is-on' : ''}" type="button" data-meal="${m}">${esc(mealLabel(m))}</button>`).join('')}
@@ -2293,7 +2296,7 @@ function openFitBarcodeSheet(dateKey = fitDate) {
         : '';
       form.querySelector('[data-prev]').innerHTML = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <strong class="fit-preview-kcal">${s.kcal.toLocaleString(I18n.locale())} kcal</strong>
-          <span class="small muted" style="font-weight:600">${s.grams.toLocaleString(I18n.locale())} g</span>
+          <span class="small muted" style="font-weight:600">${s.grams.toLocaleString(I18n.locale())} ${unit}</span>
         </div>
         <span class="fit-preview-macros">${esc(t('nutr_protein'))} ${esc(fmtMacro(s.protein))} · ${esc(t('nutr_carbs'))} ${esc(fmtMacro(s.carbs))} · ${esc(t('nutr_fat'))} ${esc(fmtMacro(s.fat))} · ${esc(t('nutr_fiber'))} ${esc(fmtMacro(s.fiber))}</span>
         ${microLine ? `<span class="nutr-micros">${microLine}</span>` : ''}`;
@@ -2337,6 +2340,7 @@ function openFitBarcodeSheet(dateKey = fitDate) {
         carbs: s.carbs,
         fat: s.fat,
         fiber: s.fiber,
+        unit: selectedProd.unit,
         micros: s.micros,
         barcode: selectedProd.code,
       });
@@ -2354,7 +2358,7 @@ function openFitBarcodeSheet(dateKey = fitDate) {
       <div class="scan-res-list">
         ${list.map((p, idx) => `<button class="scan-res-row" type="button" data-pidx="${idx}">
           ${p.image ? `<img class="scan-prod-img" style="width:44px;height:44px" src="${esc(p.image)}" alt="">` : `<span class="scan-prod-ph" style="width:44px;height:44px">${icon.barcode}</span>`}
-          <span class="fit-log-txt"><b>${esc(p.name)}</b><span>${esc([p.brand, `${p.per100g.kcal} kcal / 100 g`].filter(Boolean).join(' · '))}</span></span>
+          <span class="fit-log-txt"><b>${esc(p.name)}</b><span>${esc([p.brand, `${p.per100g.kcal} kcal / 100 ${p.unit}`].filter(Boolean).join(' · '))}</span></span>
         </button>`).join('')}
       </div>
       <p class="muted small center">${offCredit()}</p>

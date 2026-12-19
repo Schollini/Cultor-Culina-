@@ -27,7 +27,7 @@ const FIRST_DIGIT_PARITY = [
 ];
 
 const USER_AGENT_HEADERS = {};
-const OFF_FIELDS = 'code,product_name,product_name_de,product_name_en,product_name_ru,brands,serving_size,serving_quantity,quantity,image_front_small_url,nutriments';
+const OFF_FIELDS = 'code,product_name,product_name_de,product_name_en,product_name_ru,brands,serving_size,serving_quantity,quantity,product_quantity,product_quantity_unit,categories_tags,image_front_small_url,nutriments';
 
 // ---------- Prüfsumme & Normalisierung (EAN-13, EAN-8, UPC-A)
 function ean13ChecksumOk(code) {
@@ -401,11 +401,37 @@ const clampRound = (val, max, dec = 1) => {
   return Math.min(max, Math.round(n * f) / f);
 };
 
+// Getränk oder Essen? Die Packungsangabe zählt vor der Kategorie (Kakaopulver ist kein Getränk).
+export function isLiquid(p) {
+  const liquid = /\d\s*(ml|cl|dl|l|liter|litre)(?![a-zäöü])/i;
+  const solid = /\d\s*(g|kg|gr|gramm)(?![a-zäöü])/i;
+  const q = String(p?.quantity || '');
+  if (solid.test(q)) return false;
+  if (liquid.test(q)) return true;
+  const unit = String(p?.product_quantity_unit || '').toLowerCase();
+  if (unit) return unit === 'ml';
+  const serving = String(p?.serving_size || '');
+  if (solid.test(serving)) return false;
+  if (liquid.test(serving)) return true;
+  return (p?.categories_tags || []).includes('en:beverages');
+}
+
+// Manche Einträge haben falsche kcal. Widersprechen sie den kJ, gewinnt der Wert, der zu den Nährstoffen passt.
+export function pickKcal(n) {
+  const kcal = Number(n?.['energy-kcal_100g']);
+  const fromKj = Number(n?.['energy-kj_100g']) / 4.184;
+  if (!(fromKj > 0)) return kcal > 0 ? kcal : 0;
+  if (!Number.isFinite(kcal)) return fromKj;
+  if (Math.abs(kcal - fromKj) <= Math.max(5, fromKj * 0.2)) return kcal;
+  const v = (k) => Math.max(0, Number(n[k]) || 0);
+  const macros = 4 * v('proteins_100g') + 4 * v('carbohydrates_100g') + 9 * v('fat_100g') + 2 * v('fiber_100g') + 7 * 0.789 * v('alcohol_100g');
+  return macros > 0 && Math.abs(kcal - macros) < Math.abs(fromKj - macros) ? kcal : fromKj;
+}
+
 export function parseOffProduct(p, lang = 'de') {
   if (!p || typeof p !== 'object') return null;
   const n = p.nutriments || {};
-  const kcalRaw = n['energy-kcal_100g'] ?? (Number(n['energy-kj_100g']) > 0 ? Number(n['energy-kj_100g']) / 4.184 : 0);
-  const kcal = Math.min(1000, Math.max(0, Math.round(Number(kcalRaw) || 0)));
+  const kcal = Math.min(1000, Math.max(0, Math.round(pickKcal(n))));
   const protein = clampRound(n.proteins_100g, 100, 1);
   const carbs = clampRound(n.carbohydrates_100g, 100, 1);
   const fat = clampRound(n.fat_100g, 100, 1);
@@ -436,13 +462,20 @@ export function parseOffProduct(p, lang = 'de') {
   if (!name) return null;
 
   const sq = Number(p.serving_quantity);
-  const servingGrams = Number.isFinite(sq) && sq >= 5 && sq <= 1000 ? Math.round(sq) : 100;
+  const unit = isLiquid(p) ? 'ml' : 'g';
+  let servingGrams = Number.isFinite(sq) && sq >= 5 && sq <= 1000 ? Math.round(sq) : 100;
+  // Getränke ohne Portionsangabe: kleine Packung ganz, sonst ein großes Glas
+  if (unit === 'ml' && !(sq >= 5 && sq <= 1000)) {
+    const pack = Number(p.product_quantity);
+    servingGrams = pack >= 5 && pack <= 500 ? Math.round(pack) : 250;
+  }
 
   return {
     code: String(p.code || '').replace(/\D+/g, ''),
     name: name.slice(0, 140),
     brand: String(p.brands || '').split(',')[0].trim().slice(0, 60),
     image: typeof p.image_front_small_url === 'string' && p.image_front_small_url.startsWith('https://') ? p.image_front_small_url : '',
+    unit,
     servingGrams,
     servingLabel: String(p.serving_size || '').trim().slice(0, 40),
     per100g: { kcal, protein, carbs, fat, fiber },
