@@ -12,7 +12,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.18.4';
+export const APP_VERSION = '0.18.5';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1922,15 +1922,19 @@ function openFitLogSheet(r, dateKey = fitDate) {
   if (!base) { toast(t('fit_recs_empty')); return; }
   let mult = 1;
   let meal = Tracker.defaultMealSlot();
-  const unitTxt = base.basis === '100g' ? t('fit_portion_100g') : t('fit_portion_unit');
+  const totalServings = base.basis === 'serving' && Number(r.servings) > 0 ? Math.round(Number(r.servings)) : 0;
+  const portionHeading = totalServings > 1
+    ? `${t('fit_portion_mult')} (${t('fit_portion_of_total', { total: totalServings })})`
+    : `${t('fit_portion_mult')} (${base.basis === '100g' ? t('fit_portion_100g') : t('fit_portion_unit')})`;
   const mults = [0.5, 1, 1.5, 2];
   openSheet(`<h2 class="sheet-title">${esc(t('fit_log_title'))}</h2>
     <p class="sheet-sub">${esc(r.title)}</p>
-    <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_portion_mult'))} (${esc(unitTxt)})</p>
+    <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(portionHeading)}</p>
     <div class="fit-chip-row" data-mult-row>
       ${mults.map((m) => `<button class="fit-chip-btn${m === mult ? ' is-on' : ''}" type="button" data-m="${m}">${String(m).replace('.', I18n.getLang() === 'en' ? '.' : ',')}×</button>`).join('')}
     </div>
-    <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_sec_log'))}</p>
+    ${base.basis === 'serving' ? `<p class="muted small" style="margin:-4px 0 10px">${esc(t('fit_portion_help'))}</p>` : ''}
+    <p class="small muted" style="margin:0 0 6px;font-weight:600">${esc(t('fit_meal_label'))}</p>
     <div class="fit-chip-row" data-meal-row>
       ${Tracker.MEALS.map((m) => `<button class="fit-chip-btn${m === meal ? ' is-on' : ''}" type="button" data-meal="${m}">${esc(mealLabel(m))}</button>`).join('')}
     </div>
@@ -1941,8 +1945,15 @@ function openFitLogSheet(r, dateKey = fitDate) {
     </div>`, (form, close) => {
     const paint = () => {
       const s = Tracker.scaleNutrition(base, mult);
-      form.querySelector('[data-prev]').innerHTML = `<strong class="fit-preview-kcal">${s.kcal.toLocaleString(I18n.locale())} kcal</strong>
-        <span class="fit-preview-macros">${esc(t('nutr_protein'))} ${s.protein} g · ${esc(t('nutr_carbs'))} ${s.carbs} g · ${esc(t('nutr_fat'))} ${s.fat} g · ${esc(t('nutr_fiber'))} ${s.fiber} g</span>`;
+      const meta = [
+        s.grams > 0 ? t('fit_grams_approx', { g: s.grams.toLocaleString(I18n.locale()) }) : '',
+        totalServings > 1 && Math.abs(mult - totalServings) < 0.01 ? t('fit_whole_recipe') : '',
+      ].filter(Boolean).join(' · ');
+      form.querySelector('[data-prev]').innerHTML = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong class="fit-preview-kcal">${s.kcal.toLocaleString(I18n.locale())} kcal</strong>
+          ${meta ? `<span class="small muted" style="font-weight:600">${esc(meta)}</span>` : ''}
+        </div>
+        <span class="fit-preview-macros">${esc(t('nutr_protein'))} ${esc(fmtMacro(s.protein))} · ${esc(t('nutr_carbs'))} ${esc(fmtMacro(s.carbs))} · ${esc(t('nutr_fat'))} ${esc(fmtMacro(s.fat))} · ${esc(t('nutr_fiber'))} ${esc(fmtMacro(s.fiber))}</span>`;
     };
     paint();
     form.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => {
@@ -1987,15 +1998,17 @@ function openFitQuickSheet(dateKey = fitDate) {
     <label class="field"><span>${esc(t('fit_quick_name'))}</span><input type="text" name="title" placeholder="${esc(t('fit_quick_name_ph'))}" maxlength="120"></label>
     <label class="field"><span>${esc(t('fit_quick_kcal'))}</span><input type="number" name="kcal" inputmode="numeric" min="0" max="10000" step="1" placeholder="250"></label>
     <div class="fit-grid-2">
-      <label class="field"><span>${esc(t('nutr_protein'))} (g)</span><input type="number" name="protein" inputmode="decimal" min="0" step="0.5" placeholder="0"></label>
-      <label class="field"><span>${esc(t('nutr_carbs'))} (g)</span><input type="number" name="carbs" inputmode="decimal" min="0" step="0.5" placeholder="0"></label>
-      <label class="field"><span>${esc(t('nutr_fat'))} (g)</span><input type="number" name="fat" inputmode="decimal" min="0" step="0.5" placeholder="0"></label>
-      <label class="field"><span>${esc(t('nutr_fiber'))} (g)</span><input type="number" name="fiber" inputmode="decimal" min="0" step="0.5" placeholder="0"></label>
+      <label class="field"><span>${esc(t('nutr_protein'))} (g)</span><input type="number" name="protein" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+      <label class="field"><span>${esc(t('nutr_carbs'))} (g)</span><input type="number" name="carbs" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+      <label class="field"><span>${esc(t('nutr_fat'))} (g)</span><input type="number" name="fat" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+      <label class="field"><span>${esc(t('nutr_fiber'))} (g)</span><input type="number" name="fiber" inputmode="decimal" min="0" step="any" placeholder="0"></label>
     </div>
     <div class="sheet-actions">
       <button class="btn primary" type="submit">${esc(t('fit_btn_save_entry'))}</button>
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
     </div>`, (form, close) => {
+    form.noValidate = true;
+    const parseNum = (v) => Number(String(v ?? '').trim().replace(',', '.'));
     form.querySelectorAll('[data-meal]').forEach((b) => b.addEventListener('click', () => {
       meal = b.dataset.meal;
       form.querySelectorAll('[data-meal]').forEach((x) => x.classList.toggle('is-on', x === b));
@@ -2003,7 +2016,7 @@ function openFitQuickSheet(dateKey = fitDate) {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const title = form.title.value.trim();
-      const kcal = Number(form.kcal.value);
+      const kcal = parseNum(form.kcal.value);
       if (!title) { toast(t('fit_quick_need_name')); return; }
       if (!Number.isFinite(kcal) || kcal < 0) { toast(t('fit_quick_need_kcal')); return; }
       Tracker.addEntry(dateKey, {
@@ -2012,14 +2025,14 @@ function openFitQuickSheet(dateKey = fitDate) {
         amount: 1,
         basis: 'serving',
         kcal,
-        protein: Number(form.protein.value) || 0,
-        carbs: Number(form.carbs.value) || 0,
-        fat: Number(form.fat.value) || 0,
-        fiber: Number(form.fiber.value) || 0,
+        protein: parseNum(form.protein.value) || 0,
+        carbs: parseNum(form.carbs.value) || 0,
+        fat: parseNum(form.fat.value) || 0,
+        fiber: parseNum(form.fiber.value) || 0,
       });
       close();
-      toast(t('fit_log_added'));
       render();
+      toast(t('fit_log_added'));
     });
   });
 }
@@ -2051,17 +2064,17 @@ function openFitGoalSheet() {
       <div class="fit-grid-3">
         <label class="field" style="margin:0"><span>${esc(t('fit_calc_age'))}</span><input type="number" name="age" inputmode="numeric" value="${p.age}" min="12" max="110"></label>
         <label class="field" style="margin:0"><span>${esc(t('fit_calc_height'))}</span><input type="number" name="heightCm" inputmode="numeric" value="${p.heightCm}" min="100" max="240"></label>
-        <label class="field" style="margin:0"><span>${esc(t('fit_calc_weight'))}</span><input type="number" name="weightKg" inputmode="decimal" value="${p.weightKg}" min="25" max="300" step="0.5"></label>
+        <label class="field" style="margin:0"><span>${esc(t('fit_calc_weight'))}</span><input type="number" name="weightKg" inputmode="decimal" value="${p.weightKg}" min="25" max="300" step="any"></label>
       </div>
       <button class="btn outline sm" type="button" data-calc-run>${esc(t('fit_calc_apply'))}</button>
       <p class="muted small" style="margin:0">${esc(t('fit_disclaimer'))}</p>
     </div>
-    <label class="field"><span>${esc(t('fit_quick_kcal'))}</span><input type="number" name="kcal" inputmode="numeric" value="${s.targets.kcal}" min="800" max="10000" step="10"></label>
+    <label class="field"><span>${esc(t('fit_quick_kcal'))}</span><input type="number" name="kcal" inputmode="numeric" value="${s.targets.kcal}" min="800" max="10000" step="1"></label>
     <div class="fit-grid-2">
-      <label class="field"><span>${esc(t('nutr_protein'))} (g)</span><input type="number" name="protein" inputmode="numeric" value="${s.targets.protein}" min="20" max="500"></label>
-      <label class="field"><span>${esc(t('nutr_carbs'))} (g)</span><input type="number" name="carbs" inputmode="numeric" value="${s.targets.carbs}" min="0" max="1200"></label>
-      <label class="field"><span>${esc(t('nutr_fat'))} (g)</span><input type="number" name="fat" inputmode="numeric" value="${s.targets.fat}" min="15" max="400"></label>
-      <label class="field"><span>${esc(t('nutr_fiber'))} (g)</span><input type="number" name="fiber" inputmode="numeric" value="${s.targets.fiber}" min="5" max="150"></label>
+      <label class="field"><span>${esc(t('nutr_protein'))} (g)</span><input type="number" name="protein" inputmode="numeric" value="${s.targets.protein}" min="20" max="500" step="any"></label>
+      <label class="field"><span>${esc(t('nutr_carbs'))} (g)</span><input type="number" name="carbs" inputmode="numeric" value="${s.targets.carbs}" min="0" max="1200" step="any"></label>
+      <label class="field"><span>${esc(t('nutr_fat'))} (g)</span><input type="number" name="fat" inputmode="numeric" value="${s.targets.fat}" min="15" max="400" step="any"></label>
+      <label class="field"><span>${esc(t('nutr_fiber'))} (g)</span><input type="number" name="fiber" inputmode="numeric" value="${s.targets.fiber}" min="5" max="150" step="any"></label>
     </div>
     <p class="fit-warn" data-low-warn ${Tracker.isLowKcal(s.targets.kcal, profile) ? '' : 'hidden'}>${esc(t('fit_low_warn', { floor: Tracker.minSafeKcal(profile) }))}</p>
     <p class="muted small" style="margin:4px 0 10px">${esc(t('fit_local_note'))}</p>
@@ -2069,9 +2082,11 @@ function openFitGoalSheet() {
       <button class="btn primary" type="submit">${esc(t('btn_save'))}</button>
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
     </div>`, (form, close) => {
+    form.noValidate = true;
+    const parseNum = (v) => Number(String(v ?? '').trim().replace(',', '.'));
     const warnEl = form.querySelector('[data-low-warn]');
     const updateWarn = () => {
-      const low = Tracker.isLowKcal(Number(form.kcal.value), profile);
+      const low = Tracker.isLowKcal(parseNum(form.kcal.value), profile);
       warnEl.hidden = !low;
       warnEl.textContent = t('fit_low_warn', { floor: Tracker.minSafeKcal(profile) });
     };
@@ -2090,9 +2105,9 @@ function openFitGoalSheet() {
     form.querySelector('[data-calc-run]').addEventListener('click', () => {
       const res = Tracker.estimateTargets({
         sex: form.sex.value,
-        age: Number(form.age.value),
-        heightCm: Number(form.heightCm.value),
-        weightKg: Number(form.weightKg.value),
+        age: parseNum(form.age.value),
+        heightCm: parseNum(form.heightCm.value),
+        weightKg: parseNum(form.weightKg.value),
         activity: form.activity.value,
         goal,
       });
@@ -2108,20 +2123,30 @@ function openFitGoalSheet() {
     });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!box.hidden) {
+        const maybeProf = {
+          sex: form.sex.value,
+          age: parseNum(form.age.value),
+          heightCm: parseNum(form.heightCm.value),
+          weightKg: parseNum(form.weightKg.value),
+          activity: form.activity.value,
+        };
+        if (maybeProf.age > 0 && maybeProf.heightCm > 0 && maybeProf.weightKg > 0) profile = maybeProf;
+      }
       Tracker.setGoals({
         goal,
         profile,
         targets: {
-          kcal: Number(form.kcal.value),
-          protein: Number(form.protein.value),
-          carbs: Number(form.carbs.value),
-          fat: Number(form.fat.value),
-          fiber: Number(form.fiber.value),
+          kcal: parseNum(form.kcal.value) || s.targets.kcal,
+          protein: parseNum(form.protein.value) || s.targets.protein,
+          carbs: parseNum(form.carbs.value),
+          fat: parseNum(form.fat.value) || s.targets.fat,
+          fiber: parseNum(form.fiber.value) || s.targets.fiber,
         },
       });
       close();
-      toast(t('fit_goals_saved'));
       render();
+      toast(t('fit_goals_saved'));
     });
   });
 }
