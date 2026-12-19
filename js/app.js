@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.3';
+export const APP_VERSION = '0.19.4';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1912,6 +1912,7 @@ function viewTracker() {
       <button class="btn primary" type="button" data-act="fit-barcode">${icon.barcode}${esc(t('fit_btn_barcode'))}</button>
       <button class="btn outline" type="button" data-act="fit-quick">${icon.plus}${esc(t('fit_btn_quick'))}</button>
     </div>
+    ${fitWaterCardHtml(state, fitDate)}
     <section class="fit-sec">
       <h2>${esc(t('fit_sec_recs'))}</h2>
       ${recsHtml}
@@ -1929,7 +1930,25 @@ function viewTracker() {
       ${fitMicroCardHtml(week)}
     </section>
     <p class="muted small center" style="margin-top:18px">${esc(t('fit_local_note'))}</p>
-    ${Tracker.hasConfigured() || Object.keys(state.days).length ? `<button class="btn outline block sm" type="button" data-act="fit-wipe">${icon.trash}${esc(t('fit_wipe'))}</button>` : ''}`;
+    ${Tracker.hasConfigured() || Object.keys(state.days).length || Object.keys(state.water).length ? `<button class="btn outline block sm" type="button" data-act="fit-wipe">${icon.trash}${esc(t('fit_wipe'))}</button>` : ''}`;
+}
+
+const liters = (ml) => (ml / 1000).toLocaleString(I18n.locale(), { maximumFractionDigits: 2 });
+
+function fitWaterCardHtml(state, dateKey) {
+  const ml = Tracker.waterFor(dateKey);
+  const goal = Tracker.waterGoalFor(state);
+  const add = (n, label) => `<button class="btn confirm sm" type="button" data-act="fit-water" data-ml="${n}">${esc(label)}</button>`;
+  return `<section class="fit-water">
+    <div class="fit-water-top"><h2>${esc(t('fit_water'))}</h2><b>${liters(ml)} / ${liters(goal)} l</b></div>
+    <div class="fit-macro-bar fit-water-bar"><span style="width:${Math.min(100, Math.round((ml / goal) * 100))}%"></span></div>
+    <div class="fit-water-row">${add(250, t('fit_water_glass'))}${add(500, t('fit_water_bottle'))}</div>
+    <div class="fit-water-row">
+      <input id="water-input" type="number" inputmode="numeric" min="1" max="3000" placeholder="${esc(t('fit_water_custom_ph'))}" aria-label="${esc(t('fit_water_custom_ph'))}">
+      <button class="btn confirm sm" type="button" data-act="fit-water-custom">${esc(t('fit_water_add'))}</button>
+    </div>
+    ${ml ? `<button class="link-btn sm" type="button" data-act="fit-water-undo">${esc(t('fit_water_undo'))}</button>` : ''}
+  </section>`;
 }
 
 function fitWeekCardHtml(week, selectedKey) {
@@ -1958,8 +1977,18 @@ function fitWeekCardHtml(week, selectedKey) {
       <div class="fit-wtarget" style="bottom:calc(${targetBottomPct}% * 0.92 + 34px)" aria-hidden="true"></div>
       ${cols}
     </div>
+    ${waterWeekHtml(week)}
     <p class="fit-week-foot">${esc(foot)}</p>
   </div>`;
+}
+
+function waterWeekHtml(week) {
+  const values = week.days.map((d) => Tracker.waterFor(d.dateKey));
+  const logged = values.filter(Boolean);
+  if (!logged.length) return '';
+  const avg = Math.round(logged.reduce((a, b) => a + b, 0) / logged.length);
+  return `<p class="fit-week-water-lbl">${esc(t('fit_water_week', { l: liters(avg) }))}</p>
+    <div class="fit-week-water">${values.map((v) => `<span>${v ? `${liters(v)} l` : '–'}</span>`).join('')}</div>`;
 }
 
 function fitMicroCardHtml(week) {
@@ -2149,6 +2178,7 @@ function openFitGoalSheet() {
       <label class="field"><span>${esc(t('nutr_fat'))} (g)</span><input type="number" name="fat" inputmode="numeric" value="${s.targets.fat}" min="15" max="400" step="any"></label>
       <label class="field"><span>${esc(t('nutr_fiber'))} (g)</span><input type="number" name="fiber" inputmode="numeric" value="${s.targets.fiber}" min="5" max="150" step="any"></label>
     </div>
+    <label class="field"><span>${esc(t('fit_water_goal'))}</span><input type="number" name="waterGoal" inputmode="numeric" value="${s.waterGoal || ''}" placeholder="${esc(t('fit_water_auto', { ml: Tracker.waterGoalFor({ ...s, waterGoal: 0 }) }))}" min="500" max="6000" step="any"></label>
     <p class="fit-warn" data-low-warn ${Tracker.isLowKcal(s.targets.kcal, profile) ? '' : 'hidden'}>${esc(t('fit_low_warn', { floor: Tracker.minSafeKcal(profile) }))}</p>
     <p class="muted small" style="margin:4px 0 10px">${esc(t('fit_local_note'))}</p>
     <div class="sheet-actions">
@@ -2226,6 +2256,7 @@ function openFitGoalSheet() {
         if (maybeProf.age > 0 && maybeProf.heightCm > 0 && maybeProf.weightKg > 0) profile = maybeProf;
       }
       const saved = Tracker.setGoals({
+        waterGoal: parseNum(form.waterGoal.value) || 0,
         goal,
         profile,
         targets: {
@@ -3441,6 +3472,13 @@ document.addEventListener('click', async (e) => {
     case 'fit-barcode': openFitBarcodeSheet(fitDate); break;
     case 'fit-quick': openFitQuickSheet(fitDate); break;
     case 'fit-goals': openFitGoalSheet(); break;
+    case 'fit-water': Tracker.addWater(fitDate, Number(el.dataset.ml)); render(); break;
+    case 'fit-water-custom': {
+      const n = Number(String(document.getElementById('water-input')?.value || '').replace(',', '.'));
+      if (n >= 1 && n <= 3000) { Tracker.addWater(fitDate, Math.round(n)); render(); } else toast(t('fit_water_range'));
+      break;
+    }
+    case 'fit-water-undo': Tracker.removeLastWater(fitDate); render(); break;
     case 'fit-wipe':
       if (confirm(t('fit_wipe_confirm'))) {
         Tracker.clearAll();

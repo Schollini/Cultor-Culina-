@@ -139,6 +139,49 @@ function normEntry(e) {
   };
 }
 
+// ---------- Wasser: je Tag eine Liste einzelner Mengen in ml
+const clampGoal = (v) => (Number(v) > 0 ? clampInt(v, 500, 6000) : 0); // 0 = automatisch
+
+function normWater(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, list] of Object.entries(raw)) {
+    if (!isValidDateKey(k) || !Array.isArray(list)) continue;
+    const clean = list.filter((x) => x && x.id && Number(x.ml) > 0).map((x) => ({ id: String(x.id), ml: clampInt(x.ml, 1, 3000) }));
+    if (clean.length) out[k] = clean;
+  }
+  return out;
+}
+
+// Eigenes Ziel, sonst 35 ml je Kilogramm (1,5 bis 3,5 l), sonst 2 l
+export function waterGoalFor(state = getState()) {
+  if (state.waterGoal) return state.waterGoal;
+  const kg = state.profile?.weightKg;
+  return kg ? Math.max(1500, Math.min(3500, Math.round((kg * 35) / 100) * 100)) : 2000;
+}
+
+export function waterFor(dateKey = todayKey()) {
+  return (getState().water[dateKey] || []).reduce((sum, x) => sum + x.ml, 0);
+}
+
+export function addWater(dateKey, ml) {
+  const k = isValidDateKey(dateKey) ? dateKey : todayKey();
+  if (!(Number(ml) > 0)) return false;
+  const s = getState();
+  (s.water[k] ||= []).push({ id: uid(), ml: Number(ml) });
+  saveState(s);
+  return true;
+}
+
+export function removeLastWater(dateKey) {
+  const s = getState();
+  const list = s.water[dateKey];
+  if (!list?.length) return;
+  list.pop();
+  if (!list.length) delete s.water[dateKey];
+  saveState(s);
+}
+
 function emptyState() {
   return {
     configured: false,
@@ -146,6 +189,8 @@ function emptyState() {
     targets: { ...DEFAULT_TARGETS },
     profile: null,
     days: {},
+    water: {},
+    waterGoal: 0,
   };
 }
 
@@ -161,7 +206,7 @@ function normState(raw) {
     }
   }
   const profile = normProfile(raw.profile);
-  const out = { configured: Boolean(raw.configured), goal, targets: normTargets(raw.targets), profile, days };
+  const out = { configured: Boolean(raw.configured), goal, targets: normTargets(raw.targets), profile, days, water: normWater(raw.water), waterGoal: clampGoal(raw.waterGoal) };
   // Auch gespeicherte oder importierte Ziele dürfen dann nicht unter dem Erhaltungsbedarf liegen
   if (loseBlocked(profile)) {
     if (out.goal === 'lose') out.goal = 'maintain';
@@ -172,10 +217,10 @@ function normState(raw) {
 }
 
 function pruneOldDays(state) {
-  const keys = Object.keys(state.days).sort();
-  if (keys.length <= MAX_DAYS) return state;
-  const drop = keys.slice(0, keys.length - MAX_DAYS);
-  for (const k of drop) delete state.days[k];
+  for (const map of [state.days, state.water]) {
+    const keys = Object.keys(map).sort();
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_DAYS))) delete map[k];
+  }
   return state;
 }
 
@@ -198,8 +243,9 @@ export function hasConfigured() {
   return getState().configured;
 }
 
-export function setGoals({ goal, targets, profile = undefined } = {}) {
+export function setGoals({ goal, targets, profile = undefined, waterGoal = undefined } = {}) {
   const s = getState();
+  if (waterGoal !== undefined) s.waterGoal = waterGoal;
   s.configured = true;
   if (GOALS.includes(goal)) s.goal = goal;
   if (targets) s.targets = normTargets(targets);
@@ -510,6 +556,11 @@ export function importState(raw) {
       merged.sort((a, b) => String(a.at).localeCompare(String(b.at)));
       cur.days[day] = merged;
     }
+  }
+  if (!cur.waterGoal) cur.waterGoal = incoming.waterGoal;
+  for (const [day, list] of Object.entries(incoming.water)) {
+    const have = new Set((cur.water[day] || []).map((x) => x.id));
+    cur.water[day] = [...(cur.water[day] || []), ...list.filter((x) => !have.has(x.id))];
   }
   saveState(cur);
   return true;
