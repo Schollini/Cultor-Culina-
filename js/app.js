@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.11.0';
+export const APP_VERSION = '0.11.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const videoInput = document.getElementById('video-input');
@@ -380,7 +380,6 @@ function spineHtml(book, list, idx) {
     aria-pressed="${pulled}" title="${esc(title)}">
     <span class="sp-top"></span>
     <span class="sp-band"></span>
-    <span class="sp-crest" aria-hidden="true"></span>
     <span class="sp-title">${esc(title)}</span>
     <span class="sp-meta">${list.length}</span>
     <span class="sp-band"></span>
@@ -1518,20 +1517,36 @@ function openSheet(html, init) {
   const bg = wrap.querySelector('.sheet-bg');
   wrap.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', () => closeSheet()));
 
-  // Runterwischen zum Schließen (auf Griff/Titel immer, sonst wenn ganz oben gescrollt)
-  let startY = 0; let startX = 0; let startAt = 0; let canDrag = false; let dragging = false; let dy = 0;
+  // Runterwischen zum Schließen nur auf Griff/Titel oder wenn kein innerer Scroll-Bereich angefasst wurde
+  const scrollableChild = (target) => {
+    let el = target instanceof Element ? target : target?.parentElement;
+    while (el && el !== sheet) {
+      if (el.scrollHeight > el.clientHeight + 2) {
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === 'auto' || oy === 'scroll') return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  };
+  let startY = 0; let startX = 0; let startAt = 0; let canDrag = false; let dragging = false; let dy = 0; let onHandle = false;
   sheet.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) return;
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
     startAt = Date.now();
-    const onHandle = !!e.target.closest('.sheet-handle, .sheet-title');
-    canDrag = onHandle || sheet.scrollTop <= 0;
+    onHandle = !!e.target.closest('.sheet-handle, .sheet-title, .sheet-sub');
+    const inScrollChild = scrollableChild(e.target);
+    canDrag = onHandle || (!inScrollChild && sheet.scrollTop <= 1);
     dragging = false;
     dy = 0;
   }, { passive: true });
   sheet.addEventListener('touchmove', (e) => {
     if (!canDrag || e.touches.length !== 1) return;
+    if (!dragging && !onHandle && sheet.scrollTop > 1) {
+      canDrag = false;
+      return;
+    }
     const dx = e.touches[0].clientX - startX;
     const deltaY = e.touches[0].clientY - startY;
     if (!dragging) {
@@ -1792,24 +1807,47 @@ function openAutoBooksSheet() {
   const row = (s) => {
     const th = Books.themeById(s.theme);
     return `<label class="pick-row${s.exists ? ' is-done' : ''}">
-      <input type="checkbox" name="key" value="${esc(s.key)}" ${s.exists ? 'disabled' : 'checked'}>
+      <input type="checkbox" name="key" value="${esc(s.key)}" ${s.exists ? 'disabled' : ''}>
       <span class="pick-book" data-theme="${esc(th.id)}" style="--b-bg:${th.bg};--b-dark:${th.dark};--b-trim:${th.trim}"></span>
       <span class="pick-txt"><b>${esc(s.title)}</b><span>${esc(pl(s.count, 'recipe'))}${s.exists ? ` · ${esc(t('auto_books_exists'))}` : ''}</span></span>
     </label>`;
   };
   openSheet(`<h2 class="sheet-title">${esc(t('auto_books_title'))}</h2>
     <p class="sheet-sub">${esc(t('auto_books_sub'))}</p>
+    ${hasNew ? `<div class="pick-bar"><button class="link-btn sm" type="button" data-toggle-all>${esc(t('auto_books_select_all'))}</button></div>` : ''}
     <div class="pick-list">
       ${byCat.length ? `<span class="pick-grp">${esc(t('auto_books_grp_cat'))}</span>${byCat.map(row).join('')}` : ''}
       ${byCui.length ? `<span class="pick-grp">${esc(t('auto_books_grp_cui'))}</span>${byCui.map(row).join('')}` : ''}
     </div>
     <div class="sheet-actions">
       <button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button>
-      <button class="btn primary" type="submit" ${hasNew ? '' : 'disabled'}>${esc(t('auto_books_submit'))}</button>
+      <button class="btn primary" type="submit" disabled>${esc(t('auto_books_submit'))}</button>
     </div>`, (f) => {
+    const submitBtn = f.querySelector('button[type="submit"]');
+    const toggleBtn = f.querySelector('[data-toggle-all]');
+    const boxes = [...f.querySelectorAll('input[name="key"]:not(:disabled)')];
+    const syncAutoSubmit = () => {
+      const checked = boxes.filter((b) => b.checked).length;
+      if (submitBtn) {
+        submitBtn.disabled = checked === 0;
+        submitBtn.textContent = checked > 0 ? `${t('auto_books_submit')} (${checked})` : t('auto_books_submit');
+      }
+      if (toggleBtn) {
+        const allOn = boxes.length > 0 && checked === boxes.length;
+        toggleBtn.textContent = allOn ? t('auto_books_select_none') : t('auto_books_select_all');
+      }
+    };
+    f.addEventListener('change', syncAutoSubmit);
+    toggleBtn?.addEventListener('click', () => {
+      const allOn = boxes.length > 0 && boxes.every((b) => b.checked);
+      boxes.forEach((b) => { b.checked = !allOn; });
+      syncAutoSubmit();
+    });
+    syncAutoSubmit();
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       const chosen = [...f.querySelectorAll('input[name="key"]:checked')].map((i) => i.value);
+      if (!chosen.length) return;
       const res = Books.createAutoBooks(chosen, recipes, uuid);
       closeSheet();
       if (res.added.length) {

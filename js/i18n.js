@@ -152,6 +152,8 @@ const STRINGS = {
     auto_books_grp_cui: 'Nach Land & Küche',
     auto_books_exists: 'Schon im Regal',
     auto_books_submit: 'Ins Regal stellen',
+    auto_books_select_all: 'Alle auswählen',
+    auto_books_select_none: 'Auswahl aufheben',
     auto_books_need_recipes: 'Füge zuerst ein Rezept mit Zutaten hinzu.',
     auto_books_added: '{count} ins Regal gestellt',
 
@@ -464,6 +466,8 @@ const STRINGS = {
     auto_books_grp_cui: 'By Country & Cuisine',
     auto_books_exists: 'Already on shelf',
     auto_books_submit: 'Add to shelf',
+    auto_books_select_all: 'Select all',
+    auto_books_select_none: 'Clear selection',
     auto_books_need_recipes: 'Add a recipe with ingredients first.',
     auto_books_added: '{count} added to shelf',
 
@@ -776,6 +780,8 @@ const STRINGS = {
     auto_books_grp_cui: 'По странам и кухням',
     auto_books_exists: 'Уже на полке',
     auto_books_submit: 'Поставить на полку',
+    auto_books_select_all: 'Выбрать все',
+    auto_books_select_none: 'Снять выбор',
     auto_books_need_recipes: 'Сначала добавь рецепт с ингредиентами.',
     auto_books_added: '{count} добавлено на полку',
 
