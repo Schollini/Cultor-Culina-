@@ -69,7 +69,8 @@ async function begin(user) {
   A.setInfo(null);
   A.setInfo({ uid: user.uid, email: user.email, verified: user.emailVerified, lastOk: 0, problem: '', hold: false });
   A.emit();
-  syncNow().catch(() => {});
+  // Die Freunde waren kurz getrennt, nach dem Abgleich wieder verbinden
+  syncNow().catch(() => {}).then(() => Friends.start()).catch(() => {});
 }
 function sendMail(user) {
   auth.languageCode = I18n.getLang();
@@ -220,10 +221,10 @@ async function run() {
   await open();
   const user = await mine();
   if (!A.sync()) A.startSync(user.uid);
-  if (!A.info().verified) {
-    await step(user.reload());
-    if (user.emailVerified) { A.setInfo({ verified: true }); A.emit(); }
-  }
+  // Gibt es das Konto noch? Nach dem Löschen auf einem anderen Gerät wäre die Anmeldung hier sonst bis zu
+  // einer Stunde gültig, und es würde in ein gelöschtes Konto gesichert.
+  await step(user.reload()).catch((ex) => { throw /^auth\/(user-|invalid-user|requires)/.test(ex?.code) ? new Error('login') : ex; });
+  if (user.emailVerified && !A.info().verified) { A.setInfo({ verified: true }); A.emit(); }
   for (let tries = 0; ; tries += 1) {
     await pull();
     try { await push(); break; } catch (ex) {

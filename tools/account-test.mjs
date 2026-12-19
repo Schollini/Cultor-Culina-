@@ -16,7 +16,7 @@ await fetch('http://127.0.0.1:8085/emulator/v1/projects/demo-culina/databases/(d
 
 let bad = 0; let n = 0;
 const ok = (name, v, info = '') => { n += 1; if (!v) bad += 1; console.log(v ? 'ok  ' : 'FAIL', name, v ? '' : info); };
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-features=LocalNetworkAccessChecks'] });
 const errors = [];
 async function phone(name, { old = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', locale: 'de-DE' });
@@ -64,6 +64,7 @@ const seed = (p, list) => p.evaluate(async (l) => {
 const connectFriends = async (a, an, b, bn) => {
   await call(a, 'friends', 'setName', an); await call(b, 'friends', 'setName', bn);
   const inv = await call(a, 'friends', 'createInvite');
+  if (inv.e) { console.log('Einladung:', inv.e, errors.join(' / ')); return false; }
   await b.evaluate(async (code) => { const F = await import('/js/friends.js'); await F.requestFriend(await F.lookupCode(code)); }, inv.v.code);
   const q = await until(async () => (await friends(a)).requests.find((x) => x.name === bn));
   if (q) await call(a, 'friends', 'accept', q.id);

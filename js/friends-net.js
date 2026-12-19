@@ -58,7 +58,10 @@ async function doConnect() {
   const mine = Account.info();
   if (mine?.hold) throw new Error('choose'); // erst entscheiden, welche Freundesliste gilt
   // Ist das Konto hier abgemeldet, darf kein neues Gastkonto die Freunde an sich ziehen
-  if (mine?.uid && auth.currentUser?.uid !== mine.uid) throw new Error('login');
+  if (mine?.uid) {
+    if (auth.currentUser?.uid !== mine.uid) throw new Error('login');
+    await step(auth.currentUser.reload()).catch((ex) => { throw /^auth\/(user-|invalid-user|requires)/.test(ex?.code) ? new Error('login') : ex; });
+  }
   uid = (auth.currentUser || (await step(F.signInAnonymously(auth))).user).uid;
   await openAccount();
   await syncFriends();
@@ -68,7 +71,7 @@ async function doConnect() {
 async function openAccount() {
   if (!me()) {
     const keys = await C.newKeyPair();
-    update((s) => { s.account ??= { id: C.randomId(), recovery: C.randomId(32), uid, ...keys }; });
+    update((s) => { s.account ??= { id: C.randomId(), recovery: C.randomId(32), uid: '', ...keys }; });
   }
   const acc = me();
   let snap = null;
@@ -84,6 +87,8 @@ async function openAccount() {
     }
     await claim(acc);
   }
+  // Mit Konto: War es hier schon in Betrieb und fehlt jetzt, hat ein anderes eigenes Gerät es gelöscht. Nicht neu anlegen.
+  if (snap && !snap.exists() && acc.uid === uid && Account.signedIn()) throw new Error('gone');
   if (snap && !snap.exists()) await step(F.setDoc(accRef(acc.id), { uid, recovery: acc.recovery, at: F.serverTimestamp() }));
   update((s) => { if (s.account) s.account.uid = uid; s.moved = false; });
 }
