@@ -8,7 +8,7 @@ import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.12.1';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const ownInput = document.getElementById('own-input');
@@ -2571,6 +2571,7 @@ importInput.addEventListener('change', async () => {
 });
 
 // ---------- Start
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 (async () => {
   try { await loadAll(); } catch (ex) { console.error(ex); }
   render();
