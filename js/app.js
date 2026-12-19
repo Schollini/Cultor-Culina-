@@ -7,6 +7,7 @@ import * as Catalog from './catalog.js';
 import * as Books from './books.js';
 import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
+import * as Friends from './friends.js';
 
 export const APP_VERSION = '0.13.1';
 const app = document.getElementById('app');
@@ -33,6 +34,7 @@ function updateTabbar() {
   document.querySelectorAll('.tabbar a[data-tab]').forEach((a) => {
     const sp = a.querySelector('span');
     if (sp) sp.textContent = t(`tab_${a.dataset.tab}`);
+    if (a.dataset.tab === 'freunde') a.classList.toggle('has-news', Friends.hasNews());
   });
 }
 
@@ -219,6 +221,7 @@ function render() {
     neu: viewNew,
     einkauf: viewShopping,
     einstellungen: viewSettings,
+    freunde: () => viewFriends(arg),
     bearbeiten: () => viewEdit(arg),
   };
   const html = (views[page] || viewHome)();
@@ -762,6 +765,7 @@ async function runImportPackage(token, pkg) {
       }
       await DB.putRecipe(r);
       await loadAll();
+      j.onSaved?.();
       jobDone(j, `#/r/${r.id}`, t('share_import_saved'));
       return;
     }
@@ -842,6 +846,7 @@ async function runImportPackage(token, pkg) {
       i18n: isAutoBook ? undefined : bookI18n,
     });
     await loadAll();
+    j.onSaved?.();
     jobDone(j, `#/buch/${bookId}`, t('share_import_book_saved', { title: bookTitle, count: pl(newIds.length, 'recipe') }));
   } catch (ex) {
     if (!alive(token)) return;
@@ -1776,9 +1781,17 @@ function openShareRecipeSheet(r) {
   openSheet(`<h2 class="sheet-title">${esc(t('share_sheet_title'))}</h2>
     <p class="sheet-sub">${esc(t('share_sheet_sub'))}</p>
     <div class="btn-col">
+      ${Friends.isConnected() ? Friends.load().friends.map((f) => `<button class="btn outline block" type="button" data-friend="${esc(f.id)}">${avatar(f)}${esc(t('fr_send_to', { name: f.name }))}</button>`).join('') : ''}
       <button class="btn primary block" type="button" data-sh="culina">${icon.share}${esc(t('share_culina_btn'))}</button>
       <button class="btn outline block" type="button" data-sh="text">${icon.text}${esc(t('share_text_btn'))}</button>
     </div>`, (f) => f.addEventListener('click', async (e) => {
+    const to = e.target.closest('[data-friend]');
+    if (to) {
+      const friend = friendById(to.dataset.friend);
+      closeSheet();
+      if (friend) await sendToFriend(friend, 'recipe', r.id);
+      return;
+    }
     const b = e.target.closest('[data-sh]');
     if (!b) return;
     closeSheet();
@@ -2397,7 +2410,7 @@ document.addEventListener('click', async (e) => {
       }
       break;
     case 'job-abort': discardJob(job); location.hash = '#/'; break;
-    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg }); break;
+    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg, onSaved: job.onSaved }); break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': if (r) { portions.set(r.id, Math.max(1, (portions.get(r.id) || r.servings) + Number(el.dataset.d))); render(); } break;
     case 'have': case 'step': {
@@ -2498,6 +2511,15 @@ document.addEventListener('click', async (e) => {
       syncLibraryToLanguage(nextLang);
       break;
     }
+    case 'fr-invite': openInviteSheet(); break;
+    case 'fr-enter': openCodeSheet(); break;
+    case 'fr-accept': friendsDo(() => Friends.accept(el.dataset.id), () => render()); break;
+    case 'fr-decline': friendsDo(() => Friends.decline(el.dataset.id), () => render()); break;
+    case 'fr-open': openPackSheet(el.dataset.id); break;
+    case 'fr-pick-recipe': openPickSheet(el.dataset.id, 'recipe'); break;
+    case 'fr-pick-book': openPickSheet(el.dataset.id, 'book'); break;
+    case 'fr-manage': openManageSheet(el.dataset.id); break;
+    case 'fr-withdraw': friendsDo(() => Friends.withdraw(el.dataset.id), () => render()); break;
     case 'key': openKeySheet(); break;
     case 'key-take': AI.setKey(AI.otherKey()); toast(t('key_taken_toast')); render(); break;
     case 'export': exportBackup(); break;
@@ -2514,6 +2536,178 @@ async function share(title, text) {
   } catch { /* abgebrochen */ }
 }
 
+// ---------- Freunde
+const avatar = (f, big = false) => `<span class="av${big ? ' big' : ''}" style="background:${Friends.colorFor(f.id)}" aria-hidden="true">${esc((f.name || '?').slice(0, 1).toUpperCase())}</span>`;
+const friendById = (id) => Friends.load().friends.find((f) => f.id === id) || null;
+
+// Server-Aktion: ohne Verbindung oder bei Fehler nur ein Hinweis
+async function friendsDo(fn, done) {
+  try {
+    const res = await fn();
+    done?.(res);
+  } catch (ex) {
+    toast(t(ex.message === 'offline' ? 'fr_offline' : 'fr_error'), null, 5000);
+  }
+}
+
+function viewFriends(id) {
+  if (id) return viewFriend(id);
+  document.title = `${t('tab_freunde')} · Cultor Culina`;
+  const s = Friends.load();
+  if (!s.friends.length && !s.requests.length && !s.inbox.length) {
+    return `<header class="page-hero"><h1 class="display">${esc(t('tab_freunde'))}</h1></header>
+      <div class="empty"><span class="empty-art">${icon.people}</span><h2>${esc(t('fr_empty_title'))}</h2><p>${esc(t('fr_empty_text'))}</p>
+      <div class="btn-col"><button class="btn primary block" type="button" data-act="fr-invite">${icon.plus}${esc(t('fr_invite_friend'))}</button>
+      <button class="btn outline block" type="button" data-act="fr-enter">${esc(t('fr_have_code'))}</button></div>
+      <p class="small">${esc(t('fr_privacy'))}</p></div>`;
+  }
+  const requests = s.requests.map((q) => `<div class="req"><div class="set-row-l">${avatar(q)}<span class="set-row-txt"><b>${esc(t('fr_request', { name: q.name }))}</b><span>${esc(t('fr_request_sub'))}</span></span></div>
+    <div class="two"><button class="btn outline" type="button" data-act="fr-decline" data-id="${esc(q.id)}">${esc(t('fr_decline'))}</button><button class="btn primary" type="button" data-act="fr-accept" data-id="${esc(q.id)}">${esc(t('fr_accept'))}</button></div></div>`).join('');
+  const inbox = s.inbox.length ? `<section class="sec"><h2>${esc(t('fr_new'))}</h2><div class="inbox">${s.inbox.map((p) => `<button class="pack" type="button" data-act="fr-open" data-id="${esc(p.id)}">
+      ${p.kind === 'book' ? `<span class="th bk" data-theme="${esc(Books.themeById(p.theme).id)}"></span>` : `<span class="th"><span class="rc-ph">${icon.pot}</span></span>`}
+      <span><span class="from"><i></i>${esc(t('fr_from', { name: p.from }))}</span><b>${esc(p.title)}</b><small>${esc(packMeta(p))}</small></span></button>`).join('')}</div></section>` : '';
+  const list = s.friends.length ? `<section class="sec"><h2>${esc(t('fr_yours'))}</h2><div class="set-card">${s.friends.map((f) => `<a class="frow" href="#/freunde/${esc(f.id)}">${avatar(f)}<span class="set-row-txt"><b>${esc(f.name)}</b><span>${esc(t('fr_since', { date: fmtDate(f.since) }))}</span></span>${icon.next}</a>`).join('')}</div></section>` : '';
+  return `<header class="page-hero shop-hero"><h1 class="display">${esc(t('tab_freunde'))}</h1><button class="btn primary sm" type="button" data-act="fr-invite">${icon.plus}${esc(t('fr_invite'))}</button></header>
+    ${requests}${inbox}${list}`;
+}
+
+const packMeta = (p) => (p.kind === 'book'
+  ? `${t('fr_kind_book')} · ${pl(Number(p.count) || 0, 'recipe')}`
+  : [t('fr_kind_recipe'), p.minutes ? fmtMin(Number(p.minutes)) : ''].filter(Boolean).join(' · '));
+
+function viewFriend(id) {
+  const f = friendById(id);
+  if (!f) { location.replace('#/freunde'); return null; }
+  document.title = `${f.name} · Cultor Culina`;
+  const sent = Friends.load().sent.filter((x) => x.friendId === id);
+  return `<div class="top-bar"><a class="glass-btn" href="#/freunde" aria-label="${esc(t('book_prev'))}">${icon.back}</a><button class="glass-btn" type="button" data-act="fr-manage" data-id="${esc(id)}" aria-label="${esc(t('fr_manage', { name: f.name }))}">${icon.edit}</button></div>
+    <div class="center">${avatar(f, true)}<h1 class="display small fr-name">${esc(f.name)}</h1><p class="muted small">${esc(t('fr_since', { date: fmtDate(f.since) }))}</p></div>
+    <div class="btn-col"><button class="btn primary block" type="button" data-act="fr-pick-recipe" data-id="${esc(id)}">${icon.pot}${esc(t('fr_send_recipe'))}</button>
+    <button class="btn outline block" type="button" data-act="fr-pick-book" data-id="${esc(id)}">${icon.bookOpen}${esc(t('fr_send_book'))}</button></div>
+    ${sent.length ? `<section class="sec"><h2>${esc(t('fr_sent'))}</h2><div class="set-card">${sent.map((x) => `<div class="frow is-static"><span class="set-row-txt"><b>${esc(x.title)}</b><span>${esc(x.status === 'waiting' ? t('fr_waiting', { name: f.name }) : t('fr_arrived'))}</span></span>${x.status === 'waiting' ? `<button class="link-btn" type="button" data-act="fr-withdraw" data-id="${esc(x.id)}">${esc(t('fr_withdraw'))}</button>` : `<span class="st">${esc(t('fr_saved_state'))}</span>`}</div>`).join('')}</div></section>` : ''}`;
+}
+
+function openNameSheet(next) {
+  openSheet(`<h2 class="sheet-title">${esc(t('fr_name_title'))}</h2><p class="sheet-sub">${esc(t('fr_name_sub'))}</p>
+    <label class="field"><span>${esc(t('fr_name_field'))}</span><input name="n" maxlength="30" autocomplete="nickname" required></label>
+    <button class="btn primary block" type="submit">${esc(t('fr_next'))}</button>`, (f) => f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!f.n.value.trim()) return;
+    Friends.setName(f.n.value);
+    closeSheet({ immediate: true });
+    next();
+  }));
+}
+
+async function openInviteSheet() {
+  if (!Friends.load().name) { openNameSheet(openInviteSheet); return; }
+  await friendsDo(() => Friends.createInvite(), ({ code, url }) => {
+    openSheet(`<h2 class="sheet-title">${esc(t('fr_invite_friend'))}</h2><p class="sheet-sub">${esc(t('fr_invite_sub'))}</p>
+      <p class="code">${esc(Friends.formatCode(code))}</p><p class="muted small center">${esc(t('fr_invite_valid'))}</p>
+      <div class="btn-col"><button class="btn primary block" type="button" data-fr="link">${icon.share}${esc(t('fr_send_link'))}</button>
+      <button class="btn outline block" type="button" data-fr="enter">${esc(t('fr_have_code'))}</button></div>`, (f) => f.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-fr]');
+      if (!b) return;
+      if (b.dataset.fr === 'enter') openCodeSheet();
+      else share('Cultor Culina', `${t('fr_invite_message', { code: Friends.formatCode(code) })}\n${url}`);
+    }));
+  });
+}
+
+function openCodeSheet() {
+  if (!Friends.load().name) { openNameSheet(openCodeSheet); return; }
+  openSheet(`<h2 class="sheet-title">${esc(t('fr_code_title'))}</h2><p class="sheet-sub">${esc(t('fr_code_sub'))}</p>
+    <label class="field"><span>${esc(t('fr_code_field'))}</span><input class="code-input" name="c" maxlength="12" autocapitalize="characters" autocomplete="off" spellcheck="false" required></label>
+    <p class="form-error" data-err></p><button class="btn primary block" type="submit">${esc(t('fr_next'))}</button>`, (f) => f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = Friends.cleanCode(f.c.value);
+    if (!code) { f.querySelector('[data-err]').textContent = t('fr_code_wrong'); return; }
+    friendsDo(() => Friends.lookupCode(code), (who) => {
+      openSheet(`<div class="center">${avatar(who, true)}<h2 class="sheet-title">${esc(t('fr_connect_title', { name: who.name }))}</h2><p class="sheet-sub">${esc(t('fr_connect_sub', { name: who.name }))}</p></div>
+        <div class="two"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('fr_connect'))}</button></div>`, (g) => g.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        closeSheet();
+        friendsDo(() => Friends.requestFriend(who.id), () => toast(t('fr_requested', { name: who.name })));
+      }));
+    });
+  }));
+}
+
+function openPackSheet(id) {
+  const p = Friends.load().inbox.find((x) => x.id === id);
+  if (!p) return;
+  const lines = Array.isArray(p.lines) ? p.lines.slice(0, 6) : [];
+  openSheet(`<span class="from"><i></i>${esc(t('fr_from', { name: p.from }))}</span><h2 class="sheet-title">${esc(p.title)}</h2><p class="sheet-sub">${esc(packMeta(p))}</p>
+    ${lines.length ? `<ul class="li">${lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${p.kind === 'book' ? `<p class="muted small">${esc(t('fr_copy_note'))}</p>` : ''}
+    <div class="two"><button class="btn outline" type="button" data-fr="drop">${esc(t('fr_decline'))}</button><button class="btn primary" type="button" data-fr="save">${esc(t('fr_save'))}</button></div>`, (f) => f.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fr]');
+    if (!b) return;
+    closeSheet();
+    if (b.dataset.fr === 'drop') { friendsDo(() => Friends.discard(id), () => render()); return; }
+    friendsDo(() => Friends.fetchPackage(id), (raw) => {
+      const pkg = Exchange.parseSharePackage(raw);
+      if (!pkg) { toast(t('share_import_invalid'), null, 5000); return; }
+      // Erst nach erfolgreichem Speichern vom Server löschen
+      startJob('import', { pkg, onSaved: () => Friends.discard(id).catch(() => {}) });
+    });
+  }));
+}
+
+function openPickSheet(friendId, kind) {
+  const f = friendById(friendId);
+  if (!f) return;
+  const items = kind === 'book'
+    ? Books.getBooks().map((b) => ({ id: b.id, title: Books.displayTitle(b), sub: pl(Books.recipesForBook(b, recipes).length, 'recipe') }))
+    : recipes.map((r) => ({ id: r.id, title: r.title, sub: '' }));
+  if (!items.length) { toast(t(kind === 'book' ? 'fr_no_books' : 'fr_no_recipes')); return; }
+  openSheet(`<h2 class="sheet-title">${esc(t(kind === 'book' ? 'fr_send_book' : 'fr_send_recipe'))}</h2><p class="sheet-sub">${esc(t(kind === 'book' ? 'fr_pick_book_sub' : 'fr_pick_recipe_sub', { name: f.name }))}</p>
+    <div class="pick-list">${items.map((x) => `<button class="pick-row fr-pick" type="button" data-pick="${esc(x.id)}"><span class="pick-txt"><b>${esc(x.title)}</b>${x.sub ? `<span>${esc(x.sub)}</span>` : ''}</span></button>`).join('')}</div>`, (el) => el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    closeSheet();
+    sendToFriend(f, kind, b.dataset.pick);
+  }));
+}
+
+async function sendToFriend(friend, kind, itemId) {
+  let title = '';
+  let pkg = null;
+  if (kind === 'book') {
+    const book = Books.bookById(itemId);
+    if (!book) return;
+    title = Books.displayTitle(book);
+    pkg = await bookPackage(book);
+  } else {
+    const r = byId(itemId);
+    if (!r) return;
+    title = r.title;
+    pkg = await recipePackage(r);
+  }
+  if (!pkg) return;
+  await friendsDo(() => Friends.send(friend.id, kind, title, pkg), () => { toast(t('fr_sent_toast', { name: friend.name })); render(); });
+}
+
+function openManageSheet(id) {
+  const f = friendById(id);
+  if (!f) return;
+  openSheet(`<h2 class="sheet-title">${esc(t('fr_manage', { name: f.name }))}</h2><p class="sheet-sub">${esc(t('fr_manage_sub'))}</p>
+    <label class="field"><span>${esc(t('fr_rename'))}</span><input name="n" maxlength="30" value="${esc(f.name)}"></label>
+    <div class="btn-col"><button class="btn primary block" type="submit">${esc(t('fr_rename_save'))}</button>
+    <button class="btn outline block" type="button" data-fr="remove">${esc(t('fr_remove'))}</button>
+    <button class="link-btn danger" type="button" data-fr="block">${esc(t('fr_block'))}</button></div>`, (el) => {
+    el.addEventListener('submit', (e) => { e.preventDefault(); Friends.rename(id, el.n.value); closeSheet(); render(); });
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-fr]');
+      if (!b) return;
+      const block = b.dataset.fr === 'block';
+      if (!confirm(t(block ? 'fr_block_confirm' : 'fr_remove_confirm', { name: f.name }))) return;
+      closeSheet();
+      friendsDo(() => Friends.remove(id, block), () => { location.hash = '#/freunde'; render(); });
+    });
+  });
+}
+
 async function shareJsonFile(filename, data) {
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], filename, { type: 'application/json' });
@@ -2527,17 +2721,27 @@ async function shareJsonFile(filename, data) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-async function shareRecipePackage(r) {
+function recipePackage(r) {
   const blob = r.imageId ? photos.get(r.imageId) : null;
-  const pkg = await Exchange.buildRecipePackage(r, blob, AI.recipeLang(r), { shrink: Img.shrink, toDataUrl: Img.toDataUrl });
+  return Exchange.buildRecipePackage(r, blob, AI.recipeLang(r), { shrink: Img.shrink, toDataUrl: Img.toDataUrl });
+}
+
+async function shareRecipePackage(r) {
+  const pkg = await recipePackage(r);
   await shareJsonFile(Exchange.safeFilename(r.title, 'Culina-Rezept'), pkg);
 }
 
-async function shareBookPackage(book) {
+async function bookPackage(book) {
   const list = Books.recipesForBook(book, recipes);
-  if (!list.length) { toast(t('book_share_empty')); return; }
+  if (!list.length) { toast(t('book_share_empty')); return null; }
   const cleanBook = { ...book, title: Books.displayTitle(book), subtitle: Books.displaySubtitle(book) };
-  const pkg = await Exchange.buildBookPackage(cleanBook, list, photos, I18n.getLang(), { shrink: Img.shrink, toDataUrl: Img.toDataUrl });
+  return Exchange.buildBookPackage(cleanBook, list, photos, I18n.getLang(), { shrink: Img.shrink, toDataUrl: Img.toDataUrl });
+}
+
+async function shareBookPackage(book) {
+  const pkg = await bookPackage(book);
+  if (!pkg) return;
+  const cleanBook = { title: pkg.book.title };
   await shareJsonFile(Exchange.safeFilename(cleanBook.title, 'Culina-Kochbuch'), pkg);
 }
 
