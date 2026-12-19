@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.4';
+export const APP_VERSION = '0.19.5';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1914,19 +1914,19 @@ function viewTracker() {
     </div>
     ${fitWaterCardHtml(state, fitDate)}
     <section class="fit-sec">
-      <h2>${esc(t('fit_sec_recs'))}</h2>
+      <div class="fit-sec-head"><span class="fit-sec-thumb"><img src="img/empty-recipes.jpg" alt="" loading="lazy"></span><h2>${esc(t('fit_sec_recs'))}</h2></div>
       ${recsHtml}
     </section>
     <section class="fit-sec">
-      <h2>${esc(t('fit_sec_log'))}</h2>
+      <div class="fit-sec-head"><span class="fit-sec-thumb"><img src="img/empty-shelf.jpg" alt="" loading="lazy"></span><h2>${esc(t('fit_sec_log'))}</h2></div>
       ${logHtml}
     </section>
     <section class="fit-sec">
-      <h2>${esc(t('fit_week_title'))}</h2>
+      <div class="fit-sec-head"><span class="fit-sec-ico">${icon.chart}</span><h2>${esc(t('fit_week_title'))}</h2></div>
       ${fitWeekCardHtml(week, fitDate)}
     </section>
     <section class="fit-sec">
-      <h2>${esc(t('fit_micro_title'))}</h2>
+      <div class="fit-sec-head"><span class="fit-sec-thumb"><img src="img/empty-shop.jpg" alt="" loading="lazy"></span><h2>${esc(t('fit_micro_title'))}</h2></div>
       ${fitMicroCardHtml(week)}
     </section>
     <p class="muted small center" style="margin-top:18px">${esc(t('fit_local_note'))}</p>
@@ -1938,10 +1938,21 @@ const liters = (ml) => (ml / 1000).toLocaleString(I18n.locale(), { maximumFracti
 function fitWaterCardHtml(state, dateKey) {
   const ml = Tracker.waterFor(dateKey);
   const goal = Tracker.waterGoalFor(state);
-  const add = (n, label) => `<button class="btn confirm sm" type="button" data-act="fit-water" data-ml="${n}">${esc(label)}</button>`;
-  return `<section class="fit-water">
-    <div class="fit-water-top"><h2>${esc(t('fit_water'))}</h2><b>${liters(ml)} / ${liters(goal)} l</b></div>
-    <div class="fit-macro-bar fit-water-bar"><span style="width:${Math.min(100, Math.round((ml / goal) * 100))}%"></span></div>
+  const pct = Math.min(100, Math.round((ml / goal) * 100));
+  const done = ml >= goal;
+  const add = (n, label) => `<button class="btn confirm sm fit-water-btn" type="button" data-act="fit-water" data-ml="${n}">${icon.drop}${esc(label)}</button>`;
+  return `<section class="fit-water${done ? ' is-done' : ''}">
+    <div class="fit-water-top">
+      <div class="fit-water-id">
+        <span class="fit-water-emblem"><img src="img/fit-water.jpg" alt="" loading="lazy"></span>
+        <div class="fit-water-txt">
+          <h2>${esc(t('fit_water'))}</h2>
+          <span class="fit-water-sub">${liters(ml)} / ${liters(goal)} l</span>
+        </div>
+      </div>
+      <span class="fit-water-pct${done ? ' is-done' : ''}">${done ? icon.check : `${pct} %`}</span>
+    </div>
+    <div class="fit-macro-bar fit-water-bar"><span style="width:${pct}%"></span></div>
     <div class="fit-water-row">${add(250, t('fit_water_glass'))}${add(500, t('fit_water_bottle'))}</div>
     <div class="fit-water-row">
       <input id="water-input" type="number" inputmode="numeric" min="1" max="3000" placeholder="${esc(t('fit_water_custom_ph'))}" aria-label="${esc(t('fit_water_custom_ph'))}">

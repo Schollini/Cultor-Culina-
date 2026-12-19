@@ -43,6 +43,8 @@ export const icon = {
   target: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>'),
   flame: svg('<path d="M12 3c2.5 3.2 6 6.2 6 10.5a6 6 0 0 1-12 0c0-2.1 1-4.1 2.4-5.7.2 1.7 1.1 2.7 2.2 3-.4-2.7.2-5.4 1.4-7.8z"/>'),
   barcode: svg('<path d="M3 5v14M6.5 5v14M9.5 5v14M13 5v14M16 5v14M19.5 5v14M21 5v14" stroke-width="1.6"/>'),
+  drop: svg('<path d="M12 3.2s-6.2 6.8-6.2 11a6.2 6.2 0 0 0 12.4 0c0-4.2-6.2-11-6.2-11z"/>'),
+  chart: svg('<path d="M4 19h16M7 19v-6M12 19V6M17 19v-9"/>'),
 };
 
 export function flagSvg(id) {

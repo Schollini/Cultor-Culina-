@@ -1050,14 +1050,58 @@ a.set-row { text-decoration: none; }
 .scan-gram-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
 
 /* Wassertracker */
-.fit-water { background: var(--surface); border-radius: 18px; box-shadow: inset 0 0 0 1px var(--line); padding: 14px; margin: 0 0 18px; display: grid; gap: 10px; }
-.fit-water-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.fit-water-top h2 { margin: 0; font-size: 18px; }
-.fit-water-top b { font-variant-numeric: tabular-nums; }
-.fit-water-bar { height: 10px; }
-.fit-water-bar span { background: #3F8FB5; transition: width .25s ease; }
+.fit-water {
+  background: linear-gradient(155deg, color-mix(in srgb, #3F8FB5 8%, var(--surface)) 0%, var(--surface) 62%);
+  border-radius: 20px; box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, #3F8FB5 22%, var(--line));
+  padding: 14px; margin: 0 0 18px; display: grid; gap: 11px;
+}
+.fit-water.is-done { box-shadow: var(--shadow), inset 0 0 0 1.5px color-mix(in srgb, #3F8FB5 48%, var(--line)); }
+.fit-water-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fit-water-id { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.fit-water-emblem {
+  width: 54px; height: 54px; border-radius: 15px; overflow: hidden; flex: none;
+  background: #FBF7F0; box-shadow: 0 3px 10px rgba(30, 50, 68, .12), inset 0 0 0 1px color-mix(in srgb, #3F8FB5 18%, var(--line));
+}
+.fit-water-emblem img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fit-water-txt { display: grid; gap: 1px; }
+.fit-water-txt h2 { margin: 0; font-size: 18px; line-height: 1.15; letter-spacing: -.015em; }
+.fit-water-sub { font-size: 13.5px; font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.fit-water-pct {
+  min-width: 44px; height: 28px; padding: 0 10px; border-radius: 999px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12.5px; font-weight: 750; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, #3F8FB5 15%, var(--surface-2)); color: #2B7294;
+}
+.fit-water-pct.is-done { background: #3F8FB5; color: #FFFFFF; }
+.fit-water-pct svg { width: 15px; height: 15px; }
+.fit-water-bar { height: 10px; background: color-mix(in srgb, #3F8FB5 14%, var(--surface-2)); }
+.fit-water-bar span { background: linear-gradient(90deg, #3B86AB, #62B4D8); transition: width .28s ease; }
 .fit-water-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.fit-water-row input { min-width: 0; min-height: 40px; border: 0; border-radius: 12px; padding: 0 12px; font: inherit; color: inherit; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.fit-water-btn { gap: 5px; }
+.fit-water-btn svg { width: 15px; height: 15px; opacity: .9; }
+.fit-water-row input { min-width: 0; min-height: 40px; border: 0; border-radius: 12px; padding: 0 12px; font: inherit; color: inherit; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 .fit-water .link-btn { justify-self: start; }
+.fit-sec-head { display: flex; align-items: center; gap: 9px; margin: 0 0 10px; }
+.fit-sec-head h2 { margin: 0; font-size: 19px; line-height: 1.15; }
+.fit-sec-thumb {
+  width: 34px; height: 34px; border-radius: 10px; overflow: hidden; flex: none;
+  background: #FBF7F0; box-shadow: 0 2px 6px rgba(30, 20, 12, .10), inset 0 0 0 1px var(--line);
+}
+.fit-sec-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fit-sec-ico {
+  width: 34px; height: 34px; border-radius: 10px; flex: none;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-2)); color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, var(--line));
+}
+.fit-sec-ico svg { width: 18px; height: 18px; }
+:root[data-appearance="dark"] .fit-water-emblem img,
+:root[data-appearance="dark"] .fit-sec-thumb img { filter: brightness(.88) contrast(1.04); }
+:root[data-appearance="dark"] .fit-water-pct:not(.is-done) { color: #8ACCE8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) .fit-water-emblem img,
+  :root:not([data-appearance="light"]) .fit-sec-thumb img { filter: brightness(.88) contrast(1.04); }
+  :root:not([data-appearance="light"]) .fit-water-pct:not(.is-done) { color: #8ACCE8; }
+}
 .fit-week-water-lbl { margin: 8px 0 4px; font-size: 12.5px; color: var(--ink-2); }
 .fit-week-water { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; text-align: center; font-size: 10.5px; color: #3F8FB5; font-variant-numeric: tabular-nums; }
