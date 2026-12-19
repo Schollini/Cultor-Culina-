@@ -10,7 +10,7 @@ import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.15.1';
+export const APP_VERSION = '0.16.0';
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
@@ -335,7 +335,7 @@ function viewHome() {
   if (!recipes.length) {
     return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_empty_sub'))}</p></header>
       <div class="empty">
-        <span class="empty-art">${icon.book}</span>
+        <span class="empty-illus"><img src="img/empty-recipes.jpg" alt="" loading="lazy"></span>
         <p>${esc(t('home_empty_desc'))}</p>
         <div class="btn-col">
           <button class="btn primary block" type="button" data-act="add-photo">${icon.camera}${esc(t('btn_photo'))}</button>
@@ -479,7 +479,7 @@ function viewShelf() {
       <div class="bookshelf empty-shelf">
         <div class="shelf-tier">
           <div class="shelf-wall empty-wall">
-            <span class="empty-art">${icon.shelf}</span>
+            <span class="empty-illus"><img src="img/empty-shelf.jpg" alt="" loading="lazy"></span>
             <p>${esc(emptyMsg)}</p>
             <div class="btn-col">
               ${recipes.length ? `<button class="btn primary block" type="button" data-act="books-auto">${icon.sparkle}${esc(t('shelf_auto_fill'))}</button>
@@ -1551,7 +1551,7 @@ function viewShopping() {
     </header>
     ${list.length ? `<div class="shop-progress" aria-hidden="true"><span style="width:${pct}%"></span></div>` : ''}
     <form class="add-item" data-form="shop-add"><input name="t" placeholder="${esc(t('shop_add_ph'))}" autocomplete="off"><button class="icon-btn" type="submit" aria-label="+">${icon.plus}</button></form>
-    ${open.length ? `<ul class="ingr shop shop-card">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-art">${icon.cart}</span><p>${esc(t('shop_empty_hint'))}</p></div>`}
+    ${open.length ? `<ul class="ingr shop shop-card">${open.map(row).join('')}</ul>` : list.length ? `<p class="muted center">${esc(t('shop_all_done'))}</p>` : `<div class="empty"><span class="empty-illus"><img src="img/empty-shop.jpg" alt="" loading="lazy"></span><p>${esc(t('shop_empty_hint'))}</p></div>`}
     ${done.length ? `<h2 class="sub-title">${esc(t('shop_done_title'))}</h2><ul class="ingr shop shop-card">${done.map(row).join('')}</ul>` : ''}
     ${list.length ? `<div class="btn-col">
       <button class="btn primary block" type="button" data-act="shop-share">${icon.share}${esc(t('shop_share'))}</button>
@@ -2682,7 +2682,7 @@ function viewFriends(id) {
   const moved = s.moved ? `<div class="req"><b>${esc(t('fr_moved_title'))}</b><p class="small">${esc(t('fr_moved_text'))}</p><button class="btn outline block" type="button" data-act="fr-take-back">${esc(t('fr_take_back'))}</button></div>` : '';
   if (!s.friends.length && !s.requests.length && !s.inbox.length) {
     return `<header class="page-hero"><h1 class="display">${esc(t('tab_freunde'))}</h1></header>${moved}
-      <div class="empty"><span class="empty-art">${icon.people}</span><h2>${esc(t('fr_empty_title'))}</h2><p>${esc(t('fr_empty_text'))}</p>
+      <div class="empty"><span class="empty-illus"><img src="img/empty-friends.jpg" alt="" loading="lazy"></span><h2>${esc(t('fr_empty_title'))}</h2><p>${esc(t('fr_empty_text'))}</p>
       <div class="btn-col"><button class="btn primary block" type="button" data-act="fr-invite">${icon.plus}${esc(t('fr_invite_friend'))}</button>
       <button class="btn outline block" type="button" data-act="fr-enter">${esc(t('fr_have_code'))}</button></div>
       <p class="small">${esc(t('fr_privacy'))}</p></div>`;
