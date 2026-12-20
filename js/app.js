@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.6';
+export const APP_VERSION = '0.19.7';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -32,7 +32,7 @@ const ls = {
 };
 const t = I18n.t;
 const pl = I18n.plural;
-const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} ${t('hour_short')}${m % 60 ? ` ${m % 60} ${t('min_short')}` : ''}` : `${m} ${t('min_short')}`);
+const fmtMin = (min) => { const m = Math.round(Number(min)) || 0; return m >= 60 ? `${Math.floor(m / 60)} ${t('hour_short')}${m % 60 ? ` ${m % 60} ${t('min_short')}` : ''}` : `${m} ${t('min_short')}`; };
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(I18n.locale(), { day: 'numeric', month: 'long', year: 'numeric' }) : '');
 const plain = Catalog.plain;
 
@@ -219,7 +219,7 @@ async function loadAll() {
 const byId = (id) => recipes.find((r) => r.id === id);
 function imageUrl(r) {
   if (r.imageId && photos.get(r.imageId)) return Img.urlFor(r.imageId, photos.get(r.imageId));
-  return r.imageUrl || '';
+  return Exchange.webUrl(r.imageUrl); // nie etwas anderes als eine Web-Adresse
 }
 
 // Einkaufsliste: klein, darum in localStorage
@@ -627,7 +627,7 @@ function viewBook(id) {
       <a class="bp-hero" href="#/r/${esc(r.id)}">
         ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
       </a>
-      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${esc(pl(r.servings, 'portion'))}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">~${r.nutrition.per100g.kcal} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
+      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${esc(pl(r.servings, 'portion'))}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">~${Number(r.nutrition.per100g.kcal)} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
       ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
@@ -1489,9 +1489,9 @@ function viewRecipe(id) {
 
       <section class="sec">
         <h2>${esc(t('sec_source'))}</h2>
-        ${src.url ? `<a class="src-link" href="${esc(src.url)}" target="_blank" rel="noopener">${icon.external}<span>${esc(src.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</span></a>` : ''}
+        ${Exchange.webUrl(src.url) ? `<a class="src-link" href="${esc(src.url)}" target="_blank" rel="noopener">${icon.external}<span>${esc(src.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</span></a>` : ''}
         ${(src.pageIds || []).length ? `<button class="btn outline block" type="button" data-act="pages">${icon.book}${esc(src.pageIds.length > 1 ? t('btn_orig_many') : t('btn_orig_one'))}</button>` : ''}
-        ${r.imageCredit?.url ? `<p class="muted small img-credit">${esc(t(r.imageCredit.symbol ? 'img_symbol' : 'img_credit'))} <a href="${esc(r.imageCredit.url)}" target="_blank" rel="noopener">${esc(r.imageCredit.source || 'Wikimedia Commons')}${r.imageCredit.article ? ` (${esc(r.imageCredit.article)})` : ''}</a>${[r.imageCredit.author, r.imageCredit.license].filter(Boolean).map((x) => ` · ${esc(x)}`).join('')}</p>` : ''}
+        ${Exchange.webUrl(r.imageCredit?.url) ? `<p class="muted small img-credit">${esc(t(r.imageCredit.symbol ? 'img_symbol' : 'img_credit'))} <a href="${esc(r.imageCredit.url)}" target="_blank" rel="noopener">${esc(r.imageCredit.source || 'Wikimedia Commons')}${r.imageCredit.article ? ` (${esc(r.imageCredit.article)})` : ''}</a>${[r.imageCredit.author, r.imageCredit.license].filter(Boolean).map((x) => ` · ${esc(x)}`).join('')}</p>` : ''}
         <p class="muted small">${esc(t('added_on', { date: fmtDate(r.createdAt) }))}</p>
       </section>
 
@@ -1531,8 +1531,8 @@ function viewEdit(id) {
       <label class="field"><span>${esc(t('edit_name'))}</span><input name="title" value="${esc(r.title)}" required></label>
       <label class="field"><span>${esc(t('edit_desc'))}</span><textarea name="description" rows="2">${esc(r.description)}</textarea></label>
       <div class="row2">
-        <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${r.servings || ''}"></label>
-        <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${r.totalMinutes || ''}"></label>
+        <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${esc(r.servings || '')}"></label>
+        <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${esc(r.totalMinutes || '')}"></label>
       </div>
       <fieldset class="field cat-pick"><span>${esc(t('edit_categories'))}</span>
         <div class="chips">${Catalog.CATEGORIES.map((c) => `<label class="chip-check"><input type="checkbox" name="cat" value="${esc(c.id)}" ${Catalog.classifyRecipe(r).includes(c.id) ? 'checked' : ''}><span>${esc(I18n.catLabel(c.id))}</span></label>`).join('')}</div>

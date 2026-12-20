@@ -14,7 +14,7 @@ export function safeFilename(title, fallback = 'Culina-Rezept') {
 }
 
 // Nur echte Web-Adressen übernehmen (Tauschpakete kommen von anderen Geräten)
-function webUrl(v) {
+export function webUrl(v) {
   try {
     const u = new URL(String(v || ''));
     return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';

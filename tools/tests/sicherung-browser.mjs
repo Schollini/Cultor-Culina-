@@ -1,53 +1,12 @@
 // Echter Durchlauf im unsichtbaren Browser: Rezepte speichern, Sicherungsdatei erstellen,
 // App leeren, Datei wieder laden und vergleichen. Spricht nie mit dem echten Firebase.
-import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { starte } from './browser.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ANZAHL = Number(process.env.REZEPTE || 200);
-
-function playwright() {
-  const orte = [process.env.PLAYWRIGHT_MODULES, path.join(root, 'tools', 'node_modules'), path.resolve(root, '../.testwerkzeuge/node_modules'),
-    path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')].filter(Boolean);
-  for (const o of orte) {
-    try { return createRequire(path.join(o, 'x.js'))('playwright-core'); } catch { /* nächster Ort */ }
-  }
-  return null;
-}
-const pw = playwright();
-if (!pw) { console.log('ÜBERSPRUNGEN: playwright-core nicht gefunden'); process.exit(3); }
-
-const TYPES = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', webmanifest: 'application/json', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2' };
-const server = http.createServer((q, r) => {
-  let p = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html';
-  const f = path.join(root, p);
-  if (!f.startsWith(root) || !fs.existsSync(f)) { r.writeHead(404); r.end(); return; }
-  const body = p === '/js/firebase-config.js' ? "export const FIREBASE = { apiKey: 'demo', projectId: 'demo-culina', authDomain: 'demo', appId: 'demo' };" : fs.readFileSync(f);
-  r.writeHead(200, { 'content-type': TYPES[p.split('.').pop()] || 'application/octet-stream' }); r.end(body);
-});
-await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-const url = `http://127.0.0.1:${server.address().port}/`;
-
-let bad = 0;
-const ok = (name, v, info = '') => { if (!v) bad += 1; console.log(v ? 'ok  ' : 'FAIL', name, v ? '' : info); };
-const browser = await pw.chromium.launch({ channel: 'chrome', headless: true });
-const fehler = [];
-async function handy() {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', locale: 'de-DE', acceptDownloads: true });
-  // Teilen-Dialog des Systems abschalten, damit die Sicherung als Datei heruntergeladen wird
-  await ctx.addInitScript(() => { Object.defineProperty(navigator, 'canShare', { value: undefined }); });
-  await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
-  const p = await ctx.newPage();
-  p.on('pageerror', (e) => fehler.push(e.message));
-  p.on('dialog', (d) => d.accept());
-  await p.goto(url);
-  await p.waitForTimeout(500);
-  return p;
-}
+const { handy, ok, fehler, ende } = await starte();
 // Alles, was nach dem Laden gleich sein muss
 const stand = (p) => p.evaluate(async () => {
   const DB = await import('/js/db.js');
@@ -124,8 +83,5 @@ try {
   ok('keine Programmfehler', fehler.length === 0, fehler.join(' / '));
 } catch (ex) {
   ok('Durchlauf', false, ex.message);
-} finally {
-  await browser.close();
-  server.close();
 }
-process.exit(bad ? 1 : 0);
+await ende();
