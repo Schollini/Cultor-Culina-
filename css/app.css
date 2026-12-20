@@ -1134,3 +1134,39 @@ a.set-row { text-decoration: none; }
 .tour-btns { display: flex; gap: 10px; }
 .tour-btns .btn { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; animation: none; } }
+
+/* ---------- Rezept selbst schreiben */
+.m-photos { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; }
+.m-photo, .m-add { position: relative; width: 86px; height: 86px; border-radius: 16px; overflow: hidden; }
+.m-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.m-photo em { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 4px; font-size: 11px; font-style: normal; text-align: center; background: rgba(30, 23, 19, .72); color: #FBF7F0; }
+.m-photo button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; display: grid; place-items: center; background: rgba(30, 23, 19, .72); color: #FBF7F0; cursor: pointer; }
+.m-photo button svg { width: 14px; height: 14px; }
+.m-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 2px dashed var(--line); background: none; color: var(--ink-2); cursor: pointer; font: 12px var(--font); }
+.m-add svg { width: 24px; height: 24px; }
+.cook-start { margin: 14px 0 4px; }
+
+/* ---------- Kochmodus */
+body.cooking main { padding: 0; }
+.cook-screen { min-height: 100dvh; display: flex; flex-direction: column; padding: calc(10px + env(safe-area-inset-top, 0px)) 18px calc(16px + var(--safe-b, 0px)); gap: 12px; }
+.cook-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cook-count { font-weight: 700; font-size: 17px; color: var(--ink-2); }
+.cook-awake { width: 34px; display: grid; place-items: center; color: var(--ink-2); opacity: .7; }
+.cook-awake svg { width: 20px; height: 20px; }
+.cook-dots { display: flex; gap: 5px; }
+.cook-dots i { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.cook-dots i.on { background: var(--accent); }
+.cook-body { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 22px; padding: 6px 2px; }
+.cook-text { margin: 0; font-size: clamp(26px, 7.2vw, 38px); line-height: 1.32; font-weight: 650; overflow-wrap: anywhere; }
+.cook-ingr { list-style: none; margin: 0; padding: 14px 16px; border-radius: 18px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); display: grid; gap: 6px; font-size: 19px; }
+.cook-ingr b { color: var(--accent); }
+.cook-timer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border-radius: 20px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.cook-timer.is-done { background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); }
+.cook-clock { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cook-timer-btns { display: flex; gap: 8px; }
+.cook-timer .btn { min-height: 46px; padding: 0 16px; }
+.cook-other { margin: 0; text-align: center; font-size: 14px; color: var(--ink-2); }
+.cook-nav { display: flex; gap: 10px; }
+.cook-nav .btn { min-height: 62px; font-size: 19px; flex: 1; }
+.cook-nav .btn.primary { flex: 2; }
+.cook-nav .btn:disabled { opacity: .4; }

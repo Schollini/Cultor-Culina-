@@ -12,14 +12,16 @@ import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import * as Account from './account.js';
 import * as Tour from './tour.js';
+import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.9';
+export const APP_VERSION = '0.19.10';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
 const cameraInput = document.getElementById('camera-input');
 const ownInput = document.getElementById('own-input');
+const manualInput = document.getElementById('manual-input');
 const shareInput = document.getElementById('share-input');
 const importInput = document.getElementById('import-input');
 const barcodeInput = document.getElementById('barcode-input');
@@ -247,14 +249,17 @@ function render() {
     freunde: () => viewFriends(arg),
     einladen: () => { location.replace('#/freunde'); openCodeSheet(arg); return null; },
     bearbeiten: () => viewEdit(arg),
+    selbst: viewManual,
+    kochen: () => viewCook(arg),
     konto: viewAccount,
     papierkorb: viewTrash,
   };
   const html = (views[page] || viewHome)();
   if (html == null) return;
   app.innerHTML = html;
-  document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten' || page === 'buch');
-  const activeTab = (page === 'r' || page === 'regal' || page === 'buch') ? 'home' : page === 'konto' || page === 'papierkorb' ? 'einstellungen' : page;
+  document.body.classList.toggle('no-tabbar', page === 'r' || page === 'neu' || page === 'bearbeiten' || page === 'buch' || page === 'selbst' || page === 'kochen');
+  document.body.classList.toggle('cooking', page === 'kochen');
+  const activeTab = (page === 'r' || page === 'kochen' || page === 'selbst' || page === 'regal' || page === 'buch') ? 'home' : page === 'konto' || page === 'papierkorb' ? 'einstellungen' : page;
   document.querySelectorAll('.tabbar a').forEach((a) => a.setAttribute('aria-current', String(a.dataset.tab === activeTab)));
   updateTabbar();
   updateJobsPill();
@@ -369,6 +374,7 @@ function viewHome() {
           <button class="btn outline block" type="button" data-act="add-link">${icon.link}${esc(t('btn_link'))}</button>
           <button class="btn outline block" type="button" data-act="add-shared">${icon.download}${esc(t('btn_shared'))}</button>
           <button class="link-btn" type="button" data-act="add-text">${icon.text}${esc(t('btn_text'))}</button>
+          <button class="link-btn" type="button" data-act="add-manual">${icon.edit}${esc(t('btn_manual'))}</button>
         </div>
       </div>`;
   }
@@ -1455,6 +1461,7 @@ function viewRecipe(id) {
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
+      ${(r.steps || []).length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
       ${!img && !imagePending.has(r.id) && ['link', 'video'].includes(src.kind) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_none'))}</span></p>
       <div class="btn-col"><button class="btn outline block" type="button" data-act="own-photo">${icon.camera}${esc(t('btn_own_photo_add'))}</button>
       <button class="btn outline block" type="button" data-act="video-image">${icon.video}${esc(t('btn_video_image'))}</button></div>` : ''}
@@ -1565,6 +1572,189 @@ function parseIngredientLine(line) {
   if (name.includes(',')) { [name, note] = [name.slice(0, name.indexOf(',')).trim(), name.slice(name.indexOf(',') + 1).trim()]; }
   return { amount, unit, name, note, group: '' };
 }
+
+// ---------- Rezept selbst schreiben
+let manual = null; // Entwurf: { title, description, servings, totalMinutes, ingredients, steps, photos: [{ blob, url }] }
+const MANUAL_MAX_PHOTOS = 6;
+function startManual() {
+  for (const p of manual?.photos || []) URL.revokeObjectURL(p.url);
+  manual = { title: '', description: '', servings: '', totalMinutes: '', ingredients: '', steps: '', photos: [] };
+  location.hash = '#/selbst';
+}
+function viewManual() {
+  if (!manual) { startManual(); return null; }
+  document.title = `${t('manual_title')} · Cultor Culina`;
+  const m = manual;
+  return `<div class="top-bar"><a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
+    <h1 class="display small">${esc(t('manual_title'))}</h1>
+    <form class="edit" data-form="manual">
+      <label class="field"><span>${esc(t('edit_name'))}</span><input name="title" value="${esc(m.title)}" placeholder="${esc(t('manual_name_ph'))}" required autocomplete="off"></label>
+      <div class="field"><span>${esc(t('manual_photos', { max: MANUAL_MAX_PHOTOS }))}</span>
+        <div class="m-photos">
+          ${m.photos.map((p, k) => `<div class="m-photo"><img src="${esc(p.url)}" alt="${k + 1}">${k === 0 ? `<em>${esc(t('manual_cover'))}</em>` : ''}<button type="button" data-act="manual-rm" data-k="${k}" aria-label="${esc(t('manual_remove'))}">${icon.close}</button></div>`).join('')}
+          ${m.photos.length < MANUAL_MAX_PHOTOS ? `<button type="button" class="m-add" data-act="manual-photo" aria-label="${esc(t('manual_add_photo'))}">${icon.camera}<small>${esc(t('manual_add_photo'))}</small></button>` : ''}
+        </div>
+        <small class="muted">${esc(t('manual_photos_hint'))}</small></div>
+      <label class="field"><span>${esc(t('edit_desc'))}</span><textarea name="description" rows="2">${esc(m.description)}</textarea></label>
+      <div class="row2">
+        <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${esc(m.servings)}"></label>
+        <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${esc(m.totalMinutes)}"></label>
+      </div>
+      <label class="field"><span>${esc(t('edit_ingr'))}</span><textarea name="ingredients" rows="8" placeholder="${esc(t('manual_ingr_ph'))}">${esc(m.ingredients)}</textarea></label>
+      <label class="field"><span>${esc(t('edit_steps'))}</span><textarea name="steps" rows="8" placeholder="${esc(t('manual_steps_ph'))}">${esc(m.steps)}</textarea><small class="muted">${esc(t('manual_steps_hint'))}</small></label>
+      <button class="btn primary block" type="submit">${esc(t('manual_save'))}</button>
+    </form>`;
+}
+function readManualForm(f) {
+  if (!manual || !f?.elements) return;
+  for (const k of ['title', 'description', 'servings', 'totalMinutes', 'ingredients', 'steps']) if (f.elements[k]) manual[k] = f.elements[k].value;
+}
+async function saveManual(f) {
+  readManualForm(f);
+  const m = manual;
+  const title = m.title.trim();
+  const ingredients = m.ingredients.split('\n').map((l) => l.trim()).filter(Boolean).map(parseIngredientLine);
+  const steps = m.steps.split('\n').map((l) => l.trim()).filter(Boolean).map((text) => ({ text, minutes: Kochen.parseMinutes(text) }));
+  if (!title) { toast(t('manual_need_title')); return; }
+  if (!ingredients.length && !steps.length) { toast(t('manual_need_more')); return; }
+  const num = (v) => Math.max(0, parseInt(v, 10) || 0);
+  const r = {
+    id: uuid(), createdAt: new Date().toISOString(), title, description: m.description.trim(),
+    servings: num(m.servings), totalMinutes: num(m.totalMinutes), tags: [], ingredients, steps,
+    source: { kind: 'text', url: '', pageIds: [] }, textLang: I18n.getLang(), isNew: false,
+  };
+  // erstes Foto = Titelbild, alle Fotos bleiben als Originalfotos am Rezept
+  for (const [k, p] of m.photos.entries()) {
+    if (k === 0) await storeDishImage(r, await Img.shrink(p.blob, DISH_MAX, null, DISH_Q));
+    const pid = `${r.id}-p${k}`;
+    await DB.putPhoto(pid, await Img.shrink(p.blob, 1400, null, 0.8));
+    r.source.pageIds.push(pid);
+  }
+  await DB.putRecipe(r);
+  await loadAll();
+  for (const p of m.photos) URL.revokeObjectURL(p.url);
+  manual = null;
+  location.hash = `#/r/${r.id}`;
+  toast(t('manual_saved'));
+}
+
+// ---------- Kochmodus: ein Schritt pro Bildschirm, Bildschirm bleibt an, Timer pro Schritt
+const cook = { id: '', i: 0 };
+const cookTimers = new Map(); // "rezept:schritt" → { total, end (ms, 0 = steht), left (Sek.), done }
+let cookTick = null;
+let wakeLock = null;
+let audioCtx = null;
+function viewCook(id) {
+  const r = byId(id);
+  if (!r) { location.replace('#/'); return null; }
+  document.title = `${r.title} · Cultor Culina`;
+  const back = `<a class="glass-btn" href="#/r/${esc(r.id)}" aria-label="${esc(t('cook_close'))}">${icon.close}</a>`;
+  const steps = r.steps || [];
+  if (!steps.length) return `<div class="top-bar">${back}</div><div class="empty"><p>${esc(t('cook_no_steps'))}</p></div>`;
+  if (cook.id !== id) { cook.id = id; cook.i = 0; cookTimers.clear(); }
+  const i = Math.max(0, Math.min(cook.i, steps.length - 1));
+  const want = portions.get(id) || r.servings || 0;
+  const column = columnOf(r, want);
+  const text = stepText(steps[i], column);
+  const mins = Kochen.stepMinutes(steps[i], text);
+  const used = Kochen.ingredientsInStep(text, r.ingredients);
+  const tm = mins ? (cookTimers.get(`${id}:${i}`) || { total: mins * 60, end: 0, left: mins * 60, done: false }) : null;
+  const left = tm ? Kochen.timerLeft(tm) : 0;
+  const last = i === steps.length - 1;
+  return `<div class="cook-screen" data-cook-swipe>
+    <div class="cook-top">${back}<span class="cook-count">${esc(t('cook_step_of', { n: i + 1, total: steps.length }))}</span><span class="cook-awake" title="${esc(t('cook_awake'))}">${icon.sun}</span></div>
+    <div class="cook-dots" aria-hidden="true">${steps.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="cook-body">
+      <p class="cook-text">${esc(text)}</p>
+      ${used.length ? `<ul class="cook-ingr">${used.map((n) => { const ing = r.ingredients[n]; return `<li><b>${esc([fmtAmount(amountFor(r, ing, want)), ing.unit].filter(Boolean).join(' '))}</b> ${esc(ing.name)}</li>`; }).join('')}</ul>` : ''}
+    </div>
+    ${tm ? `<div class="cook-timer${tm.done ? ' is-done' : ''}" data-cook-timer>
+      <span class="cook-clock" data-cook-time>${esc(tm.done ? t('cook_timer_done') : Kochen.clock(left))}</span>
+      <span class="cook-timer-btns">
+        <button type="button" class="btn primary" data-act="cook-timer">${esc(tm.done ? t('cook_again') : tm.end ? t('cook_pause') : t('cook_start'))}</button>
+        ${!tm.done && (tm.end || left < tm.total) ? `<button type="button" class="btn outline" data-act="cook-timer-reset">${esc(t('cook_reset'))}</button>` : ''}
+      </span></div>` : ''}
+    <p class="cook-other" data-cook-other hidden></p>
+    <div class="cook-nav">
+      <button type="button" class="btn outline" data-act="cook-prev" ${i === 0 ? 'disabled' : ''}>${esc(t('cook_back'))}</button>
+      <button type="button" class="btn primary" data-act="cook-next">${esc(last ? t('cook_done') : t('cook_next'))}</button>
+    </div>
+  </div>`;
+}
+function cookGo(d) {
+  const r = byId(cook.id);
+  if (!r || route().page !== 'kochen') return;
+  const n = (r.steps || []).length;
+  const i = cook.i + d;
+  if (i < 0) return;
+  if (i >= n) { location.hash = `#/r/${r.id}`; return; }
+  cook.i = i;
+  render();
+  window.scrollTo(0, 0);
+}
+function cookBeep() {
+  try { navigator.vibrate?.([500, 200, 500, 200, 500]); } catch { /* geht nicht überall */ }
+  try {
+    if (!audioCtx || audioCtx.state === 'closed') return;
+    for (let k = 0; k < 4; k += 1) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = 880;
+      g.gain.value = 0.25;
+      o.connect(g); g.connect(audioCtx.destination);
+      const at = audioCtx.currentTime + k * 0.5;
+      o.start(at); o.stop(at + 0.28);
+    }
+  } catch { /* kein Ton möglich */ }
+}
+function cookTimerStep(k) { return Number(k.split(':').pop()); }
+function runCookTick() {
+  const now = Date.now();
+  let finished = false;
+  for (const [k, tm] of cookTimers) {
+    if (tm.end && Kochen.timerLeft(tm, now) <= 0) { tm.end = 0; tm.left = 0; tm.done = true; finished = true; }
+  }
+  if (finished) {
+    cookBeep();
+    toast(t('cook_timer_toast'), null, 6000);
+    render();
+    return;
+  }
+  const cur = cookTimers.get(`${cook.id}:${cook.i}`);
+  const el = document.querySelector('[data-cook-time]');
+  if (el && cur && !cur.done) el.textContent = Kochen.clock(Kochen.timerLeft(cur, now));
+  const other = [...cookTimers].filter(([k, tm]) => tm.end && cookTimerStep(k) !== cook.i)[0];
+  const o = document.querySelector('[data-cook-other]');
+  if (o) {
+    o.hidden = !other;
+    if (other) o.textContent = t('cook_other_timer', { n: cookTimerStep(other[0]) + 1, time: Kochen.clock(Kochen.timerLeft(other[1], now)) });
+  }
+}
+async function holdScreen(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      const w = wakeLock; wakeLock = null; await w.release();
+    }
+  } catch { /* nicht erlaubt: dann geht der Bildschirm eben aus */ }
+}
+function cookAfterRender(page) {
+  holdScreen(page === 'kochen');
+  clearInterval(cookTick); cookTick = null;
+  if (page === 'kochen') { cookTick = setInterval(runCookTick, 250); runCookTick(); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && route().page === 'kochen') holdScreen(true); });
+let swipeStart = null;
+document.addEventListener('touchstart', (e) => { swipeStart = e.target.closest?.('[data-cook-swipe]') ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!swipeStart) return;
+  const dx = e.changedTouches[0].clientX - swipeStart[0];
+  const dy = e.changedTouches[0].clientY - swipeStart[1];
+  swipeStart = null;
+  if (Math.abs(dx) > 70 && Math.abs(dy) < 50) cookGo(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 // ---------- Einkaufsliste
 function viewShopping() {
@@ -2632,11 +2822,12 @@ function openAddSheet() {
       <button class="btn outline block" type="button" data-pick="link">${icon.link}${esc(t('btn_link'))}</button>
       <button class="btn outline block" type="button" data-pick="shared">${icon.download}${esc(t('btn_shared'))}</button>
       <button class="btn outline block" type="button" data-pick="text">${icon.text}${esc(t('btn_text'))}</button>
+      <button class="btn outline block" type="button" data-pick="manual">${icon.edit}${esc(t('btn_manual'))}</button>
     </div>`, (f) => f.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
     closeSheet();
-    ({ photo: pickPhotos, link: openLinkSheet, shared: () => shareInput.click(), text: openTextSheet })[b.dataset.pick]();
+    ({ photo: pickPhotos, link: openLinkSheet, shared: () => shareInput.click(), text: openTextSheet, manual: startManual })[b.dataset.pick]();
   }));
 }
 function openShareRecipeSheet(r) {
@@ -3085,6 +3276,7 @@ function fitHeroImage() {
   if (im.complete) apply(); else im.addEventListener('load', apply, { once: true });
 }
 function afterRender(page) {
+  cookAfterRender(page);
   if (page === 'r') fitHeroImage();
   if (page === 'home') {
     const q = document.getElementById('q');
@@ -3172,6 +3364,8 @@ document.addEventListener('submit', async (e) => {
     await DB.putRecipe(r);
     portions.delete(r.id);
     location.hash = `#/r/${r.id}`;
+  } else if (f.dataset.form === 'manual') {
+    await saveManual(f);
   } else if (f.dataset.form === 'paste') {
     const t = f.t.value.trim();
     if (!t || !job) return;
@@ -3198,6 +3392,37 @@ document.addEventListener('click', async (e) => {
   const r = byId(arg);
   switch (act) {
     case 'add': openAddSheet(); break;
+    case 'add-manual': startManual(); break;
+    case 'manual-photo': readManualForm(document.querySelector('[data-form="manual"]')); manualInput.click(); break;
+    case 'manual-rm': {
+      readManualForm(document.querySelector('[data-form="manual"]'));
+      const [gone] = manual.photos.splice(Number(el.dataset.k), 1);
+      if (gone) URL.revokeObjectURL(gone.url);
+      render();
+      break;
+    }
+    case 'cook-prev': cookGo(-1); break;
+    case 'cook-next': cookGo(1); break;
+    case 'cook-timer': {
+      const key = `${cook.id}:${cook.i}`;
+      const st = byId(cook.id)?.steps?.[cook.i];
+      const tm = cookTimers.get(key) || { total: (Kochen.stepMinutes(st) || 1) * 60, end: 0, left: 0, done: false };
+      if (!cookTimers.has(key)) tm.left = tm.total;
+      try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* ohne Ton */ }
+      if (tm.done) { tm.done = false; tm.left = tm.total; tm.end = Date.now() + tm.left * 1000; }
+      else if (tm.end) { tm.left = Kochen.timerLeft(tm); tm.end = 0; }
+      else tm.end = Date.now() + (tm.left || tm.total) * 1000;
+      cookTimers.set(key, tm);
+      render();
+      break;
+    }
+    case 'cook-timer-reset': {
+      const key = `${cook.id}:${cook.i}`;
+      const tm = cookTimers.get(key);
+      if (tm) { tm.end = 0; tm.left = tm.total; tm.done = false; }
+      render();
+      break;
+    }
     case 'tour': Tour.start(tourHooks()); break;
     case 'open-filter':
       openSingleFilterSheet({
@@ -4031,6 +4256,14 @@ ownInput.addEventListener('change', async () => {
   await setRecipeImage(r, file);
   render();
 });
+manualInput.addEventListener('change', async () => {
+  const files = [...(manualInput.files || [])].filter((f) => f.type.startsWith('image/'));
+  manualInput.value = '';
+  if (!manual) return;
+  for (const blob of files.slice(0, MANUAL_MAX_PHOTOS - manual.photos.length)) manual.photos.push({ blob, url: URL.createObjectURL(blob) });
+  if (route().page === 'selbst') render();
+});
+document.addEventListener('input', (e) => { const f = e.target.closest?.('[data-form="manual"]'); if (f) readManualForm(f); });
 shareInput.addEventListener('change', async () => {
   const file = shareInput.files?.[0];
   shareInput.value = '';
