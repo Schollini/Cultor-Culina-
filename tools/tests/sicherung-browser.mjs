@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const ANZAHL = Number(process.env.REZEPTE || 200);
 
 function playwright() {
-  const orte = [process.env.PLAYWRIGHT_MODULES, path.join(root, 'tools', 'node_modules'),
+  const orte = [process.env.PLAYWRIGHT_MODULES, path.join(root, 'tools', 'node_modules'), path.resolve(root, '../.testwerkzeuge/node_modules'),
     path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules')].filter(Boolean);
   for (const o of orte) {
     try { return createRequire(path.join(o, 'x.js'))('playwright-core'); } catch { /* nächster Ort */ }
