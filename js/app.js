@@ -11,9 +11,10 @@ import * as I18n from './i18n.js';
 import * as Exchange from './exchange.js';
 import * as Friends from './friends.js';
 import * as Account from './account.js';
+import * as Tour from './tour.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.8';
+export const APP_VERSION = '0.19.9';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1759,6 +1760,13 @@ function viewSettings() {
             </span>
             ${icon.next}
           </button>
+          <button class="set-row" type="button" data-act="tour">
+            <span class="set-row-l">
+              <span class="set-icon accent">${icon.sparkle}</span>
+              <span class="set-row-txt"><b>${esc(t('tour_row_t'))}</b><span>${esc(t('tour_row_s'))}</span></span>
+            </span>
+            ${icon.next}
+          </button>
           <button class="set-row" type="button" data-act="open-privacy">
             <span class="set-row-l">
               <span class="set-icon neutral">${icon.shield}</span>
@@ -3190,6 +3198,7 @@ document.addEventListener('click', async (e) => {
   const r = byId(arg);
   switch (act) {
     case 'add': openAddSheet(); break;
+    case 'tour': Tour.start(tourHooks()); break;
     case 'open-filter':
       openSingleFilterSheet({
         part: el.dataset.part || 'cat',
@@ -4079,6 +4088,9 @@ importInput.addEventListener('change', async () => {
   } catch (ex) { toast(ex.message || t('backup_err'), null, 6000); }
 });
 
+// ---------- Einführungs-Rundgang
+const tourHooks = () => ({ t, icon, openAdd: openAddSheet, closeSheet: () => closeSheet({ immediate: true }) });
+
 // ---------- Start
 applyAppearance(getAppearance());
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
@@ -4088,6 +4100,8 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
   document.getElementById('splash')?.classList.add('gone');
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   setTimeout(checkForUpdate, 2500);
+  // Rundgang einmal beim ersten Start (nur auf der Startseite, nie mitten in einer Aufgabe)
+  setTimeout(() => { if (!Tour.seen() && !job && ['', '#', '#/'].includes(location.hash) && !document.querySelector('.sheet-wrap')) Tour.start(tourHooks()); }, 1200);
   syncLibraryToLanguage(I18n.getLang(), { silentIfEmpty: true });
   startOnline();
 })();
