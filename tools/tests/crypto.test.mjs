@@ -30,3 +30,12 @@ test('Einladungscode', async () => {
 test('Packen für die Cloud-Sicherung und zurück', async () => {
   assert.deepEqual(await C.unpack(await C.pack(paket)), paket);
 });
+
+test('Schlüssel aus dem Konto-Passwort', async () => {
+  const a = await C.passwordKey('geheim-123', 'u1');
+  assert.equal(a, await C.passwordKey('geheim-123', 'u1'));
+  assert.notEqual(a, await C.passwordKey('geheim-124', 'u1'));
+  assert.notEqual(a, await C.passwordKey('geheim-123', 'u2'));
+  const zu = await C.seal(await C.boxKey(a), paket, 'x');
+  assert.deepEqual(await C.open(await C.boxKey(a), zu, 'x'), paket);
+});

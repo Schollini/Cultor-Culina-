@@ -13,7 +13,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.7';
+export const APP_VERSION = '0.19.8';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -3450,6 +3450,7 @@ document.addEventListener('click', async (e) => {
     case 'acc-sync': accountDo(() => Account.syncNow(), () => render()); break;
     case 'acc-hold': openHoldSheet(); break;
     case 'acc-password': openPasswordSheet(); break;
+    case 'acc-seal': openSealSheet(); break;
     case 'acc-signout': openSignOutSheet(); break;
     case 'acc-delete': openDeleteAccountSheet(); break;
     case 'acc-restore': accountDo(() => Account.restore(el.dataset.id), () => { trashList = trashList.filter((x) => x.key !== el.dataset.id); toast(t('acc_restored', { title: el.dataset.title })); render(); }); break;
@@ -3568,6 +3569,8 @@ function accountGroupHtml() {
   const s = accountStatus();
   return setGroup(t('acc_grp'), `<a class="set-row" href="#/konto"><span class="set-row-l"><span class="set-icon herb">${icon.shield}</span><span class="set-row-txt"><b class="acc-mail">${esc(a.email)}</b><span class="set-status"><i class="set-dot ${s.ok ? 'is-ok' : 'is-warn'}" aria-hidden="true"></i>${esc([s.title, s.busy ? s.sub : ''].filter(Boolean).join(' '))}</span></span></span>${icon.next}</a>`);
 }
+const lockedNote = () => `<div class="req"><b>${esc(t('acc_locked_title'))}</b><p class="small">${esc(t('acc_locked_text'))}</p></div>`;
+const sealNote = () => `<div class="req"><b>${esc(t('acc_seal_title'))}</b><p class="small">${esc(t('acc_seal_text'))}</p><button class="btn outline block" type="button" data-act="acc-seal">${esc(t('acc_seal_do'))}</button></div>`;
 function viewAccount() {
   const a = Account.info();
   if (!a?.uid) { location.replace('#/einstellungen'); return null; }
@@ -3577,6 +3580,8 @@ function viewAccount() {
   const notes = [
     a.problem === 'login' ? note(t('acc_again_title'), t('acc_again_text'), 'acc-signin', t('acc_signin')) : '',
     a.hold ? note(t('acc_hold_title'), t('acc_hold_sub'), 'acc-hold', t('acc_choose')) : '',
+    Account.needsPassword() ? sealNote() : '',
+    a.locked ? lockedNote() : '',
   ].join('');
   const deleted = Account.trashCount();
   return `<div class="top-bar"><a class="glass-btn" href="#/einstellungen" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
@@ -3672,6 +3677,11 @@ function openPasswordSheet() {
     <p class="form-error" data-err role="alert"></p><button class="btn primary block" type="submit">${esc(t('fr_save'))}</button>`,
   (f) => Account.changePassword(f.old.value, f.pw.value), () => toast(t('acc_pw_changed')));
 }
+function openSealSheet() {
+  accountForm(`<h2 class="sheet-title">${esc(t('acc_seal_do'))}</h2><p class="sheet-sub">${esc(t('acc_seal_text'))}</p><input type="email" autocomplete="username" value="${esc(Account.info()?.email || '')}" hidden>${pwField('pw', t('acc_password'), 'current-password')}
+    <p class="form-error" data-err role="alert"></p><button class="btn primary block" type="submit">${esc(t('acc_seal_do'))}</button>`,
+  (f) => Account.confirmPassword(f.pw.value), () => { render(); toast(t('acc_seal_done')); });
+}
 function openSignOutSheet() {
   openSheet(`<h2 class="sheet-title">${esc(t('acc_signout'))}</h2><p class="sheet-sub">${esc(t('acc_signout_sub'))}</p>
     ${AI.hasKey() ? `<label class="pick-row"><input type="checkbox" name="key"><span class="pick-txt"><b>${esc(t('acc_remove_key'))}</b></span></label>` : ''}
@@ -3752,7 +3762,8 @@ function viewFriends(id) {
   if (id) return viewFriend(id);
   document.title = `${t('tab_freunde')} · Cultor Culina`;
   const s = Friends.load();
-  const moved = s.moved ? `<div class="req"><b>${esc(t('fr_moved_title'))}</b><p class="small">${esc(t('fr_moved_text'))}</p><button class="btn outline block" type="button" data-act="fr-take-back">${esc(t('fr_take_back'))}</button></div>` : '';
+  const locked = Account.needsPassword() ? sealNote() : Account.info()?.locked ? lockedNote() : '';
+  const moved = locked + (s.moved ? `<div class="req"><b>${esc(t('fr_moved_title'))}</b><p class="small">${esc(t('fr_moved_text'))}</p><button class="btn outline block" type="button" data-act="fr-take-back">${esc(t('fr_take_back'))}</button></div>` : '');
   if (!s.friends.length && !s.requests.length && !s.inbox.length) {
     return `<header class="page-hero"><h1 class="display">${esc(t('tab_freunde'))}</h1></header>${moved}
       <div class="empty"><span class="empty-illus"><img src="img/empty-friends.jpg" alt="" loading="lazy"></span><h2>${esc(t('fr_empty_title'))}</h2><p>${esc(t('fr_empty_text'))}</p>

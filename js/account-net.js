@@ -1,6 +1,9 @@
 // Konto und Sicherung mit Server (Firebase, kostenloser Tarif). Aufbau und Rechte: firestore.rules.
 // users/{uid}/items/{Schlüssel}   d gepackter Inhalt, m Änderungszeit, del gelöscht, iv Stand des Bildes, at Serverzeit
 // users/{uid}/images/{Schlüssel}  d verkleinertes Gerichtsbild eines Rezepts
+// items/f_box  Freundesliste, mit einem Schlüssel aus dem Konto-Passwort verschlüsselt: { v, acc, box }. Darin steckt der
+//              private Schlüssel des Freunde-Kontos. Bis 0.19.7 lag sie unverschlüsselt in f_me.
+// items/o_…    abgelöste Freundeslisten, genauso verschlüsselt
 // Bei zwei Fassungen gilt die neuere (m). Gelöschtes behält 30 Tage seinen Inhalt (Papierkorb).
 import * as A from './account.js';
 import * as DB from './db.js';
@@ -9,7 +12,7 @@ import * as AI from './ai.js';
 import * as Img from './images.js';
 import * as Friends from './friends.js';
 import * as I18n from './i18n.js';
-import { pack, unpack } from './crypto.js';
+import { pack, unpack, seal, open as unseal, passwordKey, boxKey, b64, unb64 } from './crypto.js';
 import { firebase, step } from './firebase.js';
 
 const DAY = 86400000;
@@ -17,6 +20,8 @@ const TRASH_DAYS = 30;
 const FORGET_DAYS = 180; // so lange merkt sich der Server, dass etwas gelöscht wurde
 const MAX_DOC = 900000;
 const SHOPPING = 'culina.shopping';
+const FK = A.keyOf('f', 'box');
+const OLD_FK = 'f_me';
 
 let F = null;
 let fs = null;
@@ -38,7 +43,7 @@ const CODES = {
   'auth/user-token-expired': 'login', 'auth/user-disabled': 'login', 'auth/invalid-user-token': 'login', unauthenticated: 'login',
   'resource-exhausted': 'full',
 };
-const KNOWN = new Set([...Object.values(CODES), 'changed', 'choose', 'too_big']);
+const KNOWN = new Set([...Object.values(CODES), 'changed', 'choose', 'too_big', 'confirm']);
 function explain(ex) {
   const code = CODES[ex?.code] || (KNOWN.has(ex?.message) ? ex.message : '');
   if (code) return new Error(code);
@@ -55,18 +60,19 @@ export const register = guarded(async (email, password) => {
   const { user } = guest
     ? await step(F.linkWithCredential(guest, F.EmailAuthProvider.credential(email, password)))
     : await step(F.createUserWithEmailAndPassword(auth, email, password));
-  await begin(user);
+  await begin(user, password);
 });
 export const signIn = guarded(async (email, password) => {
   const { user } = await step(F.signInWithEmailAndPassword(auth, email, password));
-  await begin(user);
+  await begin(user, password);
 });
-async function begin(user) {
+async function begin(user, password) {
   await Friends.reset();
   await step(user.getIdToken(true)); // erst das frische Zeichen enthält die E-Mail, die Zugriffsregeln verlangen sie
+  const fk = await passwordKey(password, user.uid);
   A.startSync(user.uid);
   A.setInfo(null);
-  A.setInfo({ uid: user.uid, email: user.email, lastOk: 0, problem: '', hold: false });
+  A.setInfo({ uid: user.uid, email: user.email, lastOk: 0, problem: '', hold: false, fk });
   A.emit();
   // Die Freunde waren kurz getrennt, nach dem Abgleich wieder verbinden
   syncNow().catch(() => {}).then(() => Friends.start()).catch(() => {});
@@ -89,12 +95,31 @@ async function prove(password) {
   await step(F.reauthenticateWithCredential(user, F.EmailAuthProvider.credential(user.email, password)));
   return user;
 }
-export const changePassword = guarded(async (old, next) => { await step(F.updatePassword(await prove(old), next)); });
+export const changePassword = guarded(async (old, next) => {
+  const user = await prove(old);
+  if (!A.info().fk) { await useKey(user, old); await syncNow(); } // erst lesen, was mit dem alten Passwort verschlossen ist
+  await step(F.updatePassword(user, next));
+  A.setInfo({ fk: await passwordKey(next, user.uid) });
+  A.updateSync((s) => { if (s.idx[FK] && s.idx[FK].h !== 'leer') s.idx[FK].h = ''; }); // neu verschließen
+  syncNow().catch(() => {});
+});
+// Wer schon vor 0.19.8 angemeldet war, gibt das Passwort einmal ein, damit die Freundesliste verschlossen werden kann
+export const confirmPassword = guarded(async (password) => {
+  await useKey(await prove(password), password);
+  await syncNow();
+});
+async function useKey(user, password) {
+  const fk = await passwordKey(password, user.uid);
+  await running?.catch(() => {});
+  A.setInfo({ fk, ask: false });
+  A.updateSync((s) => { delete s.idx[FK]; s.cursor = null; });
+}
 
 // ---------- Abmelden. Die Freunde gehören zum Konto und gehen mit, die Rezepte bleiben auf Wunsch.
 export async function signOut(removeAll = false) {
   if (removeAll && A.info()?.hold) throw new Error('choose');
-  await syncNow().catch((ex) => { if (removeAll || A.sync()?.dirty[A.keyOf('f', 'me')]) throw ex; });
+  if (!A.info()?.fk && A.sync()?.dirty[FK]) throw new Error('confirm'); // sonst ginge die Freundesliste verloren
+  await syncNow().catch((ex) => { if (removeAll || A.sync()?.dirty[FK]) throw ex; });
   if (removeAll && A.pending()) throw new Error('changed');
   if (!auth) ({ F, fs, auth } = await firebase());
   const held = !!A.info()?.hold; // noch nicht entschieden: Die Liste gehört weiter diesem Gerät
@@ -120,6 +145,8 @@ export const deleteAccount = guarded(async (password) => {
   try {
     await running?.catch(() => {});
     if (Friends.load().account) await Friends.deleteAll().catch((ex) => { if (ex.message !== 'moved') throw ex; });
+    const { locked } = A.info();
+    if (locked) await Friends.wipeAccount(locked.acc).catch((ex) => { if (ex?.code !== 'permission-denied') throw ex; });
     for (const name of ['images', 'items']) {
       for (;;) {
         const { docs } = await step(F.getDocsFromServer(F.query(F.collection(fs, 'users', user.uid, name), F.limit(200))));
@@ -187,7 +214,7 @@ async function collect() {
   for (const b of Books.getBooks()) add('b', b.id, b);
   for (const s of shopping()) if (s?.id) add('s', s.id, s);
   const friends = Friends.exportState();
-  if (friends) add('f', 'me', friends);
+  if (friends) add('f', 'box', friends);
   return out;
 }
 const idOf = (key) => decodeURIComponent(key.slice(2));
@@ -219,6 +246,15 @@ async function run() {
   await open();
   const user = await mine();
   if (!A.sync()) A.startSync(user.uid);
+  // Merkzettel aus der Zeit von f_me: einmal alles neu lesen
+  if (!A.sync().fbox) A.updateSync((s) => {
+    s.fbox = 1;
+    if (s.dirty[OLD_FK]) s.dirty[FK] = s.dirty[OLD_FK];
+    delete s.dirty[OLD_FK];
+    delete s.idx[FK];
+    s.cursor = null;
+  });
+  if (!A.info().fk && Friends.load().account && !A.info().ask) A.setInfo({ ask: true });
   // Gibt es das Konto noch? Nach dem Löschen auf einem anderen Gerät wäre die Anmeldung hier sonst bis zu
   // einer Stunde gültig, und es würde in ein gelöschtes Konto gesichert.
   await step(user.reload()).catch((ex) => { throw /^auth\/(user-|invalid-user|requires)/.test(ex?.code) ? new Error('login') : ex; });
@@ -266,7 +302,9 @@ const gist = (r) => {
 };
 async function apply(key, d, local) {
   const kind = key[0];
+  if (kind === 'o' && d.d && !d.del && (await unpack(d.d.toUint8Array())).account) A.updateSync((x) => { (x.oplain ??= {})[key] = 1; });
   if (!KINDS[kind]) return false;
+  if (key === OLD_FK) return applyOldFriends(d, local.get(FK));
   const s = A.sync();
   const I = s.idx[key];
   const L = local.get(key);
@@ -281,7 +319,10 @@ async function apply(key, d, local) {
     return !!L;
   }
   if (!data) return false;
-  if (kind === 'f') return applyFriends(key, d, data, L, I);
+  if (kind === 'f') {
+    const list = await openBox(data);
+    return list ? applyFriends(key, d, list, L, I) : lockedFriends(d, data, L);
+  }
 
   const h = KINDS[kind].hash(data);
   const entry = { h, m: d.m, iv: d.iv || 0, ...(d.iv && d.iv !== I?.iv ? { wi: 1 } : {}), ...(I?.wi ? { wi: 1 } : {}) };
@@ -334,9 +375,40 @@ async function removeLocal(kind, id) {
 
 // ---------- Freunde: Es gibt nur eine Liste je Konto, weil dahinter ein Schlüssel steckt
 const friendCount = (f) => (f?.friends || []).filter((x) => !x.lost).length;
-async function applyFriends(key, d, data, L, I) {
+// Verschließen und Öffnen. Ohne Passwort-Schlüssel oder nach „Passwort vergessen“ lässt sich der Inhalt nicht lesen.
+const boxAad = () => `konto-freunde|${A.info().uid}`;
+async function closeBox(list) {
+  const sealed = await seal(await boxKey(A.info().fk), list, boxAad());
+  return { v: 1, acc: list.account.id, box: b64(sealed) };
+}
+async function openBox(data) {
+  if (!data.box) return data.account ? null : { account: null };
+  if (!A.info().fk) return null;
+  try { return await unseal(await boxKey(A.info().fk), unb64(data.box), boxAad()); } catch { return null; }
+}
+function lockedFriends(d, data, L) {
+  if (!A.info().fk) { A.setInfo({ ask: true }); return false; }
+  A.updateSync((x) => { x.idx[FK] = { h: '', m: d.m }; });
+  // Dieses Gerät kennt die Liste selbst und verschließt sie beim Sichern neu. Sonst bleibt sie liegen, bis ein anderes
+  // eigenes Gerät das tut oder hier neue Freunde dazukommen.
+  if (data.acc && L?.data.account.id !== data.acc) A.setInfo({ locked: { m: d.m, acc: data.acc } });
+  return false;
+}
+// Unverschlüsselte Liste einer App-Version bis 0.19.7: übernehmen, beim Sichern wird sie durch f_box ersetzt
+async function applyOldFriends(d, L) {
   const s = A.sync();
-  const settle = (h) => A.updateSync((x) => { x.idx[key] = { h, m: d.m }; if (h) { delete x.dirty[key]; delete x.gone[key]; } });
+  const I = s.idx[OLD_FK];
+  A.updateSync((x) => { delete x.idx[OLD_FK]; delete x.dirty[OLD_FK]; delete x.gone[OLD_FK]; x.oldf = 1; });
+  const data = d.d && !d.del ? await unpack(d.d.toUint8Array()) : null;
+  if (!data?.account) return false;
+  if (!s.idx[FK]) return applyFriends(FK, d, data, L, I, true);
+  if (L?.data.account.id === data.account.id) Friends.mergeState(data);
+  return false;
+}
+async function applyFriends(key, d, data, L, I, old = false) {
+  const s = A.sync();
+  if (A.info().locked) A.setInfo({ locked: null });
+  const settle = (v) => A.updateSync((x) => { const now = old ? '' : v; x.idx[key] = { h: now, m: d.m }; if (now) { delete x.dirty[key]; delete x.gone[key]; } });
   const h = data.account ? KINDS.f.hash(data) : 'leer';
   if (!L) {
     if (s.dirty[key] > d.m) { settle(''); return false; } // hier gerade gelöscht
@@ -369,18 +441,24 @@ async function takeFriends(data) {
 export const chooseFriends = guarded(async (which) => {
   await mine();
   await running?.catch(() => {});
-  const key = A.keyOf('f', 'me');
-  const snap = await step(F.getDocFromServer(item(key)));
+  const key = FK;
+  let snap = await step(F.getDocFromServer(item(key)));
+  const old = !snap.exists();
+  if (old) snap = await step(F.getDocFromServer(item(OLD_FK)));
   const d = snap.data();
+  if (!d?.d) throw new Error('error');
+  const raw = await unpack(d.d.toUint8Array());
+  const data = old ? raw : await openBox(raw);
+  if (!data) throw new Error('confirm');
   if (which === 'account') {
     Friends.archive();
     A.setInfo({ hold: false });
-    const data = await unpack(d.d.toUint8Array());
     await takeFriends(data);
-    A.updateSync((s) => { s.idx[key] = { h: KINDS.f.hash(data), m: d.m }; delete s.dirty[key]; });
+    A.updateSync((s) => { s.idx[key] = { h: old ? '' : KINDS.f.hash(data), m: d.m }; delete s.dirty[key]; });
   } else {
     // Die Liste aus dem Konto geht nicht verloren, sie liegt daneben
-    await commit([['set', item(A.keyOf('o', String(d.m))), { d: d.d, m: d.m, at: F.serverTimestamp(), del: false }]]);
+    const copy = old && A.info().fk && data.account ? F.Bytes.fromUint8Array(await pack(await closeBox(data))) : d.d;
+    await commit([['set', item(A.keyOf('o', String(d.m))), { d: copy, m: d.m, at: F.serverTimestamp(), del: false }]]);
     A.setInfo({ hold: false });
     A.updateSync((s) => { s.idx[key] = { h: '', m: d.m }; });
     Friends.start().catch(() => {});
@@ -404,10 +482,10 @@ async function push() {
   const hold = A.info().hold;
   const work = [];
   for (const [key, x] of local) {
-    if (x.kind === 'f' && hold) continue;
+    if (x.kind === 'f' && (hold || !A.info().fk)) continue;
     const I = s.idx[key];
     const blob = x.photo && (s.photo[x.photo] || !I || I.del || I.iv === undefined) ? await DB.getPhoto(x.photo) : null;
-    if (I && !I.del && I.h === x.h && !blob) {
+    if (I && !I.del && I.h === x.h && !blob && !(x.kind === 'f' && s.oldf)) {
       if (s.dirty[key]) A.updateSync((y) => { if (y.dirty[key] === s.dirty[key]) delete y.dirty[key]; });
       continue;
     }
@@ -446,12 +524,19 @@ async function push() {
     forget({ del: 1, m, t: keeps ? 1 : 0, ph: A.sync().ph?.[key] || [] });
   }
   // Freunde auf diesem Gerät gelöscht
-  const fk = A.keyOf('f', 'me');
-  const fi = A.sync().idx[fk];
-  if (!hold && !local.has(fk) && fi && fi.h !== 'leer' && A.sync().dirty[fk]) {
+  const fk = FK;
+  const fi = A.sync().idx[fk] || (A.sync().oldf ? { m: 0 } : null);
+  if (!hold && !local.has(fk) && fi && fi.h !== 'leer' && A.sync().dirty[fk] && !A.info().locked) {
     const m = Math.max(Date.now(), fi.m + 1);
-    await commit([['set', item(fk), { d: F.Bytes.fromUint8Array(await pack({ name: Friends.load().name, account: null })), m, at: F.serverTimestamp(), del: false }]]);
-    A.updateSync((x) => { x.idx[fk] = { h: 'leer', m }; delete x.dirty[fk]; });
+    await commit([['set', item(fk), { d: F.Bytes.fromUint8Array(await pack({ account: null })), m, at: F.serverTimestamp(), del: false }], ['delete', item(OLD_FK)]]);
+    A.updateSync((x) => { x.idx[fk] = { h: 'leer', m }; delete x.dirty[fk]; delete x.oldf; });
+  }
+  // Früher abgelöste Listen nachträglich verschließen
+  for (const key of A.info().fk ? Object.keys(A.sync().oplain || {}) : []) {
+    const d = (await step(F.getDocFromServer(item(key)))).data();
+    const list = d?.d && await unpack(d.d.toUint8Array());
+    if (list?.account) await commit([['set', item(key), { d: F.Bytes.fromUint8Array(await pack(await closeBox(list))), m: d.m, at: F.serverTimestamp(), del: false }]]);
+    A.updateSync((x) => { delete x.oplain[key]; });
   }
 }
 
@@ -471,7 +556,15 @@ async function save(list) {
         iv = Math.max(stamp || now, iv + 1);
       } catch (ex) { console.warn('Bild nicht gesichert', ex?.message); }
     }
-    const d = await pack(x.data);
+    const d = await pack(x.kind === 'f' ? await closeBox(x.data) : x.data);
+    if (x.kind === 'f') {
+      const { locked } = A.info();
+      const before = locked && (await step(F.getDocFromServer(item(FK)))).data();
+      if (before?.d) ops.push(['set', item(A.keyOf('o', String(before.m))), { d: before.d, m: before.m, at: F.serverTimestamp(), del: false }]);
+      if (s.oldf) ops.push(['delete', item(OLD_FK)]);
+      after.push((y) => { delete y.oldf; });
+      if (locked) after.push(() => A.setInfo({ locked: null }));
+    }
     if (d.length > MAX_DOC) throw new Error('too_big');
     ops.push(['set', item(key), { d: F.Bytes.fromUint8Array(d), m, at: F.serverTimestamp(), del: false, ...(x.kind === 'r' ? { iv } : {}) }]);
     after.push((y) => {

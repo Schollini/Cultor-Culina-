@@ -16,12 +16,17 @@ const regeln = run([path.join(tools, 'rules-test.mjs')]);
 
 console.log('\n--- Anmeldung, Cloud-Sicherung, Freunde');
 // Der Test beginnt mit der alten App (0.17.0, ohne Konto) und aktualisiert sie
-const alt = fs.mkdtempSync(path.join(os.tmpdir(), 'culina-alt-'));
-execFileSync('git', ['archive', '-o', path.join(alt, 'alt.tar'), '6cdf725'], { cwd: root });
-execFileSync('tar', ['-xf', 'alt.tar'], { cwd: alt });
+const hole = (stand) => {
+  const ordner = fs.mkdtempSync(path.join(os.tmpdir(), 'culina-alt-'));
+  execFileSync('git', ['archive', '-o', path.join(ordner, 'alt.tar'), stand], { cwd: root });
+  execFileSync('tar', ['-xf', 'alt.tar'], { cwd: ordner });
+  return ordner;
+};
+const alt = hole('6cdf725');
+const offen = hole('03efaf9'); // 0.19.7: letzte Version mit unverschlüsselter Freundesliste im Konto
 const server = spawn(process.execPath, [path.join(tools, 'test-server.mjs'), root], { stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((ok, no) => { server.stdout.once('data', ok); server.once('exit', no); });
 let konto = 1;
-try { konto = run([path.join(tools, 'account-test.mjs'), mods, alt]); } finally { server.kill(); fs.rmSync(alt, { recursive: true, force: true }); }
+try { konto = run([path.join(tools, 'account-test.mjs'), mods, alt, offen]); } finally { server.kill(); for (const o of [alt, offen]) fs.rmSync(o, { recursive: true, force: true }); }
 
 process.exit(regeln || konto ? 1 : 0);

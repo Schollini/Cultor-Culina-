@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [, , mods, oldDir] = process.argv;
+const [, , mods, oldDir, openDir] = process.argv;
 const { chromium } = createRequire(path.join(path.resolve(mods), 'x.js'))('playwright-core');
 const URL0 = 'http://127.0.0.1:8771/';
 const AUTH = 'http://127.0.0.1:9099';
@@ -29,7 +29,7 @@ async function phone(name, { old = false } = {}) {
     const types = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', webmanifest: 'application/json', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2' };
     await ctx.route(`${URL0}**`, (route) => {
       let f = new URL(route.request().url()).pathname; if (f.endsWith('/')) f += 'index.html';
-      let b = fs.readFileSync(path.join(oldDir, f));
+      let b = fs.readFileSync(path.join(old === true ? oldDir : old, f));
       if (f === '/js/firebase-config.js') b = "export const FIREBASE = { apiKey: 'demo', projectId: 'demo-culina', authDomain: 'demo', appId: 'demo' };";
       if (f === '/js/friends-net.js' || f === '/js/firebase.js') b = b.toString().replace('let emulator = null;', "let emulator = { auth: 'http://127.0.0.1:9099', host: '127.0.0.1', port: 8085 };");
       if (f === '/index.html') b = b.toString().replace("connect-src 'self' https:", "connect-src 'self' http://127.0.0.1:* https:");
@@ -251,6 +251,61 @@ await syncNow(a);
 ok('anderes Handy: neu anmelden, Rezepte noch da', (await info(a)).problem === 'login' && (await recipes(a)).length === 6, JSON.stringify(await info(a)));
 const ghost = await call(a, 'friends', 'createInvite');
 ok('und kein neues Freunde-Konto aus Versehen', ghost.e === 'login' && !(await docs('accounts')).some((x) => x.fields?.uid?.stringValue === ia.uid), JSON.stringify(ghost));
+
+// ---------- 10. Freundesliste in der Sicherung ist mit dem Passwort verschlossen
+const { gunzipSync } = await import('node:zlib');
+const klar = (d) => { const b2 = Buffer.from(d.fields.d.bytesValue, 'base64'); return JSON.parse((b2[0] === 1 ? gunzipSync(b2.subarray(1)) : b2.subarray(1)).toString()); };
+const MAIL2 = 'zwei@beispiel.de';
+const key = (d) => d.name.split('/').pop();
+const h = await phone('H', { old: openDir }); const k = await phone('K'); const old2 = await phone('H2', { old: openDir });
+await seed(h, ['Brot']);
+ok('0.19.7: H und K sind Freunde', await connectFriends(h, 'Hanna', k, 'Kai'));
+await call(h, 'account', 'register', MAIL2, 'erstes-123'); await until(async () => (await info(h))?.lastOk);
+const uid2 = (await info(h)).uid; const box = async () => (await docs(`users/${uid2}/items`));
+ok('0.19.7: Schlüssel lag lesbar in der Sicherung', !!klar((await box()).find((d) => key(d) === 'f_me')).account.priv.d);
+await call(old2, 'account', 'signIn', MAIL2, 'erstes-123'); await until(async () => (await friends(old2)).friends.length);
+const prv = (await friends(h)).account.priv.d;
+await h.upgrade(); await syncNow(h);
+ok('nach dem Update: Freund noch da, Passwort wird erfragt', (await friends(h)).friends[0]?.name === 'Kai' && (await info(h)).ask === true);
+await h.evaluate(() => { location.hash = '#/konto'; }); await h.waitForTimeout(200);
+await form(h, 'acc-seal', { pw: 'falsch-999' }, '#/konto'); ok('falsches Passwort: Meldung', /stimmt nicht/.test(await errText(h)));
+await h.fill('.sheet [name="pw"]', 'erstes-123'); await h.click('.sheet [type="submit"]'); await sheetGone(h);
+await until(async () => (await box()).some((d) => key(d) === 'f_box'));
+const b1 = klar((await box()).find((d) => key(d) === 'f_box'));
+ok('danach verschlossen, lesbare Fassung weg', !!b1.box && !JSON.stringify(b1).includes(prv) && !JSON.stringify(b1).includes('Kai') && !(await box()).some((d) => key(d) === 'f_me'));
+ok('Hinweis ist weg', !(await h.$('[data-act="acc-seal"]')));
+await syncNow(old2); await syncNow(old2);
+ok('altes Handy mit 0.19.7 verliert nichts', (await friends(old2)).friends[0]?.name === 'Kai' && (await recipes(old2)).length === 1);
+await old2.upgrade(); await syncNow(old2); await call(old2, 'account', 'confirmPassword', 'erstes-123');
+ok('altes Handy nach dem Update: Freund da', (await friends(old2)).friends[0]?.name === 'Kai' && !(await info(old2)).ask);
+ok('Passwort selbst wird nirgends gespeichert', !(await h.evaluate(() => JSON.stringify({ ...localStorage }))).includes('erstes-123'));
+const l = await phone('L'); await call(l, 'account', 'signIn', MAIL2, 'erstes-123'); await until(async () => (await info(l))?.lastOk);
+ok('neues Handy: Freund zurück', (await friends(l)).friends[0]?.name === 'Kai' && !(await info(l)).locked);
+await call(l, 'account', 'changePassword', 'erstes-123', 'zweites-456'); await syncNow(l);
+const m2 = await phone('M'); await call(m2, 'account', 'signIn', MAIL2, 'zweites-456'); await until(async () => (await info(m2))?.lastOk);
+ok('Passwort geändert: neues Handy bekommt den Freund', (await friends(m2)).friends[0]?.name === 'Kai');
+// Passwort vergessen: zurückgesetzt, neues Handy meldet sich zuerst an
+await call(k, 'account', 'resetPassword', MAIL2);
+const r2 = (await codes()).findLast((x) => x.requestType === 'PASSWORD_RESET' && x.email === MAIL2);
+await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=demo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ oobCode: r2.oobCode, newPassword: 'drittes-789' }) });
+const o = await phone('O'); await call(o, 'account', 'signIn', MAIL2, 'drittes-789'); await until(async () => (await info(o))?.lastOk);
+ok('Passwort vergessen: Rezepte da, Freunde noch verschlossen', (await recipes(o)).length === 1 && !(await friends(o)).friends.length && !!(await info(o)).locked, JSON.stringify(await info(o)));
+await o.evaluate(() => { location.hash = '#/freunde'; }); await o.waitForTimeout(200);
+ok('Hinweis auf der Freunde-Seite', /alten Passwort/.test(await o.textContent('main')));
+await call(m2, 'account', 'signIn', MAIL2, 'drittes-789'); await until(async () => (await info(m2))?.lastOk); await syncNow(m2); await syncNow(o);
+ok('altes Handy meldet sich an: Freunde kommen auf das neue', await until(async () => (await friends(o)).friends[0]?.name === 'Kai') && !(await info(o)).locked);
+// Noch einmal vergessen, diesmal ohne altes Handy: neue Freunde, die alte Liste bleibt verschlossen daneben
+await call(k, 'account', 'resetPassword', MAIL2);
+const r3 = (await codes()).findLast((x) => x.requestType === 'PASSWORD_RESET' && x.email === MAIL2);
+await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=demo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ oobCode: r3.oobCode, newPassword: 'viertes-000' }) });
+const q2 = await phone('Q'); await call(q2, 'account', 'signIn', MAIL2, 'viertes-000'); await until(async () => (await info(q2))?.lastOk);
+const z = await phone('Z');
+ok('ohne altes Handy: neue Freundschaft möglich', await connectFriends(q2, 'Hanna', z, 'Zoe'));
+await syncNow(q2); const end = await box();
+ok('neue Liste gesichert, alte verschlossen aufgehoben', !(await info(q2)).locked && end.filter((d) => key(d).startsWith('o_')).every((d) => klar(d).box) && end.some((d) => key(d).startsWith('o_')) && klar(end.find((d) => key(d) === 'f_box')).acc === (await friends(q2)).account.id);
+ok('nirgends ein lesbarer Schlüssel', end.filter((d) => /^[fo]_/.test(key(d))).every((d) => !JSON.stringify(klar(d)).includes('"priv"')));
+const d2 = await call(q2, 'account', 'deleteAccount', 'viertes-000');
+ok('Konto löschen geht', !d2.e && !(await box()).length, d2.e);
 
 await browser.close();
 console.log(`${n} Prüfungen, ${bad} Fehler`);

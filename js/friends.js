@@ -28,7 +28,7 @@ export function load() {
 export function save(state, { quiet = false } = {}) {
   const before = quiet ? '' : JSON.stringify(exportState());
   localStorage.setItem(STORE, JSON.stringify(state));
-  if (!quiet && JSON.stringify(exportState()) !== before) touch('f', 'me');
+  if (!quiet && JSON.stringify(exportState()) !== before) touch('f', 'box');
 }
 export function update(fn) { const s = load(); const out = fn(s); save(s); return out; }
 
@@ -132,3 +132,4 @@ export const fetchPackage = action('fetchPackage'); // (id) → Tauschpaket wie 
 export const discard = action('discard'); // (id)
 export const takeBack = action('takeBack'); // Konto auf dieses Gerät holen
 export const deleteAll = action('deleteAll');
+export const wipeAccount = action('wipeAccount'); // (id) verschlossenes Freunde-Konto beim Löschen mit entfernen

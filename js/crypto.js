@@ -86,6 +86,13 @@ export async function pairKey(priv, theirPub) {
 // Nur für das eigene Konto lesbar
 export const selfKey = (priv) => aesFrom(unb64(priv.d), 'culina-eigen-v1');
 
+// Schlüssel aus dem Konto-Passwort, absichtlich langsam errechnet. Er bleibt auf dem Gerät, das Passwort nicht.
+export async function passwordKey(password, uid) {
+  const base = await crypto.subtle.importKey('raw', te.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return b64(new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: te.encode(`culina-konto-v1|${uid}`), iterations: 600000 }, base, 256)));
+}
+export const boxKey = (raw) => aesFrom(unb64(raw), 'culina-konto-freunde-v1');
+
 // ---------- Einladungscode: 8 Zeichen ohne verwechselbare (0/O, 1/I/L)
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export function newCode() {

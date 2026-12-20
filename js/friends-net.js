@@ -449,6 +449,17 @@ export async function discard(id) {
   update((s) => { s.inbox = s.inbox.filter((x) => x.id !== id); });
 }
 
+// Alles zu einem Freunde-Konto vom Server nehmen. Geht nur für das eigene (firestore.rules)
+export async function wipeAccount(id) {
+  ({ F, auth, fs } = await firebase());
+  const all = (name) => step(F.getDocs(F.collection(fs, 'accounts', id, name)));
+  for (const d of (await all('inbox')).docs) await dropPack(id, d.id, d.data().parts);
+  for (const name of ['requests', 'friends', 'blocked', 'claims']) {
+    for (const d of (await all(name)).docs) await commit(['delete', d.ref]);
+  }
+  await commit(['delete', accRef(id)]);
+}
+
 // ---------- Alles löschen: Freunde, Pakete, Einladungen, Konto und die Gast-Anmeldung
 export async function deleteAll() {
   await connect();
@@ -458,12 +469,7 @@ export async function deleteAll() {
   for (const p of [...s.sent.filter((x) => x.status === 'waiting'), ...s.uploads]) await removeSent(p).catch(() => {});
   for (const i of s.invites) await commit(['delete', ref('invites', i.id)]).catch(() => {});
   for (const f of s.friends.filter((x) => x.pending)) await commit(['delete', accRef(f.id, 'requests', acc.id)]).catch(() => {});
-  const all = (name) => step(F.getDocs(F.collection(fs, 'accounts', acc.id, name)));
-  for (const d of (await all('inbox')).docs) await dropPack(acc.id, d.id, d.data().parts);
-  for (const name of ['requests', 'friends', 'blocked', 'claims']) {
-    for (const d of (await all(name)).docs) await commit(['delete', d.ref]);
-  }
-  await commit(['delete', accRef(acc.id)]);
+  await wipeAccount(acc.id);
   update((x) => { for (const k of Object.keys(x)) x[k] = Array.isArray(x[k]) ? [] : k === 'name' ? '' : null; });
   if (!auth.currentUser.isAnonymous) { emit(); return; } // die Anmeldung selbst löscht nur „Konto löschen“
   // Google verlangt fürs Löschen eine frische Anmeldung. Klappt es nicht, bleibt nur eine leere Nummer ohne Daten.

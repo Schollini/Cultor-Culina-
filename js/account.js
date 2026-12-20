@@ -3,7 +3,7 @@
 //
 // culina.account  Wer ist angemeldet, wann war die letzte Sicherung
 // culina.sync     Merkzettel je Eintrag (idx), geänderte (dirty), gelöschte (gone) und neue Bilder (photo)
-// Schlüssel eines Eintrags: r_ Rezept, b_ Kochbuch, s_ Einkauf, f_me Freunde. Gelöscht wird auf dem Server nur,
+// Schlüssel eines Eintrags: r_ Rezept, b_ Kochbuch, s_ Einkauf, f_box Freunde (verschlüsselt). Gelöscht wird auf dem Server nur,
 // was hier ausdrücklich gelöscht wurde. Fehlt etwas aus einem anderen Grund, wird es wiederhergestellt.
 
 const ACCOUNT = 'culina.account';
@@ -11,9 +11,12 @@ const SYNC = 'culina.sync';
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const write = (k, v) => { try { if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); return true; } catch { return false; } };
 
-// { uid, email, lastOk, problem, hold }
+// { uid, email, lastOk, problem, hold, fk, ask, locked }
+// fk: Schlüssel aus dem Passwort für die Freundesliste · ask: dafür fehlt hier noch das Passwort
+// locked: Die Liste im Konto ist noch mit einem alten Passwort verschlossen { m, acc }
 export const info = () => read(ACCOUNT);
 export const signedIn = () => !!info()?.uid;
+export const needsPassword = () => { const a = info(); return !!a?.uid && !a.fk && !!a.ask && a.problem !== 'login'; };
 export function setInfo(patch) {
   const next = patch && { ...info(), ...patch };
   write(ACCOUNT, next);
@@ -94,6 +97,7 @@ export const register = action('register'); // (E-Mail, Passwort)
 export const signIn = action('signIn'); // (E-Mail, Passwort)
 export const resetPassword = action('resetPassword'); // (E-Mail)
 export const changePassword = action('changePassword'); // (alt, neu)
+export const confirmPassword = action('confirmPassword'); // (Passwort)
 export const signOut = action('signOut'); // (true = Rezepte vom Gerät entfernen)
 export const deleteAccount = action('deleteAccount'); // (Passwort)
 export const chooseFriends = action('chooseFriends'); // ('account' | 'phone')
