@@ -2921,13 +2921,16 @@ function openLinkSheet() {
   openSheet(`<h2 class="sheet-title">${esc(t('link_sheet_title'))}</h2>
     <p class="sheet-sub">${esc(t('link_sheet_sub'))}</p>
     <label class="field"><span>${esc(t('link_field'))}</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
+    <button class="link-btn sm" type="button" data-link-paste style="margin:-6px 0 8px">${esc(t('key_paste_btn'))}</button>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
-    navigator.clipboard?.readText?.().then((txt) => {
-      if (/https?:\/\/\S+/.test(txt || '') && !f.u.value) {
-        f.u.value = txt.trim();
-        f.u.blur();
-      }
-    }).catch(() => {});
+    // Kein automatisches Lesen der Zwischenablage: Das Fenster soll sofort ohne "Einsetzen"-Blase aufgehen.
+    f.querySelector('[data-link-paste]').addEventListener('click', async () => {
+      try {
+        const txt = (await navigator.clipboard.readText()) || '';
+        if (txt.trim()) f.u.value = txt.trim();
+        if (AI.extractLinkInput(f.u.value).url) f.u.blur();
+      } catch { f.u.focus(); }
+    });
     f.u.addEventListener('paste', () => {
       setTimeout(() => {
         if (AI.extractLinkInput(f.u.value).url) f.u.blur();
