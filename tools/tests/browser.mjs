@@ -35,11 +35,13 @@ let bad = 0;
 const ok = (name, v, info = '') => { if (!v) bad += 1; console.log(v ? 'ok  ' : 'FAIL', name, v ? '' : info); };
 const browser = await pw.chromium.launch({ channel: 'chrome', headless: true });
 const fehler = [];
-async function handy() {
+async function handy({ rundgang = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', locale: 'de-DE', acceptDownloads: true });
   // Teilen-Dialog des Systems abschalten, damit die Sicherung als Datei heruntergeladen wird
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'canShare', { value: undefined }); });
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  // Einführungs-Rundgang gilt als gesehen, außer der Test prüft ihn
+  if (!rundgang) await ctx.addInitScript(() => { try { localStorage.setItem('culina.tour', '1'); } catch { /* egal */ } });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => fehler.push(e.message));
   p.on('dialog', (d) => d.accept());

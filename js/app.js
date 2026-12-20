@@ -4089,7 +4089,7 @@ importInput.addEventListener('change', async () => {
 });
 
 // ---------- Einführungs-Rundgang
-const tourHooks = () => ({ t, icon, openAdd: openAddSheet, closeSheet: () => closeSheet({ immediate: true }) });
+const tourHooks = () => ({ t, icon, hasRecipes: () => recipes.length > 0, openAdd: openAddSheet, closeSheet: () => closeSheet({ immediate: true }) });
 
 // ---------- Start
 applyAppearance(getAppearance());

@@ -3,9 +3,11 @@ const SEEN = 'culina.tour';
 
 // route: Seite, auf der der Schritt spielt. target: Knopf, auf den gezeigt wird (erster Treffer zählt).
 // sheet: das „Hinzufügen“-Fenster soll dabei offen sein.
-const STEPS = [
+// needsRecipes: entfällt bei leerem Kochbuch, weil es den Knopf dann noch nicht gibt.
+const ALL_STEPS = [
   { id: 'welcome', route: '#/' },
   { id: 'book', route: '#/', target: '.tabbar a[data-tab="home"]' },
+  { id: 'add', route: '#/', target: '.fab[data-act="add"]', needsRecipes: true },
   { id: 'link', route: '#/', sheet: true, target: '[data-pick="link"]' },
   { id: 'photo', route: '#/', sheet: true, target: '[data-pick="photo"]' },
   { id: 'tracker', route: '#/tracker', target: '[data-act="fit-goals"]' },
@@ -31,11 +33,12 @@ export function stop() {
   try { fn?.(); } catch { /* egal */ }
 }
 
-// hooks: { t, icon, openAdd(), closeSheet() }
+// hooks: { t, icon, hasRecipes(), openAdd(), closeSheet() }
 export function start(hooks) {
   stop();
   markSeen();
   const { t, icon } = hooks;
+  const STEPS = ALL_STEPS.filter((s) => !s.needsRecipes || hooks.hasRecipes());
   let i = 0;
   let sheetOpen = false;
   let token = 0;
@@ -66,7 +69,6 @@ export function start(hooks) {
   }
 
   function place(scroll) {
-    const step = STEPS[i];
     const el = current;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -99,7 +101,6 @@ export function start(hooks) {
     const cr = card.getBoundingClientRect();
     const ax = Math.max(26, Math.min(cr.width - 26, r.left + r.width / 2 - cr.left));
     card.style.setProperty('--ax', `${ax}px`);
-    void step;
   }
 
   async function show(n) {

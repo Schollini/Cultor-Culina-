@@ -20,6 +20,8 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const errors = [];
 async function phone(name, { old = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', locale: 'de-DE' });
+  // Einführungs-Rundgang gilt als gesehen, sonst liegt er über den Knöpfen
+  await ctx.addInitScript(() => { try { localStorage.setItem('culina.tour', '1'); } catch { /* egal */ } });
   const p = await ctx.newPage();
   p.tag = name;
   p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
