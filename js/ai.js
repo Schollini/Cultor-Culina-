@@ -930,6 +930,30 @@ const tikTokSchema = {
 // ein Zitat aus der Zutatenliste darf dagegen keine Anweisung bestätigen.
 const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen|panieren|halbieren|einfrieren|frittieren|anbraten|träufeln|wenden|wälzen|tauchen|drücken|legen|einrühren|abtropfen|zugeben|hinzufügen|köcheln|verteilen|bestreichen|belegen|ausrollen|backen|abkühlen|marinieren|einlegen|abgießen|abschmecken|garnieren|bereitstellen|vorbereiten|auflösen|zerkleinern|raspeln|reiben|pressen|quirlen|aufgießen|ablöschen|reduzieren|aufkochen|einweichen|zerdrücken|stampfen|bestreuen|beträufeln|panier\p{L}*|brat\p{L}*)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|\p{L}+(?:ить|ать|ять|ьте))$/u;
 
+// Steht die Anleitung als nummerierte Liste (1. 2. 3. …) in der Quelle, darf die KI keinen
+// Punkt auslassen. Fehlende Nummern werden wörtlich aus der Quelle ergänzt.
+function numberedSteps(source, verified, clean) {
+  const parts = String(source || '').split(/(?:^|\n)\s*(\d{1,2})[.)]\s+/);
+  const items = [];
+  for (let i = 1; i < parts.length; i += 2) {
+    if (Number(parts[i]) !== items.length + 1) return verified;
+    items.push(parts[i + 1].replace(/\s+/g, ' ').trim());
+  }
+  if (items.length < 2) return verified;
+  const used = new Set();
+  const result = [];
+  for (const item of items) {
+    const text = clean(item);
+    const hits = verified.filter(step => {
+      const quote = clean(step.quote || step.text);
+      return quote.length >= 8 && (text.includes(quote) || quote.includes(text.slice(0, 40)));
+    });
+    if (hits.length) { hits.forEach(step => { if (!used.has(step)) { used.add(step); result.push(step); } }); continue; }
+    if (item.length >= 8) result.push({ text: item, quote: item, minutes: 0 });
+  }
+  return result.length >= verified.length ? result : verified;
+}
+
 function tikTokText(text, signal, instructions = text) {
   const clean = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
   const evidence = clean(instructions);
@@ -957,8 +981,9 @@ function tikTokText(text, signal, instructions = text) {
       return quote === instruction && (quote.match(/\p{L}{3,}/gu) || []).some(word =>
         !ingredientWords.has(word) && !/^(?:zutaten|zubereitung|und|oder|mit|für|gramm|liter|stück|prise|ingredients|and|with)$/.test(word));
     });
-    const recipe = normRecipe({ ...data, steps: verified });
-    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || verified.length !== raw.length)) recipe.incomplete = true;
+    const finalSteps = numberedSteps(instructions, verified, clean);
+    const recipe = normRecipe({ ...data, steps: finalSteps });
+    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || finalSteps.length < raw.length)) recipe.incomplete = true;
     return recipe;
   };
   return structured([{ text: [

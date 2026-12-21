@@ -45,3 +45,37 @@ test('Alle sechs Schritte der Käsestangen bleiben erhalten, kein „unvollstän
   assert.equal(recipe.steps.length, 6);
   assert.notEqual(recipe.incomplete, true);
 });
+
+test('Lässt die KI nummerierte Schritte aus, werden sie wörtlich aus der Quelle ergänzt', async () => {
+  fakeStorage(); setKey('offline');
+  const short = { ...answer, steps: [0, 3, 4, 5].map(i => answer.steps[i]) };
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
+    if (url.hostname === 'generativelanguage.googleapis.com')
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(JSON.parse(init.body).tools ? { isRecipe: false } : short) }] } }] });
+    return new Response(null, { status: 400 });
+  };
+  const meta = await fetchTikTokMeta(link);
+  const { recipe } = await recipeFromLink(link, { meta });
+  assert.equal(recipe.steps.length, 6);
+  assert.match(recipe.steps[1].text, /Mehl wenden/);
+  assert.match(recipe.steps[2].text, /einfrieren/);
+  assert.notEqual(recipe.incomplete, true);
+});
+
+test('Zitat der KI nicht wörtlich (Schritt 2 und 3): Schritte kommen aus der Quelle, kein Hinweis', async () => {
+  fakeStorage(); setKey('offline');
+  const loose = { ...answer, steps: answer.steps.map((s, i) => i === 1 || i === 2 ? { ...s, quote: 'Wende jeden Stick in Mehl, Ei und Panko.' } : s) };
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
+    if (url.hostname === 'generativelanguage.googleapis.com')
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(JSON.parse(init.body).tools ? { isRecipe: false } : loose) }] } }] });
+    return new Response(null, { status: 400 });
+  };
+  const meta = await fetchTikTokMeta(link);
+  const { recipe } = await recipeFromLink(link, { meta });
+  assert.equal(recipe.steps.length, 6);
+  assert.notEqual(recipe.incomplete, true);
+});
