@@ -98,11 +98,13 @@ try {
   // Ein Rezept, das nur aus Zeitschritt besteht: Ablauf prüfen
   await p.evaluate(async () => {
     const DB = await import('/js/db.js');
-    await DB.putRecipe({ id: 'kurz', title: 'Kurz', servings: 1, ingredients: [], steps: [{ text: 'Warten', minutes: 1 }], tags: [], categories: [], source: { kind: 'text', url: '', pageIds: [] }, createdAt: new Date().toISOString() });
+    await DB.putRecipe({ id: 'kurz', title: 'Kurz', servings: 1, ingredients: [], steps: [{ text: 'Rühren', minutes: 5 }, { text: '1 Minute warten.', minutes: 0 }], tags: [], categories: [], source: { kind: 'text', url: '', pageIds: [] }, createdAt: new Date().toISOString() });
   });
   await p.reload(); await p.waitForTimeout(600);
   await p.evaluate(() => { location.hash = '#/kochen/kurz'; });
   await p.waitForSelector('.cook-screen');
+  ok('Schritt ohne Zeit im Text hat keinen Timer (auch wenn die KI 5 Minuten schätzte)', await p.locator('[data-cook-timer]').count() === 0);
+  await p.click('[data-act="cook-next"]');
   await p.clock.install();
   await p.click('[data-act="cook-timer"]');
   await p.clock.runFor(61000);

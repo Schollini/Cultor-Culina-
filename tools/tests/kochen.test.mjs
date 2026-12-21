@@ -8,14 +8,21 @@ test('Zeiten werden gelesen', () => {
     ['Bake 25 minutes', 25], ['Варить 10 минут', 10], ['3 Eier trennen', 0], ['2 Handvoll Nüsse', 0], ['bei 200 °C', 0], ['', 0]];
   for (const [text, min] of faelle) assert.equal(parseMinutes(text), min, text);
 });
-test('gespeicherte Zeit des Schritts gilt zuerst', () => {
-  assert.equal(stepMinutes({ text: '10 Minuten', minutes: 12 }), 12);
-  assert.equal(stepMinutes({ text: '10 Minuten', minutes: 0 }), 10);
+test('Timer nur bei Zeitangabe im Text, geschätzte Zeit der KI zählt nicht', () => {
+  assert.equal(stepMinutes({ text: '10 Minuten braten', minutes: 12 }), 10);
+  assert.equal(stepMinutes({ text: 'Mit Mozzarella bestreuen.', minutes: 5 }), 0);
+  assert.equal(stepMinutes({ text: 'Bei 200 °C backen.', minutes: 25 }), 0);
+  assert.equal(stepMinutes({ text: 'Etwa 125 g der Füllung verstreichen.', minutes: 5 }), 0);
 });
 test('Zutaten im Schritt', () => {
   const z = [{ name: 'Zwiebel' }, { name: 'Eier' }, { name: 'Mehl' }, { name: 'Öl' }];
   assert.deepEqual(ingredientsInStep('Zwiebeln und Eier verrühren', z), [0, 1]);
   assert.deepEqual(ingredientsInStep('Backen', z), []);
+  // „und“ im Zutatennamen darf nicht auf jeden Satz mit „und“ passen
+  assert.deepEqual(ingredientsInStep('Mit Mozzarella bestreuen und die Tortillas stapeln.', [{ name: 'Salz und Pfeffer' }, { name: 'Mozzarella' }]), [1]);
+  // gleiche Zutat in mehreren Gruppen nur einmal
+  const m = [{ name: 'Knoblauch', group: 'Füllung' }, { name: 'Petersilie' }, { name: 'Knoblauch', group: 'Soße' }, { name: 'Petersilie', group: 'Soße' }];
+  assert.deepEqual(ingredientsInStep('Knoblauch und Petersilie vermengen', m), [0, 1]);
 });
 test('Uhr', () => {
   assert.equal(clock(125), '02:05');

@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.12';
+export const APP_VERSION = '0.19.13';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1666,7 +1666,7 @@ function viewCook(id) {
     <div class="cook-dots" aria-hidden="true">${steps.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>
     <div class="cook-body">
       <p class="cook-text">${esc(text)}</p>
-      ${used.length ? `<ul class="cook-ingr">${used.map((n) => { const ing = r.ingredients[n]; return `<li><b>${esc([fmtAmount(amountFor(r, ing, want)), ing.unit].filter(Boolean).join(' '))}</b> ${esc(ing.name)}</li>`; }).join('')}</ul>` : ''}
+      ${used.length ? `<ul class="cook-ingr">${used.map((n) => { const ing = r.ingredients[n]; return `<li>${cookAmount(r, ing, want)}${esc(ing.name)}</li>`; }).join('')}</ul>` : ''}
     </div>
     ${tm ? `<div class="cook-timer${tm.done ? ' is-done' : ''}" data-cook-timer>
       <span class="cook-clock" data-cook-time>${esc(tm.done ? t('cook_timer_done') : Kochen.clock(left))}</span>
@@ -1680,6 +1680,14 @@ function viewCook(id) {
       <button type="button" class="btn primary" data-act="cook-next">${esc(last ? t('cook_done') : t('cook_next'))}</button>
     </div>
   </div>`;
+}
+// Menge für den Kochmodus: ohne Zahl keine Einheit wie „g“ oder „ml“ allein, nur Mengenwörter („Prise“, „Bund“) bleiben
+function cookAmount(r, ing, want) {
+  const a = fmtAmount(amountFor(r, ing, want));
+  const unit = String(ing.unit || '').trim();
+  if (!a && /^(g|kg|ml|l|cl|dl|mg|el|tl|stück|stk|st\.?)$/i.test(unit)) return '';
+  const txt = [a, unit].filter(Boolean).join(' ');
+  return txt ? `<b>${esc(txt)}</b> ` : '';
 }
 function cookGo(d) {
   const r = byId(cook.id);
@@ -3410,7 +3418,7 @@ document.addEventListener('click', async (e) => {
     case 'cook-timer': {
       const key = `${cook.id}:${cook.i}`;
       const st = byId(cook.id)?.steps?.[cook.i];
-      const tm = cookTimers.get(key) || { total: (Kochen.stepMinutes(st) || 1) * 60, end: 0, left: 0, done: false };
+      const tm = cookTimers.get(key) || { total: (Kochen.stepMinutes(st, st && stepText(st, columnOf(byId(cook.id), portions.get(cook.id) || byId(cook.id).servings || 0))) || 1) * 60, end: 0, left: 0, done: false };
       if (!cookTimers.has(key)) tm.left = tm.total;
       try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* ohne Ton */ }
       if (tm.done) { tm.done = false; tm.left = tm.total; tm.end = Date.now() + tm.left * 1000; }

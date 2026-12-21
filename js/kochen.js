@@ -21,23 +21,26 @@ export function parseMinutes(text) {
   return min >= 1 && min <= 24 * 60 ? min : 0;
 }
 
-// Minuten eines Schritts: gespeicherter Wert, sonst aus dem Text gelesen
-export const stepMinutes = (step, text = step?.text) => {
-  const m = Math.round(Number(step?.minutes)) || 0;
-  return m > 0 ? m : parseMinutes(text);
-};
+// Minuten eines Schritts: nur wenn im Text wirklich eine Zeit steht („45 Minuten“).
+// Geschätzte Zeiten der KI ohne Zeitangabe im Text zählen nicht, sonst erscheint ein Timer, wo keiner hingehört.
+export const stepMinutes = (step, text = step?.text) => parseMinutes(text);
 
 const plain = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N} ]/gu, ' ');
+const STOP = new Set(['und', 'oder', 'mit', 'ohne', 'frisch', 'frische', 'frischer', 'frisches', 'gehackt', 'gehackte', 'gemahlen', 'gemahlene', 'etwas', 'nach', 'geschmack', 'groß', 'gross', 'große', 'grosse', 'kleine', 'kleiner', 'rote', 'roter', 'rotes', 'gelbe', 'grüne', 'gruene', 'weiße', 'weisse', 'schwarz', 'schwarze', 'schwarzer', 'and', 'with', 'fresh', 'the']);
 
-// Welche Zutaten kommen in diesem Schritt vor? Gibt die Nummern in der Zutatenliste zurück.
+// Welche Zutaten kommen in diesem Schritt vor? Gibt die Nummern in der Zutatenliste zurück,
+// jede Zutat nur einmal (steht sie in mehreren Gruppen, zählt die erste).
 export function ingredientsInStep(text, ingredients) {
   const t = ` ${plain(text)} `;
   const out = [];
+  const seen = new Set();
   (ingredients || []).forEach((i, n) => {
-    const words = plain(i.name).split(/\s+/).filter((w) => w.length >= 3);
+    const key = plain(i.name).trim();
+    if (!key || seen.has(key)) return;
+    const words = key.split(/\s+/).filter((w) => w.length >= 4 && !STOP.has(w));
     if (!words.length) return;
-    // Wortanfang genügt („Eier“ trifft „Eiern“, „Zwiebel“ trifft „Zwiebeln“)
-    if (words.some((w) => t.includes(` ${w.slice(0, Math.max(3, w.length - 2))}`))) out.push(n);
+    // Wortanfang genügt („Zwiebeln“ im Text trifft „Zwiebel“, „Eiern“ trifft „Eier“)
+    if (words.some((w) => t.includes(` ${w.length >= 6 ? w.slice(0, w.length - 2) : w}`))) { out.push(n); seen.add(key); }
   });
   return out;
 }
