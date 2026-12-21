@@ -928,30 +928,50 @@ const tikTokSchema = {
 
 // Kurze Anweisungen wie „Backen.“ sind gültig. Ein Gerichtname allein oder
 // ein Zitat aus der Zutatenliste darf dagegen keine Anweisung bestätigen.
-const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen|panieren|halbieren|einfrieren|frittieren|anbraten|träufeln|wenden|wälzen|tauchen|drücken|legen|einrühren|abtropfen|zugeben|hinzufügen|köcheln|verteilen|bestreichen|belegen|ausrollen|backen|abkühlen|marinieren|einlegen|abgießen|abschmecken|garnieren|bereitstellen|vorbereiten|auflösen|zerkleinern|raspeln|reiben|pressen|quirlen|aufgießen|ablöschen|reduzieren|aufkochen|einweichen|zerdrücken|stampfen|bestreuen|beträufeln|panier\p{L}*|brat\p{L}*)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|\p{L}+(?:ить|ать|ять|ьте))$/u;
+const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen|panieren|halbieren|einfrieren|frittieren|anbraten|träufeln|wenden|wälzen|tauchen|drücken|legen|einrühren|abtropfen|zugeben|hinzufügen|köcheln|verteilen|bestreichen|belegen|ausrollen|backen|abkühlen|marinieren|einlegen|abgießen|abschmecken|garnieren|bereitstellen|vorbereiten|auflösen|zerkleinern|raspeln|reiben|pressen|quirlen|aufgießen|ablöschen|reduzieren|aufkochen|einweichen|zerdrücken|stampfen|bestreuen|beträufeln|panier\p{L}*|brat\p{L}*)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|coat|dip|press|place|freeze|drain|melt|drizzle|set|divide|slice|dice|mince|toss|spread|brush|grill|steam|marinate|combine|transfer|remove|reduce|sprinkle|top|layer|roll|shape|form|rest|cool|refrigerate|preheat|beat|crack|squeeze|grate|rinse|wash|soak|stuff|wrap|flip|turn|brown|sauté|saute|toast|garnish|spoon|scoop|knead|\p{L}+(?:ить|ать|ять|ьте))$/u;
 
-// Steht die Anleitung als nummerierte Liste (1. 2. 3. …) in der Quelle, darf die KI keinen
-// Punkt auslassen. Fehlende Nummern werden wörtlich aus der Quelle ergänzt.
-function numberedSteps(source, verified, clean) {
-  const parts = String(source || '').split(/(?:^|\n)\s*(\d{1,2})[.)]\s+/);
-  const items = [];
-  for (let i = 1; i < parts.length; i += 2) {
-    if (Number(parts[i]) !== items.length + 1) return verified;
-    items.push(parts[i + 1].replace(/\s+/g, ' ').trim());
+// Steht die Anleitung als nummerierte Liste (1. 2. 3. …, auch in einer Zeile) in der Quelle,
+// darf kein Punkt fehlen. Ein Schritt der KI, dessen Zitat zu einem Listenpunkt passt, bleibt
+// erhalten. Fehlt ein Punkt, kommt er wörtlich aus der Quelle (nur ohne Übersetzung),
+// sonst gilt das Rezept als unvollständig.
+function numberedItems(source) {
+  const text = String(source || '');
+  const marks = [];
+  let from = 0;
+  for (let n = 1; n <= 40; n += 1) {
+    const m = new RegExp(`(?:^|\\s)${n}[.)]\\s+(?=\\S)`).exec(text.slice(from));
+    if (!m) break;
+    marks.push({ start: from + m.index, end: from + m.index + m[0].length });
+    from = from + m.index + m[0].length;
   }
-  if (items.length < 2) return verified;
-  const used = new Set();
+  if (marks.length < 2) return [];
+  return marks.map((mark, i) => {
+    let item = text.slice(mark.end, i + 1 < marks.length ? marks[i + 1].start : text.length);
+    if (i + 1 === marks.length) item = item.split(/\s#\w/)[0];
+    return item.replace(/\s+/g, ' ').trim();
+  });
+}
+
+function numberedSteps(source, raw, verified, clean, translated) {
+  const items = numberedItems(source);
+  if (!items.length) return { steps: verified, missing: 0 };
   const result = [];
+  const used = new Set();
+  let missing = 0;
   for (const item of items) {
     const text = clean(item);
-    const hits = verified.filter(step => {
-      const quote = clean(step.quote || step.text);
-      return quote.length >= 8 && (text.includes(quote) || quote.includes(text.slice(0, 40)));
+    const hits = raw.filter(step => {
+      const quote = clean(step?.quote || '');
+      return quote.length >= 12 && !used.has(step) && (text.includes(quote) || quote.includes(text.slice(0, 40)));
     });
-    if (hits.length) { hits.forEach(step => { if (!used.has(step)) { used.add(step); result.push(step); } }); continue; }
-    if (item.length >= 8) result.push({ text: item, quote: item, minutes: 0 });
+    if (hits.length) { hits.forEach(step => { used.add(step); result.push(step); }); continue; }
+    if (item.length < 8) continue;
+    if (translated) missing += 1;
+    else result.push({ text: item, quote: item, minutes: 0 });
   }
-  return result.length >= verified.length ? result : verified;
+  // Schritte ohne Listenpunkt, die die Prüfung schon bestanden haben, bleiben am Ende.
+  verified.filter(step => !used.has(step) && !result.includes(step)).forEach(step => result.push(step));
+  return result.length >= verified.length ? { steps: result, missing } : { steps: verified, missing };
 }
 
 function tikTokText(text, signal, instructions = text) {
@@ -981,9 +1001,9 @@ function tikTokText(text, signal, instructions = text) {
       return quote === instruction && (quote.match(/\p{L}{3,}/gu) || []).some(word =>
         !ingredientWords.has(word) && !/^(?:zutaten|zubereitung|und|oder|mit|für|gramm|liter|stück|prise|ingredients|and|with)$/.test(word));
     });
-    const finalSteps = numberedSteps(instructions, verified, clean);
+    const { steps: finalSteps, missing } = numberedSteps(instructions, raw, verified, clean, !!translated);
     const recipe = normRecipe({ ...data, steps: finalSteps });
-    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || finalSteps.length < raw.length)) recipe.incomplete = true;
+    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || missing > 0 || finalSteps.length < raw.length)) recipe.incomplete = true;
     return recipe;
   };
   return structured([{ text: [

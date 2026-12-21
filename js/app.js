@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.18';
+export const APP_VERSION = '0.19.19';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
