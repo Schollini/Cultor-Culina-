@@ -955,6 +955,8 @@ function numberedItems(source) {
 function numberedSteps(source, raw, verified, clean, translated) {
   const items = numberedItems(source);
   if (!items.length) return { steps: verified, missing: 0 };
+  // Gleich viele Schritte wie Listenpunkte: die Reihenfolge belegt sie, Zitate sind dann nicht nötig.
+  if (raw.length === items.length) return { steps: raw, missing: 0 };
   const result = [];
   const used = new Set();
   let missing = 0;
@@ -1020,7 +1022,16 @@ async function readTikTok(text, onStage, signal) {
   const caption = text.replace(/https?:\/\/\S+/gi, '').trim();
   let partial;
   if (hasAmounts(caption) || /zutaten|zubereitung|ingredients|instructions/i.test(caption) || looksLikeRecipeText(caption) || caption.length >= 120) {
-    const result = await tikTokText(caption, signal);
+    let result = await tikTokText(caption, signal);
+    // Fehlen bei einer nummerierten Anleitung Schritte, fragt die App die KI einmal noch einmal.
+    if (result.recipe.isRecipe && result.recipe.incomplete && numberedItems(caption).length > result.recipe.steps.length && !signal?.aborted) {
+      try {
+        const again = await tikTokText(caption, signal);
+        if (again.recipe.isRecipe && (!again.recipe.incomplete || again.recipe.steps.length > result.recipe.steps.length)) result = again;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+      }
+    }
     if (result.recipe.isRecipe) {
       if (!result.recipe.incomplete) return result;
       partial = result;

@@ -54,3 +54,31 @@ test('Lässt die KI Schritt 2 und 3 aus: kein falsches „fertig“, kein englis
   assert.equal(r.incomplete, true);
   assert.ok(r.steps.every(s => !/\b(?:the|into|until)\b/i.test(s.text)));
 });
+
+test('Gleich viele Schritte wie Listenpunkte: alle bleiben, auch bei frei erfundenen Zitaten', async () => {
+  const r = await run(de.map((text) => ({ text, quote: 'Mix everything and cook it', minutes: 0 })));
+  assert.equal(r.steps.length, 6);
+  assert.notEqual(r.incomplete, true);
+});
+
+test('Erste KI-Antwort unvollständig, zweite vollständig: die App fragt einmal nach', async () => {
+  fakeStorage(); setKey('offline');
+  let calls = 0;
+  const bad = make([0, 3, 4, 5].map(i => ({ text: de[i], quote: quotes[i], minutes: 0 })));
+  const good = make(de.map((text, i) => ({ text, quote: quotes[i], minutes: 0 })));
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
+    if (url.hostname === 'generativelanguage.googleapis.com') {
+      if (JSON.parse(init.body).tools) return Response.json({ candidates: [{ content: { parts: [{ text: '{"isRecipe":false}' }] } }] });
+      calls += 1;
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(calls === 1 ? bad : good) }] } }] });
+    }
+    return new Response(null, { status: 400 });
+  };
+  const meta = await fetchTikTokMeta(link);
+  const { recipe } = await recipeFromLink(link, { meta });
+  assert.equal(calls, 2);
+  assert.equal(recipe.steps.length, 6);
+  assert.notEqual(recipe.incomplete, true);
+});
