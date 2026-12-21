@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.15';
+export const APP_VERSION = '0.19.16';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -284,6 +284,18 @@ let catFilter = 'all';
 let cuisineFilter = 'all';
 let sortBy = 'newest';
 
+function missingRecipeParts(r) {
+  return !r.ingredients?.some(i => i.name?.trim()) || !r.steps?.some(s => s.text?.trim());
+}
+
+function isPartialRecipe(r) {
+  return r.incomplete === true || (AI.isTikTokUrl(r.source?.url) && missingRecipeParts(r));
+}
+
+function partialBadge(r) {
+  return isPartialRecipe(r) ? `<span class="partial-badge">${esc(t('recipe_incomplete'))}</span>` : '';
+}
+
 function card(r) {
   const img = imageUrl(r);
   const cat = Catalog.categoryById(Catalog.primaryCategory(r));
@@ -297,6 +309,7 @@ function card(r) {
     </span>
     <span class="rc-body">
       <span class="rc-title">${esc(r.title)}</span>
+      ${partialBadge(r)}
       <span class="rc-meta">${esc(metaParts.join(' · ') || (r.tags || []).slice(0, 2).join(' · ') || t('recipe_fallback'))}</span>
     </span>
   </a>`;
@@ -337,6 +350,7 @@ function spotlightCard(r) {
     <span class="spot-body">
       <span class="spot-txt">
         <b>${esc(r.title)}</b>
+        ${partialBadge(r)}
         <span>${esc(metaParts.join(' · ') || t('recipe_fallback'))}</span>
       </span>
       <span class="spot-cta">${esc(t('home_open'))}</span>
@@ -636,6 +650,7 @@ function viewBook(id) {
       </a>
       ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${esc(pl(r.servings, 'portion'))}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">~${Number(r.nutrition.per100g.kcal)} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
       <h1 class="bp-title">${esc(r.title)}</h1>
+      ${partialBadge(r)}
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
       ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
       ${stepList.length ? `<div class="bp-sec"><h3>${esc(t('sec_steps'))}</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(stepText(s))}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">${esc(t('book_more_steps', { n: r.steps.length - stepList.length }))}</li>` : ''}</ol></div>` : ''}
@@ -1003,6 +1018,7 @@ async function runJob(token) {
     const r = { id: uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [] }, isNew: true };
     delete r.isRecipe;
     delete r.dishPhoto;
+    if (isPartialRecipe(r)) r.incomplete = true;
     // Seitenfotos als Quelle behalten, Bild des Gerichts ausschneiden
     for (const [k, p] of pages.entries()) {
       const pid = `${r.id}-p${k}`;
@@ -1022,7 +1038,7 @@ async function runJob(token) {
     // Bilder aus Videos und Beiträgen kommen danach: Das Rezept ist sofort da
     const wantsImage = !ownPhoto && j.kind !== 'text';
     if (wantsImage) imagePending.add(r.id);
-    jobDone(j, `#/r/${r.id}`, t('job_done_title', { title: r.title }));
+    jobDone(j, `#/r/${r.id}`, t(r.incomplete ? 'job_partial_title' : 'job_done_title', { title: r.title }));
     if (wantsImage) {
       addDishImage(r.id, r.title, async () => {
         // Alle Bilder aus dem Video/Beitrag sammeln (volle Auflösung); die KI wählt das schönste
@@ -1458,7 +1474,8 @@ function viewRecipe(id) {
         <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="${esc(t('edit_title'))}">${icon.edit}</a></span></div>
     </div>
     <article class="recipe">
-      ${r.isNew ? `<p class="new-note">${icon.sparkle}<span>${esc(t('recipe_new_note', { src: srcName }))}</span><button class="link-btn" type="button" data-act="seen">${esc(t('btn_ok'))}</button></p>` : ''}
+      ${isPartialRecipe(r) ? `<a class="partial-note" href="#/bearbeiten/${esc(r.id)}">${icon.edit}<span>${esc(t('recipe_incomplete'))}</span>${icon.chevronDown}</a>`
+        : r.isNew ? `<p class="new-note">${icon.sparkle}<span>${esc(t('recipe_new_note', { src: srcName }))}</span><button class="link-btn" type="button" data-act="seen">${esc(t('btn_ok'))}</button></p>` : ''}
       <h1 class="r-title">${esc(r.title)}</h1>
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
@@ -1526,6 +1543,7 @@ function recipeStepsHtml(steps, done, column) {
 
 function recipeText(r) {
   const lines = [r.title, ''];
+  if (isPartialRecipe(r)) lines.push(t('recipe_incomplete'), '');
   if (r.servings) lines.push(pl(r.servings, 'portion'), '');
   lines.push(`${t('sec_ingredients')}:`);
   for (const i of r.ingredients || []) lines.push(`- ${[fmtAmount(i.amount), i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`);
@@ -3360,6 +3378,7 @@ document.addEventListener('submit', async (e) => {
     // Unveränderte Zutatenzeilen behalten Gruppe und Mengen je Personenzahl
     const before = new Map((r.ingredients || []).map((i) => [editLine(i), i]));
     const keepColumns = num(el.servings.value) === r.servings;
+    const editedContent = ['ingredients', 'steps'].some(name => el[name].value.trim() !== el[name].defaultValue.trim());
     if (!keepColumns) delete r.servingOptions;
     Object.assign(r, {
       title: el.title.value.trim() || r.title,
@@ -3384,6 +3403,7 @@ document.addEventListener('submit', async (e) => {
       textLang: I18n.getLang(),
       isNew: false,
     });
+    if (editedContent && (r.incomplete || AI.isTikTokUrl(r.source?.url))) r.incomplete = missingRecipeParts(r);
     delete r.i18n;
     await DB.putRecipe(r);
     portions.delete(r.id);

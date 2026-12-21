@@ -497,7 +497,7 @@ export function thinkingConfigFor(model, level = 'MINIMAL') {
   return { thinkingLevel: lvl };
 }
 
-async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs } = {}) {
+async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs, normalize = normRecipe } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   const run = async (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0.2 };
@@ -508,7 +508,7 @@ async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinki
   };
   try {
     const { data, model } = await withFallback(run, limit.signal, { hedgeMs });
-    return { recipe: normRecipe(data), model };
+    return { recipe: normalize(data), model };
   } finally {
     limit.done();
   }
@@ -721,7 +721,7 @@ export function pageRecipeText(page) {
       ...r.ingredients.map((x) => `- ${x}`),
       '',
       'Zubereitung:',
-      ...r.steps.map((x, i) => (x.startsWith('## ') ? x.slice(3) + ':' : `${i + 1}. ${x}`)),
+      ...(r.steps || []).map((x, i) => (x.startsWith('## ') ? x.slice(3) + ':' : `${i + 1}. ${x}`)),
     ].filter((l) => l !== null && l !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
   }
   const txt = String(page?.text || '').trim();
@@ -899,12 +899,118 @@ export async function recipeFromLink(url, { meta = null, extraText = '', onStage
   }
 }
 
+// Nur einen plausiblen Rezeptlink verfolgen. Bei gemischtem Text braucht es
+// einen Rezeptbezug, damit nicht jedes Angebot beim Import aufgerufen wird.
+function tikTokRecipeLink(text) {
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'）)\]]+/gi)) {
+    const link = recipeSiteLink(match[0]);
+    if (!link) continue;
+    const url = new URL(link);
+    const before = text.slice(0, match.index).trimEnd().split(/[\n.!?]/).pop().trim();
+    if (/\b(?:werbung|anzeige|rabatt\w*|shop|angebot\w*|affiliate|sponsor\w*|ad|promo\w*|sale|discount|coupon)\b/i.test(before + ' ' + link)) continue;
+    if (text.trim() === match[0] || /rezept|anleitung|zubereitung|recipe|instructions/i.test(before + ' ' + url.hostname + url.pathname) ||
+        (!before && hasAmounts(text))) return link;
+  }
+  return '';
+}
+
+// Bei Übersetzungen kann ein Schritt anders formuliert sein. Zum Abgleich
+// dient eine wörtliche Belegstelle, die nicht mitgespeichert wird.
+const stepSchema = RECIPE_SCHEMA.properties.steps.items;
+const tikTokSchema = {
+  ...RECIPE_SCHEMA,
+  properties: { ...RECIPE_SCHEMA.properties, steps: { type: 'array', items: {
+    ...stepSchema,
+    properties: { ...stepSchema.properties, quote: { type: 'string', description: 'Zugehörige Zubereitungsanweisung wörtlich in der Originalsprache' } },
+    required: [...stepSchema.required, 'quote'],
+  } } },
+};
+
+// Kurze Anweisungen wie „Backen.“ sind gültig. Ein Gerichtname allein oder
+// ein Zitat aus der Zutatenliste darf dagegen keine Anweisung bestätigen.
+const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|\p{L}+(?:ить|ать|ять|ьте))$/u;
+
+function tikTokText(text, signal, instructions = text) {
+  const clean = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
+  const evidence = clean(instructions);
+  const intro = evidence.split(/(?:zutaten|ingredients|ингредиенты)\s*:/u);
+  const normalize = data => {
+    const raw = Array.isArray(data?.steps) ? data.steps : [];
+    // Ein Zitat wie „200 g Mehl und 100 ml Wasser“ ist kein Beleg für eine Anleitung.
+    const ingredientWords = new Set((Array.isArray(data?.ingredients) ? data.ingredients : [])
+      .flatMap(item => clean(item?.name).match(/\p{L}+/gu) || []));
+    const title = clean(data?.title);
+    const translated = data?.language && clean(data.language).slice(0, 2) !== getLang();
+    const verified = raw.filter(step => {
+      const quote = clean(step?.quote || step?.text || step);
+      const instruction = clean(step?.text || step);
+      if (quote.length < 3 || !evidence.includes(quote) || title === quote) return false;
+      const actions = (quote.match(/\p{L}{3,}/gu) || []).filter(word =>
+        !ingredientWords.has(word) && cookingAction.test(word));
+      if (!actions.length && (title.includes(quote) || (intro.length > 1 && intro[0].includes(quote)))) return false;
+      if (translated) return actions.length > 0;
+      const stepActions = (instruction.match(/\p{L}{3,}/gu) || []).filter(word => cookingAction.test(word));
+      if (stepActions.length) return stepActions.every(word => actions.includes(word));
+      // Für unbekannte Verben nur wörtliche Anweisungen zulassen.
+      return quote === instruction && (quote.match(/\p{L}{3,}/gu) || []).some(word =>
+        !ingredientWords.has(word) && !/^(?:zutaten|zubereitung|und|oder|mit|für|gramm|liter|stück|prise|ingredients|and|with)$/.test(word));
+    });
+    const recipe = normRecipe({ ...data, steps: verified });
+    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || verified.length !== raw.length)) recipe.incomplete = true;
+    return recipe;
+  };
+  return structured([{ text: [
+    'Extrahiere ausschließlich die Rezeptangaben aus der Vorlage. Ignoriere Werbung, Links und Rabattcodes.',
+    ...rulesForLang(),
+    'Bei erkennbaren Teilrezepten (auch nur Zutaten) setze isRecipe auf true und gib einen kurzen Titel an.',
+    'Keine Schritte ergänzen. Zu jedem Schritt in quote die vollständige Anweisung wörtlich aus der Quelle angeben. Ohne Anleitung steps leer lassen. dishPhoto: page -1.',
+    '', text.slice(0, 20000),
+  ].join('\n') }], { signal, schema: tikTokSchema, normalize });
+}
+
+async function readTikTok(text, onStage, signal) {
+  const link = tikTokRecipeLink(text);
+  const caption = text.replace(/https?:\/\/\S+/gi, '').trim();
+  let partial;
+  if (hasAmounts(caption) || /zutaten|zubereitung|ingredients|instructions/i.test(caption) || looksLikeRecipeText(caption) || caption.length >= 120) {
+    const result = await tikTokText(caption, signal);
+    if (result.recipe.isRecipe) {
+      if (!result.recipe.incomplete) return result;
+      partial = result;
+    }
+  }
+  if (link) {
+    onStage?.('recipe-site');
+    const page = await fetchRecipePage(link, { timeoutMs: 12000, signal });
+    const source = pageRecipeText(page);
+    if (source) {
+      const r = page.recipe;
+      const instructions = r?.ingredients?.length ? (r.steps || []).filter(s => !s.startsWith('## ')).join('\n') : source;
+      let result;
+      try {
+        result = await tikTokText(source, signal, instructions);
+      } catch (error) {
+        if (!partial || signal.aborted) throw error;
+        return partial;
+      }
+      if (result.recipe.isRecipe && (!partial || !result.recipe.incomplete || result.recipe.ingredients.length > partial.recipe.ingredients.length)) {
+        return { ...result, viaLink: link, pageImage: r?.image || '', pageImages: r?.images || [] };
+      }
+    }
+  }
+  return partial || {
+    recipe: { isRecipe: false, problem: link ? tr_('tiktok_site_failed', { host: new URL(link).hostname }) : tr_('tiktok_no_recipe') },
+    model: '',
+  };
+}
+
 async function readLink(url, { meta, extraText, onStage, signal }) {
   const yt = youTubeId(url);
   const tiktok = isTikTokUrl(url);
   // Steht in der Beschreibung kein Rezept, aber ein Link zur Rezept-Webseite: dort lesen
   const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
-  const siteLink = (tiktok || yt) ? recipeSiteLink(captionText) : '';
+  if (tiktok) return readTikTok(captionText, onStage, signal);
+  const siteLink = yt ? recipeSiteLink(captionText) : '';
   if (siteLink && !hasAmounts(captionText)) {
     onStage?.('recipe-site');
     try {
@@ -941,16 +1047,6 @@ async function readLink(url, { meta, extraText, onStage, signal }) {
     ], { timeoutMs: LIMIT_VIDEO, signal, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
     if (!meta?.desc && !extraText && res.recipe.isRecipe) res.recipe.problem = [res.recipe.problem, tr_('yt_no_desc')].filter(Boolean).join(' ');
     return res;
-  }
-  if (tiktok) {
-    const noRecipe = {
-      recipe: { isRecipe: false, problem: siteLink ? tr_('tiktok_site_failed', { host: new URL(siteLink).hostname }) : tr_('tiktok_no_recipe') },
-      model: '',
-    };
-    // Ohne KI vorab prüfen: Ein kurzer Spruch ohne Mengen oder Rezeptwörter ist kein Rezept
-    if (captionText.length < 40 || (captionText.length < 120 && !looksLikeRecipeText(captionText))) return noRecipe;
-    const fromTxt = await recipeFromText(captionText, meta?.canonicalUrl || url, { signal });
-    return fromTxt.recipe?.isRecipe ? fromTxt : noRecipe;
   }
   if (captionText.length >= 40) {
     const fromTxt = await recipeFromText(captionText, url, { signal });

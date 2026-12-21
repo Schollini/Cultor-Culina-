@@ -73,6 +73,7 @@ function cleanIncoming(r) {
     textLang: str(r.textLang, 2),
     language: str(r.language, 40),
     problem: str(r.problem, 1000),
+    ...(r.incomplete === true ? { incomplete: true } : {}),
     source: { kind: 'share', url: webUrl(r.source?.url), pageIds: [] },
   };
   if (Number.isInteger(r._idx)) out._idx = r._idx;
@@ -111,6 +112,7 @@ function stripLocalRecipeFields(r) {
     textLang: r.textLang || '',
     language: r.language || '',
     problem: r.problem || '',
+    ...(r.incomplete === true ? { incomplete: true } : {}),
     source: {
       kind: r.source?.kind || 'share',
       url: r.source?.url || '',

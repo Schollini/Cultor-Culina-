@@ -25,6 +25,8 @@ function datenbankTests() {
 const merke = (name, code) => ergebnis.push([name, code === 0 ? 'ok' : code === 3 ? 'übersprungen' : 'FEHLER']);
 
 merke('Berechnungen, Verschlüsselung, Teilen, Import-Dienst', run(['--test', ...fs.readdirSync(path.join(dir, 'tests')).filter((f) => f.endsWith('.test.mjs')).map((f) => path.join(dir, 'tests', f))]));
+merke('TikTok-Import und Teilrezepte', run([path.join(dir, 'e10-diagnose.mjs')]));
+merke('Teilrezept speichern und ergänzen', run([path.join(dir, 'tests', 'teilrezept-browser.mjs')]));
 merke('Speichern, Sicherung und Wiederherstellen im Browser', run([path.join(dir, 'tests', 'sicherung-browser.mjs')]));
 merke('Angriffstest: fremder Code in allen Textfeldern', run([path.join(dir, 'tests', 'fremdtext-browser.mjs')]));
 merke('Rezept selbst schreiben und Kochmodus', run([path.join(dir, 'tests', 'kochen-browser.mjs')]));
