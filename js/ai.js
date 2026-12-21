@@ -928,7 +928,7 @@ const tikTokSchema = {
 
 // Kurze Anweisungen wie „Backen.“ sind gültig. Ein Gerichtname allein oder
 // ein Zitat aus der Zutatenliste darf dagegen keine Anweisung bestätigen.
-const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|\p{L}+(?:ить|ать|ять|ьте))$/u;
+const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen|panieren|halbieren|einfrieren|frittieren|anbraten|träufeln|wenden|wälzen|tauchen|drücken|legen|einrühren|abtropfen|zugeben|hinzufügen|köcheln|verteilen|bestreichen|belegen|ausrollen|backen|abkühlen|marinieren|einlegen|abgießen|abschmecken|garnieren|bereitstellen|vorbereiten|auflösen|zerkleinern|raspeln|reiben|pressen|quirlen|aufgießen|ablöschen|reduzieren|aufkochen|einweichen|zerdrücken|stampfen|bestreuen|beträufeln|panier\p{L}*|brat\p{L}*)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|\p{L}+(?:ить|ать|ять|ьте))$/u;
 
 function tikTokText(text, signal, instructions = text) {
   const clean = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
@@ -950,7 +950,9 @@ function tikTokText(text, signal, instructions = text) {
       if (!actions.length && (title.includes(quote) || (intro.length > 1 && intro[0].includes(quote)))) return false;
       if (translated) return actions.length > 0;
       const stepActions = (instruction.match(/\p{L}{3,}/gu) || []).filter(word => cookingAction.test(word));
-      if (stepActions.length) return stepActions.every(word => actions.includes(word));
+      // Das wörtliche Zitat mit einem Kochwort belegt den Schritt, auch wenn die KI ihn umformuliert hat.
+      if (actions.length) return true;
+      if (stepActions.length) return false;
       // Für unbekannte Verben nur wörtliche Anweisungen zulassen.
       return quote === instruction && (quote.match(/\p{L}{3,}/gu) || []).some(word =>
         !ingredientWords.has(word) && !/^(?:zutaten|zubereitung|und|oder|mit|für|gramm|liter|stück|prise|ingredients|and|with)$/.test(word));

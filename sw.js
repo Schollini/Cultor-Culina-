@@ -1,5 +1,5 @@
 // Offline-Fähigkeit: erst das Netz (neue Versionen kommen sofort), sonst der Zwischenspeicher.
-const CACHE = 'culina-0.19.16';
+const CACHE = 'culina-0.19.17';
 
 const ASSETS = ['./', './index.html', './passwort.html', './js/reset.js', './manifest.webmanifest', './css/app.css', './js/boot.js', './js/app.js', './js/ai.js', './js/db.js', './js/images.js', './js/icons.js', './js/catalog.js', './js/books.js', './js/tracker.js', './js/barcode.js', './js/i18n.js', './js/exchange.js', './js/friends.js', './js/friends-net.js', './js/account.js', './js/account-net.js', './js/tour.js', './js/kochen.js', './js/firebase.js', './js/crypto.js', './js/firebase-config.js', './js/vendor/qrcode.mjs', './fonts/bricolage.woff2', './img/shelf-plank.jpg', './img/book-terracotta.jpg', './img/book-olive.jpg', './img/book-navy.jpg', './img/book-plum.jpg', './img/book-ochre.jpg', './img/book-espresso.jpg', './img/book-sage.jpg', './img/book-burgundy.jpg', './img/empty-recipes.jpg', './img/empty-shelf.jpg', './img/empty-shop.jpg', './img/empty-friends.jpg', './img/fit-water.jpg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
