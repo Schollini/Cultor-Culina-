@@ -21,9 +21,18 @@ export function parseMinutes(text) {
   return min >= 1 && min <= 24 * 60 ? min : 0;
 }
 
-// Minuten eines Schritts: nur wenn im Text wirklich eine Zeit steht („45 Minuten“).
-// Geschätzte Zeiten der KI ohne Zeitangabe im Text zählen nicht, sonst erscheint ein Timer, wo keiner hingehört.
-export const stepMinutes = (step, text = step?.text) => parseMinutes(text);
+// Schritte, bei denen eine Zeit sinnvoll ist: garen, backen, ruhen, ziehen lassen ...
+const WAIT = /(backen|gebacken|überbacken|braten|anbraten|garen|gar ziehen|kochen|köcheln|schmoren|dünsten|dämpfen|grillen|rösten|frittieren|ziehen lassen|ruhen|gehen lassen|marinieren|einweichen|quellen|kühlen|abkühlen|durchziehen|bake|roast|simmer|boil|fry|grill|steam|braise|rest\b|marinate|chill|soak|steep|proof|запека|выпека|жар|вари|туши|настаива|замачива|охлажда)/i;
+
+// Minuten eines Schritts: steht im Text eine Zeit („45 Minuten“), gilt sie. Sonst zählt die gespeicherte Zeit der KI
+// nur bei Garen, Backen, Ruhen und ähnlichem. So bekommt „Bei 200 °C backen“ (Zeit stand in der Quelle) einen Timer,
+// „Mit Käse bestreuen“ aber keinen.
+export const stepMinutes = (step, text = step?.text) => {
+  const fromText = parseMinutes(text);
+  if (fromText) return fromText;
+  const saved = Math.round(Number(step?.minutes)) || 0;
+  return saved >= 1 && saved <= 24 * 60 && WAIT.test(String(text || '')) ? saved : 0;
+};
 
 const plain = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N} ]/gu, ' ');
 const STOP = new Set(['und', 'oder', 'mit', 'ohne', 'frisch', 'frische', 'frischer', 'frisches', 'gehackt', 'gehackte', 'gemahlen', 'gemahlene', 'etwas', 'nach', 'geschmack', 'groß', 'gross', 'große', 'grosse', 'kleine', 'kleiner', 'rote', 'roter', 'rotes', 'gelbe', 'grüne', 'gruene', 'weiße', 'weisse', 'schwarz', 'schwarze', 'schwarzer', 'and', 'with', 'fresh', 'the']);

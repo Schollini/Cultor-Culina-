@@ -8,10 +8,13 @@ test('Zeiten werden gelesen', () => {
     ['Bake 25 minutes', 25], ['Варить 10 минут', 10], ['3 Eier trennen', 0], ['2 Handvoll Nüsse', 0], ['bei 200 °C', 0], ['', 0]];
   for (const [text, min] of faelle) assert.equal(parseMinutes(text), min, text);
 });
-test('Timer nur bei Zeitangabe im Text, geschätzte Zeit der KI zählt nicht', () => {
+test('Timer bei Zeit im Text oder bei Garen/Backen mit gespeicherter Zeit, sonst nicht', () => {
   assert.equal(stepMinutes({ text: '10 Minuten braten', minutes: 12 }), 10);
   assert.equal(stepMinutes({ text: 'Mit Mozzarella bestreuen.', minutes: 5 }), 0);
-  assert.equal(stepMinutes({ text: 'Bei 200 °C backen.', minutes: 25 }), 0);
+  assert.equal(stepMinutes({ text: 'Bei 200 °C backen.', minutes: 20 }), 20);
+  assert.equal(stepMinutes({ text: 'Die Spieße im vorgeheizten Ofen bei 200 °C backen.', minutes: 20 }), 20);
+  assert.equal(stepMinutes({ text: 'Bei 200 °C backen.', minutes: 0 }), 0);
+  assert.equal(stepMinutes({ text: 'Das Hackfleisch mit Zwiebel vermengen.', minutes: 10 }), 0);
   assert.equal(stepMinutes({ text: 'Etwa 125 g der Füllung verstreichen.', minutes: 5 }), 0);
 });
 test('Zutaten im Schritt', () => {
