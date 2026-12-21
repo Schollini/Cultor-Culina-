@@ -563,8 +563,9 @@ export async function recipeFromPhotos(blobs, { context = '', timeoutMs = LIMIT_
 // stepsFromTextOnly: Videobeschreibungen haben oft nur die Zutaten; dann keine Schritte erfinden,
 // damit die App sie anschließend aus dem Video holt.
 export async function recipeFromText(text, source = '', { timeoutMs = LIMIT_TEXT, signal = null, stepsFromTextOnly = false } = {}) {
+  const sourceUrl = cleanRecipeLink(source);
   return structured([{ text: [
-    `Hier ist ein Text${source ? ` (aus ${source})` : ''}, der ein Rezept enthält oder beschreibt. Mach daraus ein vollständiges Rezept.`,
+    `Hier ist ein Text${sourceUrl ? ` (aus ${sourceUrl})` : ''}, der ein Rezept enthält oder beschreibt. Mach daraus ein vollständiges Rezept.`,
     ...rulesForLang(),
     'Fehlen Mengen im Text, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
     'Ignoriere Werbung, Rabattcodes, Links und Aufrufe zum Folgen.',
@@ -610,6 +611,37 @@ export function normalizeTikTokUrl(raw) {
 
 export const tiktokImageUrl = (cdnUrl) => (cdnUrl ? `${TIKTOK_WORKER}/img?url=${encodeURIComponent(cdnUrl)}` : '');
 
+const TRACKING_PARAM = /^(?:utm_[a-z0-9_]+|fbclid|gclid|msclkid|ttclid|igshid)$/;
+const SIGNATURE_PARAM = /^(?:signature|sig|x-amz-signature|x-goog-signature)$/;
+const SHARE_PARAMS = [
+  [/(?:^|\.)(?:youtube\.com|youtu\.be)$/, /^(?:si|pp|feature)$/],
+  [/(?:^|\.)instagram\.com$/, /^igsh$/],
+  [/(?:^|\.)tiktok\.com$/, /^(?:_r|_t|is_from_webapp|sender_device|web_id|share_app_id|share_link_id|share_iid|social_share_type|u_code|user_id|sec_user_id|timestamp)$/],
+];
+
+// Bekannte Tracking- und Teilen-Parameter entfernen. Restliche URL unverändert lassen.
+export function cleanRecipeLink(raw) {
+  if (typeof raw !== 'string') return raw;
+  const hash = raw.indexOf('#');
+  const base = hash < 0 ? raw : raw.slice(0, hash);
+  const q = base.indexOf('?');
+  if (q < 0) return raw;
+  let url;
+  try { url = new URL(raw); } catch { return raw; }
+  if (!/^https?:$/.test(url.protocol)) return raw;
+  const host = url.hostname.replace(/\.$/, '');
+  const shareParam = SHARE_PARAMS.find(([domain]) => domain.test(host))?.[1];
+  // Nur Parameternamen dekodieren, damit die übrigen Werte bytegenau erhalten bleiben.
+  const parts = base.slice(q + 1).split('&').map((part) => ({
+    part,
+    name: new URLSearchParams('?' + part).keys().next().value?.toLowerCase() || '',
+  }));
+  if (parts.some(({ name }) => SIGNATURE_PARAM.test(name))) return raw;
+  const kept = parts.filter(({ name }) => !TRACKING_PARAM.test(name) && !shareParam?.test(name)).map(({ part }) => part);
+  if (kept.length === parts.length) return raw;
+  return base.slice(0, q) + (kept.length ? '?' + kept.join('&') : '') + raw.slice(base.length);
+}
+
 // Trennt Link und Begleittext (z. B. beim Teilen aus TikTok „Text + https://vm.tiktok.com/...“)
 export function extractLinkInput(raw) {
   const s = String(raw ?? '').trim();
@@ -618,7 +650,7 @@ export function extractLinkInput(raw) {
   const rawUrl = m[0];
   const url = rawUrl.replace(/[.,;!?)}\]]+$/, '');
   const extraText = `${s.slice(0, m.index)} ${s.slice(m.index + rawUrl.length)}`.replace(/\s+/g, ' ').trim();
-  return { url, extraText };
+  return { url: cleanRecipeLink(url), extraText };
 }
 
 // iPhone liefert oft „video/quicktime“ — Gemini erwartet jedoch „video/mov“
@@ -658,7 +690,7 @@ export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
 export async function fetchRecipePage(url, { timeoutMs = 15000, signal = null } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   try {
-    const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(url)}`, { signal: limit.signal });
+    const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(cleanRecipeLink(url))}`, { signal: limit.signal });
     if (!res.ok) return null;
     const d = await res.json();
     return d?.ok ? d : null;
@@ -705,7 +737,7 @@ export function recipeSiteLink(text) {
     let u;
     try { u = new URL(raw); } catch { continue; }
     if (!/^https?:$/.test(u.protocol) || SOCIAL_HOST.test(u.hostname)) continue;
-    return u.toString();
+    return cleanRecipeLink(u.toString());
   }
   return '';
 }
@@ -725,10 +757,11 @@ export function looksLikeRecipeText(text) {
 // TikTok-Beitragsdaten (Foto & Video) über den eigenen kostenlosen Cloudflare Worker auslesen
 export async function fetchTikTokMeta(url, opts = {}) {
   if (!isTikTokUrl(url)) return null;
+  const cleanUrl = cleanRecipeLink(url);
   // TikTok liefert die Beitragsdaten nicht jedes Mal mit; ein zweiter Abruf klappt meist.
   const started = Date.now();
   for (let i = 0; i < 3 && Date.now() - started < 9000; i += 1) {
-    const meta = await fetchTikTokMetaOnce(url, opts);
+    const meta = await fetchTikTokMetaOnce(cleanUrl, opts);
     if (meta) return meta;
     await new Promise((r) => setTimeout(r, 700 + i * 600));
   }
@@ -754,7 +787,7 @@ async function fetchTikTokMetaOnce(url, { timeoutMs = 8000 } = {}) {
       images,
       cover,
       thumbnailUrl: cover,
-      canonicalUrl: String(d.canonicalUrl || normalizeTikTokUrl(url)).trim(),
+      canonicalUrl: cleanRecipeLink(String(d.canonicalUrl || normalizeTikTokUrl(url)).trim()),
     };
   } catch {
     return null;
@@ -860,7 +893,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
 export async function recipeFromLink(url, { meta = null, extraText = '', onStage = null, timeoutMs = 0, signal = null } = {}) {
   const limit = timeLimit(timeoutMs || (youTubeId(url) ? LIMIT_VIDEO : LIMIT_TEXT), signal);
   try {
-    return await readLink(url, { meta, extraText, onStage, signal: limit.signal });
+    return await readLink(cleanRecipeLink(url), { meta, extraText, onStage, signal: limit.signal });
   } finally {
     limit.done();
   }

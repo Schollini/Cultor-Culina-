@@ -178,24 +178,15 @@ async function handleLookup(request, rawUrl) {
       },
     });
     if (!res.ok) {
-      console.error(JSON.stringify({ event: 'tiktok_lookup_http', status: res.status, canonicalUrl }));
       return json({ ok: false, error: `TikTok antwortete mit ${res.status}.` }, request, 502);
     }
     const html = await readTextBounded(res, MAX_HTML_BYTES, '__UNIVERSAL_DATA_FOR_REHYDRATION__');
     const post = extractPost(html, canonicalUrl);
     if (!post) {
-      console.log(JSON.stringify({ event: 'tiktok_lookup_empty', canonicalUrl, htmlLen: html.length }));
       return json({ ok: false, error: 'TikTok hat für diesen Link keine Beitragsdaten geliefert.', canonicalUrl }, request, 404);
     }
-    console.log(JSON.stringify({
-      event: 'tiktok_lookup_ok',
-      isPhoto: post.isPhoto,
-      descLen: post.desc.length,
-      imgCount: post.images.length,
-    }));
-    return json(post, request, 200, 'public, max-age=300');
-  } catch (ex) {
-    console.error(JSON.stringify({ event: 'tiktok_lookup_err', message: String(ex?.message || ex) }));
+    return json(post, request);
+  } catch {
     return json({ ok: false, error: 'TikTok konnte gerade nicht erreicht werden.' }, request, 502);
   } finally {
     clearTimeout(timer);
@@ -229,7 +220,7 @@ async function handleImage(request, rawUrl) {
       headers: {
         ...corsHeaders(request),
         'Content-Type': ct,
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': 'no-store',
       },
     });
   } catch {
@@ -337,17 +328,14 @@ async function handlePage(request, rawUrl) {
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !/html|xml/i.test(ct)) {
       await res.body?.cancel();
-      console.log(JSON.stringify({ event: 'page_http', status: res.status, host: u.hostname, ct }));
       return json({ ok: false, error: `Die Seite antwortete mit ${res.status}.`, status: res.status }, request, 502);
     }
     const html = await readTextBounded(res, 3 * 1024 * 1024);
     const recipe = findLdRecipe(html);
     const title = plain((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').slice(0, 200);
     const text = recipe?.ingredients?.length ? '' : mainText(html);
-    console.log(JSON.stringify({ event: 'page_ok', host: u.hostname, ld: !!recipe, ingr: recipe?.ingredients?.length || 0, textLen: text.length }));
-    return json({ ok: true, url: res.url || u.toString(), title, recipe, text }, request, 200, 'public, max-age=600');
-  } catch (ex) {
-    console.error(JSON.stringify({ event: 'page_err', host: u.hostname, message: String(ex?.message || ex) }));
+    return json({ ok: true, url: res.url || u.toString(), title, recipe, text }, request);
+  } catch {
     return json({ ok: false, error: 'Die Seite konnte nicht geladen werden.' }, request, 502);
   } finally {
     clearTimeout(timer);
@@ -373,7 +361,6 @@ async function ytFromApi(id, key, signal) {
     headers: { 'X-Goog-Api-Key': key },
   });
   if (!res.ok) {
-    console.error(JSON.stringify({ event: 'yt_api_http', status: res.status, id }));
     await res.body?.cancel();
     return null;
   }
@@ -418,13 +405,10 @@ async function handleYouTube(request, id, env) {
       if (m) { try { info = ytFromPlayer(JSON.parse(m[1])); } catch { /* leer */ } }
     }
     if (!info) {
-      console.log(JSON.stringify({ event: 'yt_empty', id }));
       return json({ ok: false, error: 'YouTube hat keine Videodaten geliefert.' }, request, 404);
     }
-    console.log(JSON.stringify({ event: 'yt_ok', id, descLen: info.desc.length, len: info.lengthSeconds }));
-    return json({ ok: true, id, ...info }, request, 200, 'public, max-age=3600');
-  } catch (ex) {
-    console.error(JSON.stringify({ event: 'yt_err', id, message: String(ex?.message || ex) }));
+    return json({ ok: true, id, ...info }, request);
+  } catch {
     return json({ ok: false, error: 'YouTube konnte gerade nicht erreicht werden.' }, request, 502);
   } finally {
     clearTimeout(timer);

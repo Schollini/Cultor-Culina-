@@ -11,10 +11,12 @@ export default defineConfig({
       LIMIT_IMPORT: bindings.rateLimit({ namespace: '1001', simple: { limit: 30, period: 60 } }),
       LIMIT_BILDER: bindings.rateLimit({ namespace: '1002', simple: { limit: 120, period: 60 } }),
     },
+    logpush: false,
     observability: {
-      enabled: true,
-      logs: { enabled: true, headSamplingRate: 1 },
-      traces: { enabled: true, headSamplingRate: 0.2 },
+      enabled: false,
+      logs: { enabled: false, invocationLogs: false, persist: false },
+      traces: { enabled: false, persist: false },
+      issues: { enabled: false },
     },
   },
 });

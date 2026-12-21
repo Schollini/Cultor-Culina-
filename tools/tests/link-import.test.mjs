@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeStorage } from './helfer.mjs';
+import { cleanRecipeLink, extractLinkInput, fetchTikTokMeta, recipeFromLink, setKey, youTubeId } from '../../js/ai.js';
+
+test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist bleiben', () => {
+  const { url, extraText } = extractLinkInput('Probier das https://youtu.be/abcdefghijk?si=test&t=24');
+  assert.equal(extraText, 'Probier das');
+  assert.equal(url, 'https://youtu.be/abcdefghijk?t=24');
+  assert.equal(youTubeId(url), 'abcdefghijk');
+  assert.equal(
+    cleanRecipeLink('https://m.youtube.com/watch?pp=test&v=abcdefghijk&feature=shared&list=PLdemo&sI=test#kapitel'),
+    'https://m.youtube.com/watch?v=abcdefghijk&list=PLdemo#kapitel',
+  );
+});
+
+test('Instagram- und TikTok-Teilen-Kennungen werden auf ihren Plattformen entfernt', () => {
+  assert.equal(cleanRecipeLink('https://www.instagram.com/reel/ABC/?igsh=test'), 'https://www.instagram.com/reel/ABC/');
+  assert.equal(
+    cleanRecipeLink('https://www.tiktok.com/@koch/photo/123?is_from_webapp=1&sender_device=pc&web_id=7777&lang=de'),
+    'https://www.tiktok.com/@koch/photo/123?lang=de',
+  );
+  assert.equal(cleanRecipeLink('https://vm.tiktok.com/Zdemo/?_r=1&_t=test&share_link_id=test'), 'https://vm.tiktok.com/Zdemo/');
+});
+
+test('Plattformparameter auf fremden Domains sowie Kodierung und Fragmente bleiben erhalten', () => {
+  const url = 'https://youtube.com.example.org/kochen?feature=ofen&si=x&pp=x&igsh=x&sender_device=x&web_id=x&is_from_webapp=x&portionen=4&name=A%20B&name=C+D#zutaten';
+  assert.equal(cleanRecipeLink(url), url);
+  assert.equal(cleanRecipeLink(url.replace('?feature=', '?utm_source=social&feature=')), url);
+  assert.equal(cleanRecipeLink('https://example.org/@instagram.com/reel?igsh=x'), 'https://example.org/@instagram.com/reel?igsh=x');
+});
+
+test('Signierte Links bleiben in ihrer Originalschreibweise erhalten', () => {
+  for (const signature of ['signature', 'sig', 'X-Amz-Signature', 'X-Goog-Signature', '%73ig']) {
+    const url = `https://www.tiktok.com/@koch/video/123?web_id=7&utm_source=a&${signature}=sig%2b#original`;
+    assert.equal(cleanRecipeLink(url), url);
+  }
+});
+
+test('TikTok-Metadatenabruf übergibt und liefert bereinigte URLs', async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(new URL(url));
+    return Response.json({ ok: true, canonicalUrl: 'https://www.tiktok.com/@koch/video/123?web_id=7777&lang=de' });
+  });
+  const meta = await fetchTikTokMeta('https://vm.tiktok.com/Zdemo/?is_from_webapp=1&sender_device=pc');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].searchParams.get('url'), 'https://vm.tiktok.com/Zdemo/');
+  assert.equal(meta.canonicalUrl, 'https://www.tiktok.com/@koch/video/123?lang=de');
+});
+
+test('Die Instagram-Teilen-Kennung erreicht weder Worker noch Gemini', async (t) => {
+  fakeStorage();
+  setKey('lokaler-testschluessel');
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    requests.push({ url: new URL(url), body: opts.body });
+    if (requests.length === 1) return Response.json({ ok: false });
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"isRecipe":false}' }] } }] });
+  });
+  const cleanUrl = 'https://www.instagram.com/reel/ABC/?lang=de';
+  await recipeFromLink(cleanUrl + '&igsh=test');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url.pathname, '/page');
+  assert.equal(requests[0].url.searchParams.get('url'), cleanUrl);
+  assert.equal(requests[1].url.hostname, 'generativelanguage.googleapis.com');
+  const prompt = JSON.parse(requests[1].body).contents[0].parts[0].text;
+  assert.ok(prompt.includes(cleanUrl));
+  assert.ok(!prompt.includes('igsh='));
+});
