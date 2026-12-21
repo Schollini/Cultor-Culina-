@@ -653,6 +653,18 @@ export function extractLinkInput(raw) {
   return { url: cleanRecipeLink(url), extraText };
 }
 
+// Android-Teilen-Menü: Die App bekommt title, text und url als Adress-Parameter. Gibt den Text fürs Link-Feld
+// zurück (Link zuerst bereinigt in extractLinkInput), oder '' wenn nichts geteilt wurde.
+export function sharedInputFromQuery(search) {
+  let p;
+  try { p = new URLSearchParams(String(search || '')); } catch { return ''; }
+  const get = (k) => (p.get(k) || '').trim().slice(0, 4000);
+  const [title, text, url] = [get('share-title'), get('share-text'), get('share-url')];
+  const parts = [text, url && !text.includes(url) ? url : ''].filter(Boolean);
+  if (!parts.some((x) => /https?:\/\//i.test(x)) && title) parts.unshift(title);
+  return parts.join(' ').trim();
+}
+
 // iPhone liefert oft „video/quicktime“ — Gemini erwartet jedoch „video/mov“
 export function videoMime(file) {
   const t = String(file?.type || '').toLowerCase().split(';')[0].trim();

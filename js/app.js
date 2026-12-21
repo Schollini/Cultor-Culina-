@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.21';
+export const APP_VERSION = '0.19.22';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -2955,7 +2955,7 @@ function addCollected(input) {
   collected.push(...files.slice(0, MAX_PHOTOS - collected.length));
   drawCollected();
 }
-function openLinkSheet() {
+function openLinkSheet(prefill = '') {
   openSheet(`<h2 class="sheet-title">${esc(t('link_sheet_title'))}</h2>
     <p class="sheet-sub">${esc(t('link_sheet_sub'))}</p>
     <label class="field"><span>${esc(t('link_field'))}</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
@@ -2963,6 +2963,7 @@ function openLinkSheet() {
     <p class="sheet-sub" data-link-desc-hint>${esc(t('link_desc_hint'))}</p>
     <p class="sheet-sub">${esc(t('link_privacy'))}</p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
+    if (typeof prefill === 'string' && prefill) f.u.value = prefill;
     // Kein automatisches Lesen der Zwischenablage: Das Fenster soll sofort ohne "Einsetzen"-Blase aufgehen.
     f.querySelector('[data-link-paste]').addEventListener('click', async () => {
       try {
@@ -4388,6 +4389,12 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
   try { await loadAll(); } catch (ex) { console.error(ex); }
   render();
   document.getElementById('splash')?.classList.add('gone');
+  // Aus dem Android-Teilen-Menü geöffnet: Link-Fenster mit dem geteilten Link, Adresszeile danach sauber
+  const shared = AI.sharedInputFromQuery(location.search);
+  if (/[?&]share-(?:title|text|url)=/.test(location.search)) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (shared) openLinkSheet(shared);
+  }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   setTimeout(checkForUpdate, 2500);
   // Rundgang einmal beim ersten Start (nur auf der Startseite, nie mitten in einer Aufgabe)

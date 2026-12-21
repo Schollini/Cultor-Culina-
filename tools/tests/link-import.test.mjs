@@ -68,3 +68,13 @@ test('Die Instagram-Teilen-Kennung erreicht weder Worker noch Gemini', async (t)
   assert.ok(prompt.includes(cleanUrl));
   assert.ok(!prompt.includes('igsh='));
 });
+
+test('Android-Teilen-Menü: Text, Adresse und Titel ergeben den Inhalt fürs Link-Feld', async () => {
+  const { sharedInputFromQuery } = await import('../../js/ai.js');
+  assert.equal(sharedInputFromQuery(''), '');
+  assert.equal(sharedInputFromQuery('?share-text=Lecker%20https%3A%2F%2Fvm.tiktok.com%2FZdemo%2F'), 'Lecker https://vm.tiktok.com/Zdemo/');
+  assert.equal(sharedInputFromQuery('?share-title=Pasta&share-url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk%3Fsi%3Dx'), 'https://youtu.be/abcdefghijk?si=x');
+  assert.equal(sharedInputFromQuery('?share-text=nur%20Text&share-title=Titel'), 'Titel nur Text');
+  const { url } = extractLinkInput(sharedInputFromQuery('?share-url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk%3Fsi%3Dx%26t%3D5'));
+  assert.equal(url, 'https://youtu.be/abcdefghijk?t=5');
+});
