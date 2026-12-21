@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.14';
+export const APP_VERSION = '0.19.15';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1429,6 +1429,8 @@ function viewRecipe(id) {
   const column = columnOf(r, want);
   const done = doneSteps.get(id) || new Set();
   const have = haveIngr.get(id) || new Set();
+  const steps = r.steps || [];
+  const detailsOpen = app.querySelector('.recipe-details[open]')?.dataset.recipeId === id;
   const groups = [];
   for (const [n, i] of (r.ingredients || []).entries()) {
     let g = groups.find((x) => x.name === i.group);
@@ -1461,39 +1463,44 @@ function viewRecipe(id) {
       ${r.description ? `<p class="r-desc">${esc(r.description)}</p>` : ''}
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
-      ${(r.steps || []).length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
+      ${steps.length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
       ${!img && !imagePending.has(r.id) && ['link', 'video'].includes(src.kind) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_none'))}</span></p>
       <div class="btn-col"><button class="btn outline block" type="button" data-act="own-photo">${icon.camera}${esc(t('btn_own_photo_add'))}</button>
       <button class="btn outline block" type="button" data-act="video-image">${icon.video}${esc(t('btn_video_image'))}</button></div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
-      <section class="sec">
-        <div class="sec-head"><h2>${esc(t('sec_ingredients'))}</h2>
-          ${base && !r.servingOptions ? `<span class="stepper" role="group" aria-label="${esc(t('edit_servings'))}">
-            <button class="icon-btn" type="button" data-act="por" data-d="-1" ${want <= 1 ? 'disabled' : ''} aria-label="-1">${icon.minus}</button>
-            <output>${esc(pl(want, 'portion'))}</output>
-            <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="+1">${icon.plus}</button></span>` : ''}
-        </div>
-        ${r.servingOptions ? `<div class="chip-wrap persons" role="group" aria-label="${esc(t('edit_servings'))}">${r.servingOptions.map((n) => `<button class="fchip" type="button" data-act="por-set" data-v="${n}" aria-pressed="${n === want}">${esc(t('persons_n', { n }))}</button>`).join('')}</div>` : ''}
-        ${groups.map((g) => `${g.name ? `<h3 class="grp">${esc(g.name)}</h3>` : ''}<ul class="ingr">${g.items.map(([n, i]) => {
-          const a = fmtAmount(amountFor(r, i, want));
-          return `<li><button type="button" class="ing ${have.has(n) ? 'have' : ''}" data-act="have" data-n="${n}" aria-pressed="${have.has(n)}">
-            <span class="tick" aria-hidden="true">${icon.check}</span>
-            <span class="amt">${esc([a, i.unit].filter(Boolean).join(' '))}</span>
-            <span class="nm">${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ''}</span></button></li>`;
-        }).join('')}</ul>`).join('')}
-        <button class="btn primary block" type="button" data-act="to-list">${icon.cart}${esc(t('btn_to_list'))}</button>
-        <p class="muted small center">${esc(t('have_hint'))}</p>
-      </section>
+      ${groups.length || steps.length ? `
+      <details class="sec recipe-details" data-recipe-id="${esc(id)}"${detailsOpen ? ' open' : ''}>
+        <summary><span>${esc(t('sec_recipe_details'))}</span>${icon.chevronDown}</summary>
+        <section class="sec">
+          <div class="sec-head"><h2>${esc(t(groups.length ? 'sec_ingredients' : 'sec_steps'))}</h2>
+            ${base && !r.servingOptions ? `<span class="stepper" role="group" aria-label="${esc(t('edit_servings'))}">
+              <button class="icon-btn" type="button" data-act="por" data-d="-1" ${want <= 1 ? 'disabled' : ''} aria-label="-1">${icon.minus}</button>
+              <output>${esc(pl(want, 'portion'))}</output>
+              <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="+1">${icon.plus}</button></span>` : ''}
+          </div>
+          ${r.servingOptions ? `<div class="chip-wrap persons" role="group" aria-label="${esc(t('edit_servings'))}">${r.servingOptions.map((n) => `<button class="fchip" type="button" data-act="por-set" data-v="${n}" aria-pressed="${n === want}">${esc(t('persons_n', { n }))}</button>`).join('')}</div>` : ''}
+          ${groups.map((g) => `${g.name ? `<h3 class="grp">${esc(g.name)}</h3>` : ''}<ul class="ingr">${g.items.map(([n, i]) => {
+            const a = fmtAmount(amountFor(r, i, want));
+            return `<li><button type="button" class="ing ${have.has(n) ? 'have' : ''}" data-act="have" data-n="${n}" aria-pressed="${have.has(n)}">
+              <span class="tick" aria-hidden="true">${icon.check}</span>
+              <span class="amt">${esc([a, i.unit].filter(Boolean).join(' '))}</span>
+              <span class="nm">${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ''}</span></button></li>`;
+          }).join('')}</ul>`).join('')}
+          ${groups.length ? `
+            <button class="btn primary block" type="button" data-act="to-list">${icon.cart}${esc(t('btn_to_list'))}</button>
+            <p class="muted small center">${esc(t('have_hint'))}</p>` : ''}
+          ${steps.length && !groups.length ? recipeStepsHtml(steps, done, column) : ''}
+        </section>
+        ${steps.length && groups.length ? `
+        <section class="sec">
+          <h2>${esc(t('sec_steps'))}</h2>
+          ${recipeStepsHtml(steps, done, column)}
+        </section>` : ''}
+      </details>` : ''}
 
       ${nutritionSectionHtml(r)}
-
-      <section class="sec">
-        <h2>${esc(t('sec_steps'))}</h2>
-        <ol class="steps">${(r.steps || []).map((s, n) => `<li><button type="button" class="step ${done.has(n) ? 'done' : ''}" data-act="step" data-n="${n}" aria-pressed="${done.has(n)}">
-          <span class="num">${n + 1}</span><span class="tx">${esc(stepText(s, column))}${s.minutes ? `<small>${icon.clock}${fmtMin(s.minutes)}</small>` : ''}</span></button></li>`).join('')}</ol>
-      </section>
 
       <section class="sec">
         <h2>${esc(t('sec_source'))}</h2>
@@ -1510,6 +1517,11 @@ function viewRecipe(id) {
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
       </div>
     </article>`;
+}
+
+function recipeStepsHtml(steps, done, column) {
+  return `<ol class="steps">${steps.map((s, n) => `<li><button type="button" class="step ${done.has(n) ? 'done' : ''}" data-act="step" data-n="${n}" aria-pressed="${done.has(n)}">
+    <span class="num">${n + 1}</span><span class="tx">${esc(stepText(s, column))}${s.minutes ? `<small>${icon.clock}${fmtMin(s.minutes)}</small>` : ''}</span></button></li>`).join('')}</ol>`;
 }
 
 function recipeText(r) {
@@ -3579,8 +3591,20 @@ document.addEventListener('click', async (e) => {
     case 'job-abort': discardJob(job); location.hash = '#/'; break;
     case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg, onSaved: job.onSaved }); break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
-    case 'por': if (r) { portions.set(r.id, Math.max(1, (portions.get(r.id) || r.servings) + Number(el.dataset.d))); render(); } break;
-    case 'por-set': if (r) { portions.set(r.id, Number(el.dataset.v)); render(); } break;
+    case 'por': case 'por-set': {
+      if (!r) break;
+      const stepper = act === 'por';
+      const value = Number(stepper ? el.dataset.d : el.dataset.v);
+      portions.set(r.id, stepper ? Math.max(1, (portions.get(r.id) || r.servings) + value) : value);
+      const hadFocus = el === document.activeElement;
+      render();
+      if (hadFocus) {
+        const detail = app.querySelector('.recipe-details[open]');
+        const selector = stepper ? `[data-act="por"][data-d="${value}"]:enabled` : `[data-act="por-set"][data-v="${value}"]`;
+        (detail?.querySelector(selector) || detail?.querySelector('[data-act="por"]:enabled'))?.focus({ preventScroll: true });
+      }
+      break;
+    }
     case 'have': case 'step': {
       if (!r) break;
       const map = act === 'have' ? haveIngr : doneSteps;

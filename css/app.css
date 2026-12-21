@@ -221,6 +221,17 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
 .new-note span { flex: 1; }
 .new-note .link-btn { padding: 4px 10px; font-size: 13.5px; }
 .sec { margin-top: 30px; }
+.recipe-details > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 48px; padding: 10px 14px; border-radius: 14px; list-style: none;
+  background: var(--surface-2); box-shadow: var(--shadow-btn), inset 0 0 0 1px var(--line);
+  font-size: 17px; font-weight: 650; cursor: pointer; touch-action: manipulation;
+}
+.recipe-details > summary::-webkit-details-marker { display: none; }
+.recipe-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.recipe-details > summary svg { width: 22px; height: 22px; flex: none; color: var(--accent); }
+.recipe-details[open] > summary svg { transform: rotate(180deg); }
+.recipe-details > summary + .sec { margin-top: 16px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .sec-head h2 { margin: 0; }
 .stepper { display: inline-flex; align-items: center; gap: 10px; padding: 4px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }

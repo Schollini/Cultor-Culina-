@@ -51,6 +51,19 @@ try {
   ok('Zeit aus dem Schritt gelesen (45)', rez.steps[2].minutes === 45 && rez.steps[0].minutes === 0);
   ok('Rezeptseite zeigt Titel', (await p.textContent('.r-title')) === 'Omas Apfelkuchen');
   await bild(p, 'selbst-rezept');
+  const toggle = p.locator('details.recipe-details > summary');
+  const listsVisible = async () => await p.locator('.recipe-details .ingr').isVisible() && await p.locator('.recipe-details .steps').isVisible();
+  ok('Rezept beginnt kompakt, Kochmodus direkt sichtbar', await toggle.isVisible() && !(await listsVisible()) && await p.locator('.cook-start').isVisible());
+  await toggle.click();
+  ok('Ein Tipp zeigt Zutaten und Zubereitung', await listsVisible());
+  await p.click('[data-act="por"][data-d="1"]');
+  ok('Portionswechsel lässt beide Listen offen', await listsVisible() && (await p.textContent('.stepper output')).includes('9'));
+  await p.click('[data-act="have"][data-n="0"]');
+  await p.click('[data-act="step"][data-n="0"]');
+  ok('Beide Häkchen werden angezeigt', await listsVisible() && await p.locator('.ing.have').count() === 1 && await p.locator('.step.done').count() === 1);
+  await bild(p, 'rezept-offen');
+  await toggle.click();
+  ok('Ein Tipp schließt beide Listen', !(await p.locator('.ingr').isVisible()) && !(await p.locator('.steps').isVisible()));
   await p.reload(); await p.waitForTimeout(700);
   ok('Rezept ist nach Neuladen noch da', await p.locator('.r-title').count() === 1);
 
