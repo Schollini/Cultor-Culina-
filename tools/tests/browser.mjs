@@ -16,12 +16,13 @@ function playwright() {
   }
   return null;
 }
-export async function starte() {
+export async function starte({ onRequest } = {}) {
 const pw = playwright();
 if (!pw) { console.log('ÜBERSPRUNGEN: playwright-core nicht gefunden'); process.exit(3); }
 
 const TYPES = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', webmanifest: 'application/json', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2' };
 const server = http.createServer((q, r) => {
+  onRequest?.(q);
   let p = decodeURIComponent(new URL(q.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html';
   const f = path.join(root, p);
   if (!f.startsWith(root) || !fs.existsSync(f)) { r.writeHead(404); r.end(); return; }
@@ -35,8 +36,8 @@ let bad = 0;
 const ok = (name, v, info = '') => { if (!v) bad += 1; console.log(v ? 'ok  ' : 'FAIL', name, v ? '' : info); };
 const browser = await pw.chromium.launch({ channel: 'chrome', headless: true });
 const fehler = [];
-async function handy({ rundgang = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', locale: 'de-DE', acceptDownloads: true });
+async function handy({ rundgang = false, serviceWorkers = 'block' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers, locale: 'de-DE', acceptDownloads: true });
   // Teilen-Dialog des Systems abschalten, damit die Sicherung als Datei heruntergeladen wird
   await ctx.addInitScript(() => { Object.defineProperty(navigator, 'canShare', { value: undefined }); });
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());

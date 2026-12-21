@@ -653,16 +653,27 @@ export function extractLinkInput(raw) {
   return { url: cleanRecipeLink(url), extraText };
 }
 
-// Android-Teilen-Menü: Die App bekommt title, text und url als Adress-Parameter. Gibt den Text fürs Link-Feld
-// zurück (Link zuerst bereinigt in extractLinkInput), oder '' wenn nichts geteilt wurde.
+// Android kann zusätzlich zur eigentlichen Adresse Links im Begleittext liefern.
+// Genau eine bereinigte Adresse voranstellen, da extractLinkInput die erste nimmt.
 export function sharedInputFromQuery(search) {
   let p;
   try { p = new URLSearchParams(String(search || '')); } catch { return ''; }
   const get = (k) => (p.get(k) || '').trim().slice(0, 4000);
-  const [title, text, url] = [get('share-title'), get('share-text'), get('share-url')];
-  const parts = [text, url && !text.includes(url) ? url : ''].filter(Boolean);
-  if (!parts.some((x) => /https?:\/\//i.test(x)) && title) parts.unshift(title);
-  return parts.join(' ').trim();
+  const valid = value => {
+    if (value.length > 4000 || !/^https?:\/\/[^\s<>"'\\]+$/i.test(value)) return '';
+    try {
+      const parsed = new URL(value);
+      return parsed.username || parsed.password ? '' : cleanRecipeLink(value);
+    } catch { return ''; }
+  };
+  let url = valid((p.get('share-url') || '').trim());
+  const withoutLinks = value => value.replace(/https?:\/\/[^\s<>"']*/gi, match => {
+    if (!url) url = valid(match.replace(/[.,;!?)}\]]+$/, ''));
+    return ' ';
+  }).replace(/\s+/g, ' ').trim();
+  const text = withoutLinks(get('share-text'));
+  const title = url ? '' : withoutLinks(get('share-title'));
+  return [url, title, text].filter(Boolean).join(' ');
 }
 
 // iPhone liefert oft „video/quicktime“ — Gemini erwartet jedoch „video/mov“

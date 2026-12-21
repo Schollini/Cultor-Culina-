@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage } from './helfer.mjs';
-import { cleanRecipeLink, extractLinkInput, fetchTikTokMeta, recipeFromLink, setKey, youTubeId } from '../../js/ai.js';
+import { cleanRecipeLink, extractLinkInput, fetchTikTokMeta, recipeFromLink, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
 
 test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist bleiben', () => {
   const { url, extraText } = extractLinkInput('Probier das https://youtu.be/abcdefghijk?si=test&t=24');
@@ -69,12 +69,33 @@ test('Die Instagram-Teilen-Kennung erreicht weder Worker noch Gemini', async (t)
   assert.ok(!prompt.includes('igsh='));
 });
 
-test('Android-Teilen-Menü: Text, Adresse und Titel ergeben den Inhalt fürs Link-Feld', async () => {
-  const { sharedInputFromQuery } = await import('../../js/ai.js');
+test('Android-Teilen-Menü: Adressen werden bereits im Link-Feld bereinigt', () => {
   assert.equal(sharedInputFromQuery(''), '');
-  assert.equal(sharedInputFromQuery('?share-text=Lecker%20https%3A%2F%2Fvm.tiktok.com%2FZdemo%2F'), 'Lecker https://vm.tiktok.com/Zdemo/');
-  assert.equal(sharedInputFromQuery('?share-title=Pasta&share-url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk%3Fsi%3Dx'), 'https://youtu.be/abcdefghijk?si=x');
+  assert.equal(sharedInputFromQuery('?share-text=Lecker%20https%3A%2F%2Fvm.tiktok.com%2FZdemo%2F'), 'https://vm.tiktok.com/Zdemo/ Lecker');
+  assert.equal(sharedInputFromQuery('?share-title=Pasta&share-url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk%3Fsi%3Dx'), 'https://youtu.be/abcdefghijk');
   assert.equal(sharedInputFromQuery('?share-text=nur%20Text&share-title=Titel'), 'Titel nur Text');
   const { url } = extractLinkInput(sharedInputFromQuery('?share-url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk%3Fsi%3Dx%26t%3D5'));
   assert.equal(url, 'https://youtu.be/abcdefghijk?t=5');
+});
+
+const share = params => sharedInputFromQuery(new URLSearchParams(params));
+
+test('Android: explizite Adresse gewinnt, keine fremden oder doppelten Links im Begleittext', () => {
+  const url = 'https://rezept.invalid/1';
+  const shared = share({
+    'share-text': 'Siehe https://shop.invalid/p 200 g Mehl ' + url + '?utm_source=abc',
+    'share-url': url + '?utm_campaign=test',
+  });
+  assert.equal(shared, url + ' Siehe 200 g Mehl');
+  assert.deepEqual(extractLinkInput(shared), { url, extraText: 'Siehe 200 g Mehl' });
+  assert.equal(share({ 'share-text': url, 'share-url': url }), url);
+});
+
+test('Android: bei ungültiger oder fehlender Adresse zuerst Text, sonst Titel verwenden', () => {
+  const url = 'https://rezept.invalid/2';
+  for (const value of ['', 'kein Link', 'ftp://test.invalid/', 'http://', 'https://test.invalid/ noch Text', 'https://nutzer@test.invalid']) {
+    assert.equal(share({ 'share-url': value, 'share-text': 'Hier ' + url + '. https://shop.invalid' }), url + ' Hier');
+  }
+  assert.equal(share({ 'share-title': url, 'share-text': 'Ein Rezept' }), url + ' Ein Rezept');
+  assert.equal(share({ 'share-url': 'kaputt' }), '');
 });

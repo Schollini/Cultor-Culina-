@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.22';
+export const APP_VERSION = '0.19.23';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -4386,15 +4386,11 @@ const tourHooks = () => ({ t, icon, hasRecipes: () => recipes.length > 0, openAd
 applyAppearance(getAppearance());
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 (async () => {
+  const shared = AI.sharedInputFromQuery(window.takeCulinaShare?.());
   try { await loadAll(); } catch (ex) { console.error(ex); }
   render();
   document.getElementById('splash')?.classList.add('gone');
-  // Aus dem Android-Teilen-Menü geöffnet: Link-Fenster mit dem geteilten Link, Adresszeile danach sauber
-  const shared = AI.sharedInputFromQuery(location.search);
-  if (/[?&]share-(?:title|text|url)=/.test(location.search)) {
-    history.replaceState(null, '', location.pathname + location.hash);
-    if (shared) openLinkSheet(shared);
-  }
+  if (shared) openLinkSheet(shared);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   setTimeout(checkForUpdate, 2500);
   // Rundgang einmal beim ersten Start (nur auf der Startseite, nie mitten in einer Aufgabe)
