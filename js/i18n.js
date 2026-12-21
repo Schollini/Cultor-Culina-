@@ -440,6 +440,7 @@ const STRINGS = {
 
     link_sheet_title: 'Link einfügen',
     link_sheet_sub: 'TikTok (Foto & Video), YouTube, Instagram oder eine Rezeptseite. Du kannst auch geteilten Text samt Link direkt einfügen.',
+    link_desc_hint: 'Tipp: Bei Videos, in denen das Rezept in der Beschreibung steht, klappt der Import deutlich besser. Steht es nur im Video, bekommst du oft nur ein Teilrezept zum Ergänzen.',
     link_field: 'Link oder geteilter Text',
     link_tip_title: 'Tipp für TikTok ohne Rezept-Text:',
     link_tip_desc: 'Wird das Rezept nur gesprochen: In TikTok Teilen → Video speichern und das Video hier wählen.',
@@ -1181,6 +1182,7 @@ const STRINGS = {
 
     link_sheet_title: 'Paste link',
     link_sheet_sub: 'TikTok (photo & video), YouTube, Instagram, or any recipe site. You can also paste shared text together with the link.',
+    link_desc_hint: 'Tip: Videos with the recipe written in the description import much better. If it is only in the video, you often get a partial recipe to complete.',
     link_field: 'Link or shared text',
     link_tip_title: 'Tip for spoken-only TikToks:',
     link_tip_desc: 'If the recipe is only spoken: in TikTok tap Share → Save video and choose the video here.',
@@ -1922,6 +1924,7 @@ const STRINGS = {
 
     link_sheet_title: 'Вставить ссылку',
     link_sheet_sub: 'TikTok (фото и видео), YouTube, Instagram или сайт с рецептом. Можно вставить текст вместе со ссылкой.',
+    link_desc_hint: 'Совет: видео, где рецепт написан в описании, импортируются заметно лучше. Если рецепт только в видео, чаще получится неполный рецепт, который нужно дополнить.',
     link_field: 'Ссылка или текст со ссылкой',
     link_tip_title: 'Если рецепт в TikTok только на словах:',
     link_tip_desc: 'В TikTok нажми Поделиться → Сохранить видео и выбери видео из галереи.',

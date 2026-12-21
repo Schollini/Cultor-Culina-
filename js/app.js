@@ -15,7 +15,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.20';
+export const APP_VERSION = '0.19.21';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -2960,6 +2960,7 @@ function openLinkSheet() {
     <p class="sheet-sub">${esc(t('link_sheet_sub'))}</p>
     <label class="field"><span>${esc(t('link_field'))}</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
     <button class="link-btn sm" type="button" data-link-paste style="margin:-6px 0 8px">${esc(t('key_paste_btn'))}</button>
+    <p class="sheet-sub" data-link-desc-hint>${esc(t('link_desc_hint'))}</p>
     <p class="sheet-sub">${esc(t('link_privacy'))}</p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
     // Kein automatisches Lesen der Zwischenablage: Das Fenster soll sofort ohne "Einsetzen"-Blase aufgehen.
