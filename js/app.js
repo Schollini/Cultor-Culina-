@@ -2,6 +2,7 @@
 import * as DB from './db.js';
 import * as AI from './ai.js';
 import * as Img from './images.js';
+import { removeText } from './retusche.js';
 import { icon, flagSvg } from './icons.js';
 import * as Catalog from './catalog.js';
 import * as Books from './books.js';
@@ -15,7 +16,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.23';
+export const APP_VERSION = '0.19.24';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1064,15 +1065,19 @@ async function runJob(token) {
 
 // Rezepte, deren Bild noch gesucht wird
 const imagePending = new Set();
+// Rezepte ohne Bild, weil die KI dabei nicht erreichbar war (nicht: weil kein Bild passt)
+const imageFailed = new Set();
+let aiTrouble = 0;
 // Sucht das Gerichtsbild im Hintergrund und hängt es an das schon gespeicherte Rezept
 async function addDishImage(id, title, findImage) {
   let pick = null;
   try { pick = await findImage(); } catch { /* ohne Bild */ }
   imagePending.delete(id);
+  if (pick?.failed) imageFailed.add(id); else imageFailed.delete(id);
   // Inzwischen gelöscht oder selbst ein Bild gewählt: nichts überschreiben
   const r = byId(id);
   if (!r) return;
-  if (pick && !r.imageId) {
+  if (pick?.blob && !r.imageId) {
     try {
       await storeDishImage(r, pick.blob, pick.credit);
       await DB.putRecipe(r);
@@ -1185,30 +1190,39 @@ async function sourceFrames(r) {
 // Aus Video-Bildern nur fertige Ausschnitte vom Gericht machen (ohne Personen): Nur diese werden
 // gezeigt, nie die Rohbilder. Jeder fertige Ausschnitt wird ein zweites Mal auf Personen geprüft.
 const twice = (fn) => fn().catch(() => new Promise((ok) => setTimeout(ok, 4000)).then(fn));
+// Erst streng (keine Person). Bleibt so kein fertiges Gericht übrig, ein zweiter Versuch knapp nur
+// aufs Essen: Gesicht und Kopf nie, ein schmaler Rest Arm oder Kleidung am Rand ist erlaubt.
 async function dishCrops(frames, title) {
+  const strict = await cropPass(frames, title, false);
+  if (strict.some((c) => c.finished)) return strict;
+  return [...await cropPass(frames, title, true), ...strict];
+}
+async function cropPass(frames, title, tight) {
   const batches = [];
   for (let i = 0; i < frames.length; i += 5) batches.push(frames.slice(i, i + 5));
-  const rated = (await Promise.all(batches.map((bt) => twice(() => AI.evaluateDishFrames(bt, title))
+  const rated = (await Promise.all(batches.map((bt) => twice(() => AI.evaluateDishFrames(bt, title, { tight }))
     .then((list) => list.map((x) => ({ ...x, frame: bt[x.index] })))
-    .catch(() => [])))).flat();
+    .catch(() => { aiTrouble += 1; return []; })))).flat();
   rated.sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
     || (Number(b.dishComplete) - Number(a.dishComplete))
     || (Number(b.finishedDish) - Number(a.finishedDish))
     || ((b.score || 0) - (a.score || 0)));
   const out = [];
   for (const x of rated.slice(0, 8)) {
-    out.push({ blob: await Img.shrink(x.frame, DISH_MAX, await fitBox(x.frame, x.box), DISH_Q), text: !!x.textInBox, finished: !!x.finishedDish });
+    // Knappe Ausschnitte nicht mehr vergrößern, sonst rutscht die Person wieder ins Bild
+    out.push({ blob: await Img.shrink(x.frame, DISH_MAX, tight ? x.box : await fitBox(x.frame, x.box), DISH_Q), text: !!x.textInBox, finished: !!x.finishedDish });
   }
   // Geprüft wird der Ausschnitt so, wie er gespeichert würde (also nach dem Vergrößern)
-  return withoutPeople(out);
+  return withoutPeople(out, tight);
 }
-async function withoutPeople(items) {
+async function withoutPeople(items, relaxed = false) {
   if (!items.length) return [];
   try {
     const small = await Promise.all(items.map((c) => Img.shrink(c.blob, 1024)));
-    const ok = await twice(() => AI.verifyNoPeople(small));
+    const ok = await twice(() => AI.verifyNoPeople(small, { relaxed }));
     return items.filter((_, i) => ok[i]);
   } catch {
+    aiTrouble += 1;
     return []; // im Zweifel kein Bild
   }
 }
@@ -1229,20 +1243,21 @@ async function internetPhotos(r, max = 1) {
 }
 // Auswahl: fertige Ausschnitte zum Antippen, dazu „Mehr Bilder: Video aus der Galerie“
 let pickerUrls = [];
-function openFramePicker(r, crops) {
+function openFramePicker(r, crops, { failed = false } = {}) {
   pickerUrls.forEach((u) => URL.revokeObjectURL(u));
   pickerUrls = crops.map((c) => URL.createObjectURL(c.blob));
   const tag = (c) => (c.credit?.symbol ? t('pick_frame_web') : c.text ? t('pick_frame_text') : '');
   openSheet(`<h2 class="sheet-title">${esc(t('pick_frame_title'))}</h2>
-    <p class="sheet-sub">${esc(crops.length ? t('pick_frame_sub') : t('pick_frame_empty'))}</p>
+    <p class="sheet-sub">${esc(crops.length ? t('pick_frame_sub') : t(failed ? 'image_ai_unavailable' : 'pick_frame_empty'))}</p>
     ${crops.length ? `<div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-crop="${i}" aria-label="${esc(t('pick_frame_n', { n: i + 1 }))}"><img src="${u}" alt="">${tag(crops[i]) ? `<span class="frame-tag">${esc(tag(crops[i]))}</span>` : ''}</button>`).join('')}</div>` : ''}
     <div class="btn-col">
+      <button class="btn outline block" type="button" data-more="shot">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>
       <button class="btn ${crops.length ? 'outline' : 'primary'} block" type="button" data-more="video">${icon.video}${esc(t('pick_frame_more'))}</button>
       <p class="muted small center">${esc(t('pick_frame_more_hint'))}</p>
     </div>`,
   (f) => f.addEventListener('click', async (e) => {
     const more = e.target.closest('[data-more]');
-    if (more) { pickVideoForImage(r, crops); return; }
+    if (more) { if (more.dataset.more === 'shot') pickScreenshot(r); else pickVideoForImage(r, crops); return; }
     const b = e.target.closest('[data-crop]');
     if (!b) return;
     const c = crops[Number(b.dataset.crop)];
@@ -1276,6 +1291,59 @@ function pickVideoForImage(r, earlier = []) {
   }, { once: true });
   input.click();
 }
+// Screenshot als Titelbild: Leisten und Knöpfe der Video-App abschneiden, Schrift wegrechnen
+function pickScreenshot(r) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    closeSheet();
+    toast(t('screenshot_busy'), null, 60000);
+    const done = () => document.querySelector('.toast')?.classList.remove('show');
+    try {
+      const shot = await Img.shrink(file, 2800, null, 0.95);
+      const found = await twice(() => AI.screenshotDish(shot, r.title));
+      if (!found) { toast(t('screenshot_none'), null, 7000); return; }
+      const [y0, x0, y1, x1] = found.box;
+      // Schrift-Boxen vom ganzen Bild auf den Ausschnitt umrechnen
+      const texts = found.texts.map(([a, b, c, d]) => [(a - y0) / (y1 - y0), (b - x0) / (x1 - x0), (c - y0) / (y1 - y0), (d - x0) / (x1 - x0)].map((v) => v * 1000));
+      const cut = await Img.shrink(shot, DISH_MAX, found.box, 0.97);
+      const clean = await removeText(cut, texts, DISH_Q);
+      const before = aiTrouble;
+      const [ok] = await withoutPeople([{ blob: clean.blob }], true);
+      if (!ok) { toast(t(aiTrouble > before ? 'image_ai_unavailable' : 'screenshot_none'), null, 7000); return; }
+      done();
+      previewScreenshot(r, ok.blob, clean.left);
+    } catch (ex) { toast(ex.message, null, 7000); }
+  }, { once: true });
+  input.click();
+}
+function previewScreenshot(r, blob, textLeft) {
+  const url = URL.createObjectURL(blob);
+  openSheet(`<h2 class="sheet-title">${esc(t('screenshot_title'))}</h2>
+    <p class="sheet-sub">${esc(t(textLeft ? 'screenshot_text_left' : 'screenshot_sub'))}</p>
+    <img class="shot-preview" src="${url}" alt="">
+    <div class="btn-col">
+      <button class="btn primary block" type="button" data-shot="use">${esc(t('screenshot_use'))}</button>
+      <button class="btn outline block" type="button" data-shot="no">${esc(t('btn_cancel'))}</button>
+    </div>`,
+  (f) => f.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-shot]');
+    if (!b) return;
+    closeSheet();
+    URL.revokeObjectURL(url);
+    if (b.dataset.shot !== 'use') return;
+    try {
+      await storeDishImage(r, blob);
+      await DB.putRecipe(r);
+      imageFailed.delete(r.id);
+      toast(t('safe_image_done'));
+    } catch (ex) { toast(ex.message, null, 7000); }
+    if (route().page === 'r') render();
+  }));
+}
 // Ausschnitt auf ein Format bringen, das die Rezeptseite ganz zeigen kann (4:5 bis 16:9):
 // nur VERGRÖSSERN (nie etwas vom Gericht wegnehmen), gleichmäßig um die Mitte, im Bild bleibend
 async function fitBox(blob, box) {
@@ -1302,6 +1370,7 @@ async function fitBox(blob, box) {
 // Foto der verlinkten Rezeptseite, sonst das ähnlichste frei nutzbare Foto aus dem Internet.
 async function safeDishImage(frames, r, { siteImage = '', siteUrl = '' } = {}) {
   const list = [].concat(frames || []).filter(Boolean);
+  const before = aiTrouble;
   if (list.length) {
     const best = (await dishCrops(list, r.title)).find((c) => c.finished);
     if (best) return { blob: best.blob };
@@ -1316,7 +1385,7 @@ async function safeDishImage(frames, r, { siteImage = '', siteUrl = '' } = {}) {
       if (ok) return { blob: ok.blob, credit: { source: host || 'Rezeptseite', url: siteUrl || [].concat(siteImage)[0] } };
     }
   }
-  return (await internetPhotos(r))[0] || null;
+  return (await internetPhotos(r))[0] || (aiTrouble > before ? { failed: true } : null);
 }
 
 async function fetchProxiedImage(cdnUrl) {
@@ -1481,7 +1550,7 @@ function viewRecipe(id) {
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
       ${steps.length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
-      ${!img && !imagePending.has(r.id) && ['link', 'video'].includes(src.kind) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_none'))}</span></p>
+      ${!img && !imagePending.has(r.id) && ['link', 'video'].includes(src.kind) ? `<p class="hint">${icon.image}<span>${esc(t(imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
       <div class="btn-col"><button class="btn outline block" type="button" data-act="own-photo">${icon.camera}${esc(t('btn_own_photo_add'))}</button>
       <button class="btn outline block" type="button" data-act="video-image">${icon.video}${esc(t('btn_video_image'))}</button></div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
@@ -1530,6 +1599,7 @@ function viewRecipe(id) {
       <div class="btn-col">
         <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
         ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="safe-image">${icon.image}${esc(t('btn_safe_image'))}</button>` : ''}
+        ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="shot-image">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>` : ''}
         <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
       </div>
@@ -3658,6 +3728,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'video-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickVideoForImage(r); } break;
+    case 'shot-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickScreenshot(r); } break;
     case 'safe-image': {
       if (!r) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
@@ -3665,8 +3736,9 @@ document.addEventListener('click', async (e) => {
       el.innerHTML = `${icon.image}${esc(t('safe_image_loading'))}`;
       try {
         const frames = await sourceFrames(r);
+        const before = aiTrouble;
         const [crops, web] = await Promise.all([frames.length ? dishCrops(frames, r.title) : [], internetPhotos(r, 3)]);
-        openFramePicker(r, [...crops, ...web]);
+        openFramePicker(r, [...crops, ...web], { failed: aiTrouble > before });
       } catch (ex) { toast(ex.message, null, 7000); }
       el.disabled = false;
       el.innerHTML = `${icon.image}${esc(t('btn_safe_image'))}`;

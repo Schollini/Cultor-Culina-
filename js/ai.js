@@ -1192,7 +1192,8 @@ const FRAME_SCHEMA = {
   required: ['images'],
 };
 // Bewertet bis zu 6 Bilder und gibt alle brauchbaren Ausschnitte zurück (ohne Person), bestes zuerst
-export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000 } = {}) {
+// tight = zweiter Versuch, wenn der Koch direkt über oder hinter dem Essen steht: knapp nur aufs Essen
+export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000, tight = false } = {}) {
   const list = (blobs || []).filter(Boolean).slice(0, 6);
   if (!list.length) return [];
   const controller = new AbortController();
@@ -1203,6 +1204,7 @@ export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000 } = {
     'Lege den Ausschnitt so, dass KEINE eingeblendete Schrift, kein Untertitel, kein Logo und kein Sticker darin ist (nimm z. B. nur den Teil über oder unter der Schrift). Lege ihn so, dass KEIN Gesicht, Mund, Kinn, Bart, Kopf und kein Oberkörper eines Menschen darin ist. Hände oder Finger am Gericht sind in Ordnung.',
     'Sag danach ehrlich, ob das Gericht vollständig drin ist (dishComplete) und ob trotzdem Schrift (textInBox) oder eine Person (personInBox) im Ausschnitt bleibt.',
     'Ist auf einem Bild gar kein Gericht zu sehen, gib box [0,0,0,0] und score 1.',
+    ...(tight ? ['AUSNAHME, sie geht den Regeln oben vor: Steht ein Mensch direkt über oder hinter dem Essen, schneide KNAPP nur auf das Essen zu, ohne Rand, oben genau an der Oberkante des Essens. Ein schmaler Rest von Kleidung, Arm oder Hand in den Ecken ist dann erlaubt. personInBox = true nur, wenn Gesicht, Mund, Kinn, Bart, Haare, Kopf oder Hals im Ausschnitt sind, oder wenn Kleidung und Arme mehr als ein Viertel des Ausschnitts füllen.'] : []),
   ].join('\n');
   const parts = [];
   for (let i = 0; i < list.length; i += 1) {
@@ -1244,13 +1246,34 @@ export function youTubeFrameUrls(id) {
 
 // ---------- Zweite Prüfung: Ist auf den fertigen Ausschnitten wirklich niemand zu sehen?
 // Nur ein klares „nein“ zählt. Fehlt die Antwort, gilt das Bild als nicht frei.
-export async function verifyNoPeople(blobs, { timeoutMs = 30000 } = {}) {
+export async function verifyNoPeople(blobs, { timeoutMs = 30000, relaxed = false } = {}) {
   const list = (blobs || []).slice(0, 8);
   if (!list.length) return [];
   const answer = await askAboutImages(list, [
-    'Prüfe jedes Bild streng. people = true, sobald IRGENDWO auch nur teilweise ein Gesicht, Auge, Nase, Mund, Lippen, Zähne, Kinn, Bart, Haare, Kopf, Hals oder Oberkörper eines Menschen zu sehen ist, auch unscharf, klein oder am Rand, oder wenn gerade jemand abbeißt. Nur Hände oder Finger allein sind erlaubt. Im Zweifel people = true.',
+    relaxed
+      ? 'Prüfe jedes Bild streng. people = true, sobald IRGENDWO auch nur teilweise ein Gesicht, Auge, Nase, Mund, Lippen, Zähne, Kinn, Bart, Haare, Kopf oder Hals eines Menschen zu sehen ist, auch unscharf, klein oder am Rand, oder wenn gerade jemand abbeißt. Erlaubt sind Hände sowie ein schmaler Rest von Arm oder Kleidung am Rand. Füllen Kleidung und Arme mehr als ein Viertel des Bildes: people = true. Im Zweifel people = true.'
+      : 'Prüfe jedes Bild streng. people = true, sobald IRGENDWO auch nur teilweise ein Gesicht, Auge, Nase, Mund, Lippen, Zähne, Kinn, Bart, Haare, Kopf, Hals oder Oberkörper eines Menschen zu sehen ist, auch unscharf, klein oder am Rand, oder wenn gerade jemand abbeißt. Nur Hände oder Finger allein sind erlaubt. Im Zweifel people = true.',
   ].join('\n'), { people: { type: 'boolean' } }, timeoutMs);
   return list.map((_, i) => answer.find((x) => x.index === i)?.people === false);
+}
+
+// Screenshot eines Videos: wo liegt das Gericht (ohne die Bedienelemente der Video-App) und wo
+// liegt eingeblendete Schrift darauf, die weggerechnet werden soll. Boxen in 0–1000.
+export async function screenshotDish(blob, title, { timeoutMs = 45000 } = {}) {
+  const box = { type: 'array', items: { type: 'number' } };
+  const answer = await askAboutImages([blob], [
+    `Bildschirmfoto eines Koch-Videos (z. B. TikTok) zum Rezept „${title}“.`,
+    'box: [ymin, xmin, ymax, xmax] 0–1000, das fertige Gericht möglichst groß und vollständig, als Titelbild für ein Kochbuch. Die Box enthält NICHTS von der Bedienoberfläche: keine Statusleiste, keine Reiter oben, keine Knöpfe und Zahlen rechts, keine Beschreibung, keinen Kontonamen, keine Leisten unten.',
+    'Kein Gesicht, Mund, Kinn, Bart, Haare, Kopf oder Hals in der Box. Ein schmaler Rest Kleidung, Arm oder Hand am Rand ist erlaubt.',
+    'texts: je eine eng anliegende Box [ymin, xmin, ymax, xmax] (0–1000 bezogen auf das GANZE Bild) für jede eingeblendete Schrift, Zahl, jeden Untertitel oder Sticker, der innerhalb von box liegt. Schrift auf Verpackungen im echten Bild zählt nicht.',
+    'found = false, wenn kein Gericht ohne Person ausgeschnitten werden kann.',
+  ].join('\n'), { found: { type: 'boolean' }, box, texts: { type: 'array', items: box } }, timeoutMs);
+  const x = answer[0];
+  const four = (b) => Array.isArray(b) && b.length === 4 && b.every((v) => Number.isFinite(Number(v)));
+  if (!x?.found || !four(x.box)) return null;
+  const b = x.box.map((v) => Math.min(1000, Math.max(0, Number(v))));
+  if (b[2] - b[0] < 150 || b[3] - b[1] < 250) return null;
+  return { box: b, texts: (Array.isArray(x.texts) ? x.texts : []).filter(four).map((t) => t.map(Number)) };
 }
 
 // Sucht unter freien Fotos die, die dem Gericht am nächsten kommen. Gibt die Nummern zurück, bestes zuerst.
