@@ -581,6 +581,7 @@ function core(lines) {
 const AMOUNT_ONLY = when(/^.{0,16}[\d½⅓⅔¼¾⅛]/, `^(?:${ABOUT} ?)?${NUM}(?: ?[-–] ?${NUM})? ?(?:(?:${UNIT})\\.?)?$`, 'iu');
 const UNIT_ONLY = when(/^\p{L}[^\s]{0,10}(?: ?\p{L}+){0,2}\.?$/u, `^(?:${UNIT})\\.?$`, 'iu');
 // „Картофель 5“ / „шт.“ und „Соль“ / „по вкусу“
+const PURPOSE_ONLY = new RegExp(`^${NUM}(?: ?[-–] ?${NUM})? ?(?:${UNIT})\\.? ?(?:[—–-] ?)?(?:в|на|для|zum|zur|für|for|to) (?:тест|панир|соус|жарк|посып|die |den |das |the )?\\p{L}+`, 'iu');
 const TASTE_ONLY = /^(?:nach (?:geschmack|belieben|bedarf)|to taste|as needed|по вкусу|за смаком|q\. ?b\.?|quanto basta|al gusto)$/iu;
 const NAME_NUMBER = new RegExp(`^\\p{L}.{1,60} ${NUM}$`, 'u');
 const joinUnits = (list) => list.reduce((all, r) => {
@@ -715,7 +716,7 @@ function groupsOnPage(names, lines) {
   let best = { hits: 0, groups: [], end: 0, start: 0 };
   texts.map((x, i) => (same(x, keys[0]) ? i : -1)).filter((i) => i >= 0).slice(0, 10).forEach((start) => {
     let group = '';
-    const heading = (line) => { const h = headingOf(line); if (h && (h.group || h.sec)) group = h.group; return h; };
+    const heading = (line) => { const h = headingOf(line); if (h && (h.group || h.sec)) group = h.sec === 'end' && TOOLS.test(line) ? 'Utensilien' : h.group; return h; };
     lines.slice(Math.max(0, start - 9), start).forEach((line, k, all) => {
       if (!all.slice(0, k + 1).some((x) => headingOf(x)?.sec === 'ingr') || heading(line) || !group || !words(line) || BUTTON.test(line) || AMOUNT_ONLY(line)) return;
       // „Für das Backblech / Backpapier / Mürbeteig für Vanillekipferl / 280 g / Weizenmehl“: Die Gruppe steht direkt über der ersten Zutat
@@ -756,6 +757,44 @@ function tipsOnPage(lines, about) {
   return out;
 }
 
+// Manche Seiten zerlegen jede Zutat in Stücke: „Чеснок“, „(средние дольки)“, „—“, „2 зуб.“
+const inOnePiece = (list) => list.reduce((all, x) => {
+  const last = all[all.length - 1];
+  if (last && (/(?:^|\s)[—–/-]$/.test(last) || /^[—–/-]$/.test(x) || /^\([^()]*\)[.,;]?$/.test(x))) all[all.length - 1] = `${last} ${x}`; else all.push(x);
+  return all;
+}, []);
+// Gestaltungsregeln der Seite, die zwischen die Schritte geraten sind: „padding: 12px 8px;“
+const withoutCss = (list) => (list.some((x) => /^[^а-яё]*\{$/iu.test(x)) ? list.filter((x) => !/^(?:[^а-яёäöüß]*[{},]|[\w-]+: ?[^;]*;|\/\*|\*\/)$/iu.test(x)) : list);
+// Verweise mitten in der Anleitung: „Смотрите мастер-класс … ЗДЕСЬ“, „Das Video findest du hier“
+const LINK_OUT = /^(?:смотрите (?:также|мастер|видео|ещё)|(?:see|read|watch) also|lies auch|mehr dazu)|👉\P{L}*(?:здесь|тут|hier|here)\P{L}*$/iu;
+// Zutaten und Schritte des Rezept-Blocks geradeziehen, wenn die Seite sie falsch eingetragen hat
+function tidyBlock(ingredients, method) {
+  let items = ingredients;
+  let steps = method;
+  // „Творог“, „500 грамм“, „Яйцо“, „1 шт.“: Name und Menge als eigene Einträge
+  if (items.filter((x) => AMOUNT_ONLY(x)).length >= 3) items = joinAmounts([{ text: 'Zutaten:' }, ...items.map((text) => ({ text }))]).slice(1).map((x) => x.text);
+  // „3-4 ст. л. - в тесто, остальное для панировки“ gehört zur Zutat davor
+  items = items.reduce((all, x) => { if (all.length && PURPOSE_ONLY.test(x)) all[all.length - 1] += ` (${x})`; else all.push(x); return all; }, []);
+  // Die ganze Zubereitung steht bei den Zutaten
+  const told = steps.length ? -1 : items.findIndex((x, i) => i >= 2 && words(x) >= 6 && isAction(x) && isSentence(x));
+  if (told > 0 && items.slice(told).filter((x) => words(x) >= 6).length >= Math.max(2, (items.length - told) * 0.6)) {
+    steps = items.slice(told);
+    items = items.slice(0, told).filter((x) => !(words(x) > 9 && isSentence(x) && !parseIngredient(x).amount));
+  }
+  // „1 Отварите овощи“ und darunter der Absatz dazu: ein Schritt
+  const no = steps.map((x) => Number(x.match(/^(\d{1,2}) (?=\p{Lu})/u)?.[1] || 0));
+  const run = no.filter(Boolean);
+  if (run.length >= 3 && run.every((n, i) => n === i + 1)) {
+    steps = steps.flatMap((x, i) => {
+      if (no[i] && words(x) <= 9 && !/[.!?:]$/.test(x) && steps[i + 1] && !no[i + 1]) return [];
+      const above = i && no[i - 1] && words(steps[i - 1]) <= 9 && !/[.!?:]$/.test(steps[i - 1]) && !no[i] ? `${steps[i - 1].replace(/^\d+ /, '')}. ` : '';
+      return [`${above}${no[i] ? x.replace(/^\d+ /, '') : x}`];
+    });
+  }
+  steps = steps.filter((x) => !LINK_OUT.test(x));
+  return { items, steps: joined(steps) }; // Manche Seiten brechen die Schritte mitten im Satz um
+}
+
 export function pageSource(page) {
   const r = page?.recipe || {};
   const lines = String(page?.text || '').split('\n').map(tidy).filter(Boolean);
@@ -766,9 +805,8 @@ export function pageSource(page) {
   };
   // „garlic (, minced ((Note 2)))“: Manche Seiten setzen Klammern und Kommas doppelt
   const clean = (v) => tidy(v).replace(/ ?\(\s*,\s*/g, ' (').replace(/\(\(([^()]*)\)\)/g, '($1)').replace(/ +(?=[,)])/g, '');
-  const usable = (list) => { const x = (list || []).map(clean).filter((v) => /\p{L}/u.test(v)); return x.some((v) => BROKEN.test(v)) ? [] : x; };
-  const items = usable(r.ingredients);
-  const steps = joined(usable(r.steps)); // Manche Seiten brechen die Schritte mitten im Satz um
+  const usable = (list) => { const x = withoutCss((list || []).map(clean)).filter((v) => /\p{L}/u.test(v)); return x.some((v) => BROKEN.test(v)) ? [] : x; };
+  const { items, steps } = tidyBlock(usable(inOnePiece((r.ingredients || []).map(clean))), usable(r.steps));
   if (items.length < 2 || items.some(isGlued) || !items.some((x) => parseIngredient(x).amount)) return { lines: core(label(textRows(page?.text, true))), facts };
 
   const rows = [];
@@ -777,6 +815,7 @@ export function pageSource(page) {
   let group = '';
   items.forEach((text, i) => {
     const wanted = own.some(Boolean) ? own[i]?.group : found.groups[i];
+    if (/^(?:un?tensilien|zubehör|equipment|küchen(?:geräte|helfer|utensilien)|kitchen tools|инвентарь|посуда)/iu.test(wanted || '')) return; // „Utensilien: Gratinform“
     if (wanted !== undefined && wanted !== group) { group = wanted; if (group) rows.push({ text: `${group}:`, kind: 'head', group, gap: true }); }
     if (!own[i]) rows.push({ text, kind: 'ingr', group, gap: !rows.length });
   });
@@ -1242,7 +1281,7 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
       // „Zwiebeln“ aus einem Schritt, die schon in der Zutatenliste stehen
       && !(x.line?.kind === 'step' && (x.i.amount ? fromList(x).some((y) => related(y.i.name, x.i.name) && y.i.amount === x.i.amount) : sameLang && overlap(x.i.name, fromList(x).map((y) => y.i.name).join(' ')) > 0.7)));
     ingredients = ingredients.map((x, _, all) => (x.line ? { ...checkAmount(x.i, x.line, all.filter((y) => y.line === x.line).map((y) => y.i), lines, lang, sameLang, certain(x)), line: x.line.n } : x.i));
-    ingredients.forEach((i) => { if (i.note && (/mittelwert|durchschnitt|average|среднее/iu.test(i.note) || repeats(i))) i.note = ''; });
+    ingredients.forEach((i) => { if (i.note && (/mittelwert|durchschnitt|average|среднее|(?:geschätzt|gemittelt|estimated) (?:aus|from) /iu.test(i.note) || repeats(i))) i.note = ''; });
     // Übersetzt und ohne Zeile: Die Zutat bleibt stehen, ihre Menge nur, wenn es sie in der Vorlage gibt
     if (!open && !sameLang) ingredients = ingredients.map((i) => (lines[i.line - 1]?.kind || !i.amount || lines.some((l) => content(l) && fitOf(i, l) === 2) ? i : { ...i, amount: 0, amountMax: 0, unit: '' }));
   }

@@ -87,7 +87,7 @@ const LEAD = new RegExp(`^(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))?(?: ?[x×](?= |
 // „Mehl 500 g“, „Mука – 5 EL (gestrichen), 2 EL zum Bestäuben“, „Butter: 100 g oder Margarine“
 const STATE = '(?:[СC][0-3]|(?:größe |gr\\.? ?)?[SMLX]{1,2}(?!\\p{L})|\\p{L}*ge\\p{L}{2,}(?:en|t)|weich|zimmerwarm|lauwarm|warm|kalt|frisch|fein|grob|roh|trocken|reif|flüssig|mehlig\\p{L}*|festkochend|fresh|soft|cold|frozen|(?:от|с)варить|(?:об|по)жарить|нарезать|порезать|натереть|измельчить|растопить|размягчить|просеять|\\p{L}{3,}(?:ed|ая|ый|ий|ое|ее|ые|ие|ой))';
 const SORT = /^(?:[СC][0-3]|[Gg]r(?:öße|\.)?|[SMLX]{1,2})(?!\p{L})/u; // „Яйцо 1 шт. С1“, „Eier 2 Stück Größe M“
-const TAIL = when(/\p{L}.*[\d½⅓⅔¼¾⅛]/u, `^(?<name>.*?\\p{L}.*?)(?: ?[—–:=-]+ ?| )(?<about>${ABOUT} ?)?(?<a>${NUM})(?:${TO}(?<b>${NUM}))? ?(?:(?<big>${SIZE}) )?(?<unit>${UNIT})?${PLURAL}(?:,? (?<size>(?:${SIZE})(?: размера)?))?(?: ?\\((?<inside>[^()]{2,80})\\))?(?:,(?!\\d) ?(?<note>.{3,70})| (?:[–-] )?(?<more>(?:oder|or|или|або|für|for|для)(?!\\p{L}).{2,70}|\\+ ?.{2,60}| ?(?<state>${STATE}(?: (?:(?:und|and|и|та) )?\\p{L}+){0,3}))| ?[(=].*)?$`, 'iu');
+const TAIL = when(/\p{L}.*[\d½⅓⅔¼¾⅛]/u, `^(?<name>.*?\\p{L}.*?)(?: ?[—–:=-]+ ?| )(?<about>${ABOUT} ?)?(?<a>${NUM})(?:${TO}(?<b>${NUM}))? ?(?:(?<big>${SIZE}) )?(?<unit>${UNIT})?${PLURAL}(?:,? (?<size>(?:${SIZE})(?: размера)?))?(?: ?\\((?<inside>[^()]{2,80})\\))?(?:,(?!\\d) ?(?<note>.{3,70})| (?:[–-] )?(?<more>(?:oder|or|или|або|für|for|для)(?!\\p{L}).{2,70}|(?:zum|zur) \\p{Lu}.{2,50}|(?:в|на) (?:тест|панир|соус|жарк|посып|смаз|начин|крем|глаз|подач|форм).{0,60}|\\d+(?:[.,]\\d+)? ?%.{0,20}|\\+ ?.{2,60}| ?(?<state>${STATE}(?: (?:(?:und|and|и|та) )?\\p{L}+){0,3}))| ?[(=].*)?$`, 'iu');
 // „Лук — половинка“, „Zwiebel - eine halbe“
 const TAIL_HALF = /^(.*?\p{L}.*?) ?[—–:-] ?(?:половин(?:к)?[ау]|(?:eine? )?halbe[rs]?|(?:die )?hälfte|half)$/iu;
 // „Dose Mais“, „Becher Sahne“, „Банка кукурузы“, „Кукуруза — баночка“: ohne Zahl ist es eine
@@ -137,7 +137,7 @@ export function unitOf(word) {
   if (!hit) return { id: '', unit: String(word ?? '').trim() };
   if (hit[2]) return { id: hit[0], unit: hit[2] };
   if (/^ст$/i.test(w)) return { id: hit[0], unit: 'стак.' };
-  return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stc?k|st|шт|зубч|стак|ст|щепот|десерт\.л)$/i.test(w) ? `${w}.` : w };
+  return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stc?k|st|шт|зубч?|стак|ст|щепот|десерт\.л)$/i.test(w) ? `${w}.` : w };
 }
 
 // Schreibweise der Grundeinheiten in der Sprache der App
@@ -312,7 +312,11 @@ const parsed = memo((line) => {
   m = s.length < 90 && TAIL_INSIDE(s);
   if (m) return out(toNumber(m[3]), m[4] ? toNumber(m[4]) : 0, m[2], unitOf(m[5]), m[1], (m[6] || '').trim());
   m = s.length < 90 && TASTY.test(s) && s.match(TASTE);
-  if (m) return { ...out(0, 0, false, { id: '', unit: '' }, '', [m[2], m[3]].filter(Boolean).join(', ')), name: tidy(m[1].replace(/\s+\d+$/, '')) }; // „Salz, Pfeffer nach Geschmack“ bleibt zusammen, „Pfeffer 1 nach Geschmack“ verliert die Zahl
+  if (m) { // „Salz, Pfeffer nach Geschmack“ bleibt zusammen, „Pfeffer 1 nach Geschmack“ verliert die Zahl
+    const name = tidy(m[1].replace(/\s+\d+$/, ''));
+    const [, food, aside] = (name.endsWith(')') && name.match(ASIDE_LAST)) || [];
+    return { ...out(0, 0, false, { id: '', unit: '' }, '', [aside, m[2], m[3]].filter(Boolean).join(', ')), name: food || name };
+  }
   m = s.length < 90 && s.match(/^(.*?\p{L}[\p{L})]*) ?[—–-] ?((?:для|zum|zur|für|for|to) .*\p{L}.*)$/iu);
   if (m && !/\d/.test(m[1])) return out(0, 0, false, { id: '', unit: '' }, m[1], m[2]);
   m = s.match(FOR_WHAT);

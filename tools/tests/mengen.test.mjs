@@ -71,7 +71,7 @@ test('Einheiten aus türkischen, italienischen, französischen, spanischen und r
   ['1 yemek kaşığı salça', 1, 0, 'EL', 'salça', ''],
   ['2 cuillères à soupe de sucre', 2, 0, 'EL', 'sucre', ''],
   ['1/4 de cebolla', 0.25, 0, '', 'cebolla', ''],
-  ['Чеснок — 2 зуб.', 2, 0, 'зуб', 'Чеснок', ''],
+  ['Чеснок — 2 зуб.', 2, 0, 'зуб.', 'Чеснок', ''],
   ['500 g De Cecco Spaghetti', 500, 0, 'g', 'De Cecco Spaghetti', ''],
 ]));
 
