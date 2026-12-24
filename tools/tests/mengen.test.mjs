@@ -1,7 +1,7 @@
 // Zutatenzeilen ohne KI lesen: so, wie sie in Beschreibungen, auf Rezeptseiten und in Kommentaren wirklich stehen
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { measuresIn, parseIngredient, splitAmounts, unitLabel, unitName, unitOf } from '../../js/mengen.js';
+import { measuresIn, parseIngredient, splitAmounts, tidy, unitLabel, unitName, unitOf } from '../../js/mengen.js';
 
 // Zeile → Menge, Obergrenze, Einheit, Name, Zusatz
 const lies = (zeile) => { const i = parseIngredient(zeile); return [i.amount, i.amountMax, i.unit, i.name, i.note]; };
@@ -71,7 +71,7 @@ test('Einheiten aus türkischen, italienischen, französischen, spanischen und r
   ['1 yemek kaşığı salça', 1, 0, 'EL', 'salça', ''],
   ['2 cuillères à soupe de sucre', 2, 0, 'EL', 'sucre', ''],
   ['1/4 de cebolla', 0.25, 0, '', 'cebolla', ''],
-  ['Чеснок — 2 зуб.', 2, 0, 'зуб', 'Чеснок', ''],
+  ['Чеснок — 2 зуб.', 2, 0, 'зуб.', 'Чеснок', ''],
   ['500 g De Cecco Spaghetti', 500, 0, 'g', 'De Cecco Spaghetti', ''],
 ]));
 
@@ -166,3 +166,100 @@ test('Wörter vor der Menge: „je 1 TL“, „max. 3 EL“, „knapp 200 ml“'
   ]);
   assert.equal(parseIngredient('knapp 200 ml Milch').about, true);
 });
+
+test('„1-1/2 cups“ sind anderthalb, kein Bereich', () => {
+  pruefe([
+    ['1-1/2 cups milk', 1.5, 0, 'cups', 'milk', ''],
+    ['2 – 1/4 tsp salt', 2.25, 0, 'tsp', 'salt', ''],
+    ['1/2-1 TL Chili', 0.5, 1, 'TL', 'Chili', ''],
+    ['1/3rd cup oil', 1 / 3, 0, 'cup', 'oil', ''],
+  ]);
+  assert.equal(tidy('10-12 Stück'), '10-12 Stück');
+});
+
+test('Klammern hinter dem Namen oder hinter der Einheit sind ein Zusatz', () => pruefe([
+  ['3 Eier (Größe M)', 3, 0, '', 'Eier', 'Größe M'],
+  ['500 g Mehl (Type 405), gesiebt', 500, 0, 'g', 'Mehl', 'Type 405, gesiebt'],
+  ['1/2 Würfel Hefe (oder 8 g Trockenhefe)', 0.5, 0, 'Würfel', 'Hefe', 'oder 8 g Trockenhefe'],
+  ['600 g Hähnchen (ohne Haut (und Knochen)), gewürfelt', 600, 0, 'g', 'Hähnchen', 'ohne Haut (und Knochen), gewürfelt'],
+  ['4 – 5 штук (крупные) помидоры', 4, 5, 'штук', 'помидоры', 'крупные'],
+  ['1 Pck. (8 g) Backpulver', 1, 0, 'Pck.', 'Backpulver', '8 g'],
+  ['Zwiebel(n)', 0, 0, '', 'Zwiebel(n)', ''],
+]));
+
+test('Packungen mit Größe: „2 x 250 g Tofu“, „1 (400 g) Dose“', () => pruefe([
+  ['2 x 250 g Räuchertofu', 2, 0, '', 'Räuchertofu', '250 g'],
+  ['1 x 400 g Dose Tomaten', 1, 0, 'Dose', 'Tomaten', '400 g'],
+  ['1 Dose (400 g) Kichererbsen', 1, 0, 'Dose', 'Kichererbsen', '400 g'],
+  ['13 oz coconut milk (400 ml)', 400, 0, 'ml', 'coconut milk', ''],
+]));
+
+test('Ungenaue Mengen: „6+ Zehen“, „270 +/- g“', () => {
+  for (const [zeile, menge, einheit, name] of [['6+ Zehen Knoblauch', 6, 'Zehen', 'Knoblauch'], ['270 +/- g Wasser', 270, 'g', 'Wasser'], ['+/- 9 g Salz', 9, 'g', 'Salz']]) {
+    const i = parseIngredient(zeile);
+    assert.deepEqual([i.amount, i.unit, i.name, i.about], [menge, einheit, name, true], zeile);
+  }
+});
+
+test('Zwei Angaben, eine Zutat: „1 kg 200 g“, „200 ml + 2 EL“, „… oder 7 g Trockenhefe“', () => pruefe([
+  ['1 kg 200 g Mehl', 1200, 0, 'g', 'Mehl', ''],
+  ['2 кг, 500 г картофеля', 2500, 0, 'г', 'картофеля', ''],
+  ['200 ml + 2 EL Milch', 200, 0, 'ml', 'Milch', '+ 2 EL'],
+  ['300 g Mehl + 2 EL für die Arbeitsfläche', 300, 0, 'g', 'Mehl', '+ 2 EL für die Arbeitsfläche'],
+  ['1 Würfel Hefe oder 7 g Trockenhefe', 1, 0, 'Würfel', 'Hefe', 'oder 7 g Trockenhefe'],
+]));
+
+test('Packung oder Stück ohne Zahl: „Dose Mais“, „Eier 3“, „половинка“', () => pruefe([
+  ['Dose Mais', 1, 0, 'Dose', 'Mais', ''],
+  ['Банка кукурузы', 1, 0, 'Банка', 'кукурузы', ''],
+  ['Кукуруза - баночка', 1, 0, 'баночка', 'Кукуруза', ''],
+  ['Лук — половинка', 0.5, 0, '', 'Лук', ''],
+  ['Zwiebel - eine halbe', 0.5, 0, '', 'Zwiebel', ''],
+  ['Eier 3', 3, 0, '', 'Eier', ''],
+  ['Tag 3', 0, 0, '', 'Tag 3', ''],
+]));
+
+test('Menge hinter dem Namen: Prozente, Zustand und Größe gehören nicht zur Menge', () => pruefe([
+  ['Milch 3,5 % - 200 ml', 200, 0, 'ml', 'Milch 3,5 %', ''],
+  ['рис 4 ст. л. отварить', 4, 0, 'ст. л.', 'рис', 'отварить'],
+  ['Яйцо 1 шт. С1', 1, 0, 'шт.', 'Яйцо', 'С1'],
+  ['вырезка 500 грамм Свинина', 500, 0, 'г', 'Свинина', 'вырезка'],
+  ['Mehl 500 g oder etwas mehr', 500, 0, 'g', 'Mehl', 'oder etwas mehr'],
+]));
+
+test('Nur Eigenschaften vor dem ersten Komma: Die Zutat kommt erst danach', () => pruefe([
+  ['2 lb boneless, skinless chicken thighs, cut into chunks', 2, 0, 'lb', 'boneless, skinless chicken thighs', 'cut into chunks'],
+  ['1 tbsp peeled, grated ginger', 1, 0, 'tbsp', 'peeled, grated ginger', ''],
+]));
+
+test('Verwechslungsgefahr: Sternanis, Nelken, Minze und gehackter Knoblauch', () => pruefe([
+  ['2 star anise', 2, 0, '', 'star anise', ''],
+  ['3 Nelken', 3, 0, '', 'Nelken', ''],
+  ['Knoblauch - 3 Nelken', 3, 0, 'Zehen', 'Knoblauch', ''], // schlecht übersetzt aus „3 cloves“
+  ['3 minced garlic cloves', 3, 0, '', 'minced garlic cloves', ''],
+  ['10 mint leaves', 10, 0, '', 'mint leaves', ''],
+  ['10 min kochen', 0, 0, '', '10 min kochen', ''],
+]));
+
+test('Schreibweisen: „1/4 c“, „gms“, „nos.“, „càs“, „3 ст.“, „с.л“, „2. 5 стакана“', () => pruefe([
+  ['1/4 c sugar', 0.25, 0, 'cup', 'sugar', ''],
+  ['100 gms butter', 100, 0, 'g', 'butter', ''],
+  ['2 nos. onions', 2, 0, 'pcs', 'onions', ''],
+  ['1 càs de sucre', 1, 0, 'EL', 'sucre', ''],
+  ['3 ст. муки', 3, 0, 'стак.', 'муки', ''],
+  ['3 с.л. сахара', 3, 0, 'ст. л.', 'сахара', ''],
+  ['2. 5 стакана муки', 2.5, 0, 'стакана', 'муки', ''],
+  ['1. Quark - 250 g', 250, 0, 'g', 'Quark', ''],
+]));
+
+test('Backform, Temperatur und Portionen sind keine Mengen', () => {
+  assert.deepEqual(splitAmounts('Blech 30 x 40 cm 500 g Mehl 2 Eier'), ['Blech 30 x 40 cm', '500 g Mehl', '2 Eier']);
+  for (const zeile of ['400F', 'bake at 400F', '7 порций', '1 порция = 402,5 гр.', '10 – 15 Minuten', '2 ème étape']) assert.equal(parseIngredient(zeile).amount, 0, zeile);
+});
+
+test('Zweck und Geschmack vor der Zutat', () => pruefe([
+  ['Zum Bestreichen 1 Eigelb', 1, 0, '', 'Eigelb', 'zum Bestreichen'],
+  ['Öl - zum Braten', 0, 0, '', 'Öl', 'zum Braten'],
+  ['nach Geschmack Salz', 0, 0, '', 'Salz', 'nach Geschmack'],
+  ['по вкусу Перец', 0, 0, '', 'Перец', 'по вкусу'],
+]));

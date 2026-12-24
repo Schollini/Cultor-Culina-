@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { checkRecipe, fillIn, introOf, isWhole, languageOf, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
+import { checkRecipe, fillIn, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -701,6 +701,9 @@ function sourceHints(data, recipe) {
   ].filter(Boolean).join(' ');
 }
 
+// Mehrere Zutaten, aber als Schritt nur „bei 180 Grad 40 Minuten backen“: Die Zubereitung fehlt
+const bakes = (recipe) => recipe.ingredients.length >= 4 && onlyBaking(recipe.steps.map((s) => s.text));
+
 // Keine KI erreichbar: Zutaten und Schritte wörtlich aus der Vorlage, ohne Übersetzung. null, wenn das kein Rezept ergibt.
 // noAi: Die KI kann das später nachholen (finishRecipe).
 function recipeWithoutAi(src) {
@@ -710,7 +713,7 @@ function recipeWithoutAi(src) {
   const intro = introOf(src.facts.description);
   const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
-  return { ...recipe, incomplete: !recipe.steps.length, problem: tr_('source_no_ai'), noAi: true };
+  return { ...recipe, incomplete: !recipe.steps.length || bakes(recipe), problem: tr_('source_no_ai'), noAi: true };
 }
 
 // media: ein Video, das zur Vorlage gehört. Dann dürfen Zutaten und Schritte auch von dort kommen.
@@ -750,7 +753,7 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
     const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
     recipe.problem = [sourceHints(data, recipe), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');
     if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings);
-    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || (data.complete === false && recipe.steps.length <= 3))) recipe.incomplete = true;
+    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || (data.complete === false && recipe.steps.length <= 3) || bakes(recipe))) recipe.incomplete = true;
     return { recipe, model };
   } finally {
     limit.done();

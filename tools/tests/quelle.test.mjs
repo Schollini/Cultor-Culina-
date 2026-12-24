@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
+import { introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -251,8 +251,8 @@ test('Dieselbe Zutat in zwei Gruppen: jede behält ihre Zeile, auch wenn die KI 
 const CURRY = readSource('INGREDIENTS\n600 g chicken thighs\n1 tsp each salt, cumin and paprika\n2 (14 ounce) cans tomatoes\n1-2 tbsp oil\n1 onion\nBasmati rice\n\nINSTRUCTIONS\nCut the chicken into cubes and mix it with the spices.\nHeat the oil and fry the onion for 5-7 minutes.\nAdd the tomatoes and simmer for 15 minutes.\nServe with rice.');
 const curry = () => ({
   language: 'en',
-  ingredients: [[2, 'Hähnchenschenkel', 600, 'g'], [3, 'Salz', 1, 'TL'], [3, 'Kreuzkümmel', 1, 'TL'], [3, 'Paprikapulver', 1, 'TL'], [4, 'Tomaten', 2, 'Dosen'], [5, 'Öl', 1.5, 'EL'], [6, 'Zwiebel', 1, ''], [7, 'Basmatireis', 0, '']].map(([line, name, amount, unit]) => ({ line, name, amount, unit })),
-  steps: [[[9], 'Hähnchen würfeln und mit den Gewürzen mischen.'], [[10], 'Öl erhitzen und die Zwiebel 6 Minuten braten.'], [[11], 'Tomaten zugeben und 15 Minuten köcheln lassen.'], [[12], 'Mit Reis servieren.']].map(([lines, text]) => ({ lines, text, minutes: 0 })),
+  ingredients: [[2, 'Hähnchenschenkel', 600, 'g'], [3, 'Salz', 1, 'TL'], [4, 'Kreuzkümmel', 1, 'TL'], [5, 'Paprikapulver', 1, 'TL'], [6, 'Tomaten', 2, 'Dosen'], [7, 'Öl', 1.5, 'EL'], [8, 'Zwiebel', 1, ''], [9, 'Basmatireis', 0, '']].map(([line, name, amount, unit]) => ({ line, name, amount, unit })),
+  steps: [[[11], 'Hähnchen würfeln und mit den Gewürzen mischen.'], [[12], 'Öl erhitzen und die Zwiebel 6 Minuten braten.'], [[13], 'Tomaten zugeben und 15 Minuten köcheln lassen.'], [[14], 'Mit Reis servieren.']].map(([lines, text]) => ({ lines, text, minutes: 0 })),
 });
 const alsDeutsch = (x) => checkRecipe(x, CURRY, { lang: 'de', language: languageOf(CURRY, x, 'de') });
 
@@ -337,7 +337,7 @@ test('Russische Zeilen: Was hinter dem Doppelpunkt steht, geht nicht verloren', 
 
 test('Ohne Überschrift: Die letzte Zeile „Salz, Pfeffer“ und das Ende einer Aufzählung gehören zur Liste', () => {
   const namen = (text, lang) => recipeFromSource(readSource(text), lang).ingredients.map((i) => i.name);
-  assert.deepEqual(namen('Kartoffelsalat\n1kg Kartoffeln\n250ml Brühe\n4 EL Öl\nSalz, Pfeffer, Schnittlauch\n\nKartoffeln kochen und in Scheiben schneiden. Mit heißer Brühe und Öl verrühren.', 'de'), ['Kartoffeln', 'Brühe', 'Öl', 'Salz, Pfeffer, Schnittlauch']);
+  assert.deepEqual(namen('Kartoffelsalat\n1kg Kartoffeln\n250ml Brühe\n4 EL Öl\nSalz, Pfeffer, Schnittlauch\n\nKartoffeln kochen und in Scheiben schneiden. Mit heißer Brühe und Öl verrühren.', 'de'), ['Kartoffeln', 'Brühe', 'Öl', 'Salz', 'Pfeffer', 'Schnittlauch']);
   assert.deepEqual(namen('Creamy Garlic Pasta (serves 2)\n200g spaghetti, 4 cloves garlic, 200ml cream, 1 tbsp butter, parsley\nCook the pasta. Fry the garlic in butter for 1 minute, add cream and toss with the pasta.', 'en'), ['Spaghetti', 'Garlic', 'Cream', 'Butter', 'Parsley']);
   assert.equal(titleIn(readSource('Creamy Garlic Pasta (serves 2)\n200g spaghetti, 4 cloves garlic, 200ml cream')), 'Creamy Garlic Pasta');
 });
@@ -364,4 +364,139 @@ test('Beschreibung ohne KI: ganze Sätze, keine Werbung der Seite, keine Zutaten
   assert.equal(introOf('Einfaches Rezept für Apfelkrapfen: Zutaten Für den Teig1 Ei, 4 Eigelb, 500g Mehl, 100g Butter, Hefe, 250ml warme Milch...'), '');
   assert.equal(introOf('Il tiramisù classico è uno di quei dolci che preparo sempre con emozione.Se ami i dolci cremosi e senza cottur...'), 'Il tiramisù classico è uno di quei dolci che preparo sempre con emozione.');
   assert.equal(introOf('Schnell gemacht, z. B. mit Äpfeln und Birnen. Lecker! Drittens. Viertens.'), 'Schnell gemacht, z. B. mit Äpfeln und Birnen. Lecker!');
+});
+
+// ---------- Was in echten Beschreibungen und auf echten Seiten schiefgegangen ist
+const ohneKi = (text, lang = 'de') => recipeFromSource(readSource(text), lang);
+const mitGruppe = (r) => r.ingredients.map((i, k) => `${i.group ? `${i.group}: ` : ''}${zeige(r)[k]}${i.note ? ` (${i.note})` : ''}`);
+const saetze = (r) => r.steps.map((s) => s.text);
+
+test('Nummern als Emoji und Buchstaben in Schmuckschrift', () => {
+  const r = ohneKi('Linsensuppe\n\n𝗭𝘂𝘁𝗮𝘁𝗲𝗻:\n𝟮𝟬𝟬 𝗴 rote Linsen\n1 Zwiebel\n700 ml Brühe\n\n1️⃣ Zwiebel würfeln und anbraten.\n2️⃣ Linsen und Brühe dazugeben.\n3️⃣ 15 Minuten köcheln lassen und pürieren.');
+  assert.deepEqual(zeige(r), ['200 g Rote Linsen', '1 Zwiebel', '700 ml Brühe']);
+  assert.deepEqual(saetze(r), ['Zwiebel würfeln und anbraten.', 'Linsen und Brühe dazugeben.', '15 Minuten köcheln lassen und pürieren.']);
+});
+
+test('Nur Schritte, keine Zutatenliste: Die Mengen kommen aus den Schritten', () => {
+  const r = ohneKi('Schnelles Ofengemüse 🥕\n1. Schneide 3 Karotten und 2 Paprika in Stücke.\n2. Mische sie mit 2 EL Öl und 1 TL Salz.\n3. Backe alles 25 Minuten bei 200 °C.');
+  assert.deepEqual(zeige(r), ['3 Karotten', '2 Paprika', '2 EL Öl', '1 TL Salz']);
+  assert.equal(r.steps.length, 3);
+});
+
+test('Sternchen: Die Fußnote kommt zur Zutat, nicht in die Liste', () => {
+  assert.deepEqual(mitGruppe(ohneKi('Zutaten:\n200 g Mehl\n100 g Zucker*\n2 Eier\n* oder Xylit\n\nZubereitung:\nAlles verrühren und 20 Minuten backen.')), ['200 g Mehl', '100 g Zucker (oder Xylit)', '2 Eier']);
+});
+
+test('Gerede, Fragen und Mailadressen zwischen Zutaten und Schritten fallen weg', () => {
+  const r = ohneKi('Hallo ihr Lieben, heute gibt es Pfannkuchen!\n\nZutaten:\n250 g Mehl\n3 Eier\n400 ml Milch\nWie findet ihr das Rezept?\nSchreibt es mir in die Kommentare!\n\nZubereitung:\nAlles verrühren und in der Pfanne ausbacken.\nSpeichern nicht vergessen!\nAnfragen an: mail@beispiel.invalid');
+  assert.deepEqual([zeige(r), saetze(r)], [['250 g Mehl', '3 Eier', '400 ml Milch'], ['Alles verrühren und in der Pfanne ausbacken.']]);
+});
+
+test('Aufzählung hinter „Soße:“ und „Toppings nach Wahl:“ wird eine Gruppe, „je 1 TL“ gilt für jede Zutat', () => {
+  assert.deepEqual(mitGruppe(ohneKi('Burger\n\nZutaten:\n4 Brötchen\n500 g Hackfleisch\nje 1 TL Salz, Pfeffer und Paprikapulver\nSoße: Mayo, Ketchup, Senf\n\nZubereitung:\nHackfleisch formen und braten.\nBrötchen belegen.')),
+    ['4 Brötchen', '500 g Hackfleisch', '1 TL Salz', '1 TL Pfeffer', '1 TL Paprikapulver', 'Soße: Mayo', 'Soße: Ketchup', 'Soße: Senf']);
+  assert.deepEqual(mitGruppe(ohneKi('Bowl\n\nZutaten:\n200 g Beeren\n1 Banane\nToppings nach Wahl: Nüsse, Kokos, Honig\n\nZubereitung:\nAlles mixen und in eine Schüssel geben.')).slice(2), ['Toppings nach Wahl: Nüsse', 'Toppings nach Wahl: Kokos', 'Toppings nach Wahl: Honig']);
+});
+
+test('Zwei Sprachen nebeneinander („Kartoffeln || Картофель“): die Fassung in der Sprache der App', () => {
+  const text = 'Картофельный суп || Kartoffelsuppe\n\nИнгредиенты: || Zutaten:\nКартофель 500 г || Kartoffeln 500 g\nЛук 1 шт. || Zwiebel 1 Stück\nСливки 200 мл || Sahne 200 ml\n\nПриготовление: || Zubereitung:\nОвощи нарезать и варить 20 минут. || Das Gemüse schneiden und 20 Minuten kochen.\nДобавить сливки и подавать. || Die Sahne dazugeben und servieren.';
+  assert.deepEqual(zeige(ohneKi(text, 'de')), ['500 g Kartoffeln', '1 Stück Zwiebel', '200 ml Sahne']);
+  assert.deepEqual(saetze(ohneKi(text, 'de')), ['Das Gemüse schneiden und 20 Minuten kochen.', 'Die Sahne dazugeben und servieren.']);
+  assert.deepEqual(zeige(ohneKi(text, 'ru')), ['500 г Картофель', '1 шт. Лук', '200 мл Сливки']);
+});
+
+test('Nährwerte und „Химический состав“ mitten im Text: keine Zutaten, und die Schritte danach zählen', () => {
+  const r = ohneKi('Zutaten:\n150 g Haferflocken\n300 ml Milch\n1 Banane\n\nNährwerte pro Portion:\n420 kcal\n15 g Eiweiß\n60 g Kohlenhydrate\n9 g Fett\n\nZubereitung:\nHaferflocken mit Milch aufkochen.\nBanane zerdrücken und unterrühren.');
+  assert.deepEqual([zeige(r), r.steps.length], [['150 g Haferflocken', '300 ml Milch', '1 Banane'], 2]);
+  const ru = recipeFromSource(pageSource({ text: '## Ингредиенты\n500 г творога\n2 яйца\n3 ст. л. сахара\n100 г муки\n## Химический состав\nБелки 15 г\nЖиры 9 г\nУглеводы 20 г\n## Приготовление\nСмешать творог с яйцами и сахаром.\nДобавить муку и обжарить на сковороде.' }), 'ru');
+  assert.deepEqual([zeige(ru), ru.steps.length], [['500 г Творога', '2 Яйца', '3 ст. л. Сахара', '100 г Муки'], 2]);
+});
+
+test('„Dazu passt …“ ist ein Tipp, „Weitere Rezepte“ beendet das Rezept', () => {
+  const r = ohneKi('Zutaten:\n4 Schnitzel\n2 Eier\n100 g Semmelbrösel\n\nZubereitung:\nSchnitzel panieren und ausbacken.\nDazu passt Kartoffelsalat.\n\nWeitere Rezepte:\n500 g Gulasch schmoren\nApfelstrudel backen');
+  assert.deepEqual([saetze(r), r.tips, r.ingredients.length], [['Schnitzel panieren und ausbacken.'], ['Dazu passt Kartoffelsalat.'], 3]);
+});
+
+test('Unter „Zutaten“ reichen auch Namen ohne Mengen', () => {
+  assert.deepEqual(zeige(ohneKi('Zutaten:\nTomaten\nMozzarella\nBasilikum\nOlivenöl\nSalz\n\nZubereitung:\nTomaten und Mozzarella in Scheiben schneiden.\nMit Basilikum, Öl und Salz anrichten.')), ['Tomaten', 'Mozzarella', 'Basilikum', 'Olivenöl', 'Salz']);
+});
+
+test('Ist nur das Backen beschrieben, fehlen Schritte', () => {
+  const liste = 'Zutaten:\n300 g Mehl\n150 g Butter\n100 g Zucker\n1 Ei\n4 Äpfel\n\n';
+  assert.equal(isWhole(readSource(`${liste}Bei 180 Grad Ober-/Unterhitze ca. 40 Minuten backen.`)), false);
+  assert.equal(isWhole(readSource(`${liste}Teig kneten, Äpfel darauf verteilen.\nBei 180 Grad ca. 40 Minuten backen.`)), true);
+  assert.deepEqual([['Im vorgeheizten Ofen bei 180 °C 40 Minuten backen.'], ['Bake at 350°F for 25 minutes.'], ['Выпекать 40 минут при 180 градусах.'], ['Teig kneten.', '40 Minuten backen.']].map(onlyBaking), [true, true, true, false]);
+});
+
+test('„10 – 15 Minuten“ bleibt auch in einem langen Absatz ganz', () => {
+  assert.match(saetze(ohneKi('Zutaten:\n300 g Mehl\n150 g Butter\n1 Ei\n\nZubereitung:\nAlles verkneten und 10 – 15 Minuten ruhen lassen. Danach ausrollen und 20 – 25 Minuten backen.')).join(' '), /10 – 15 Minuten ruhen.*20 – 25 Minuten backen/);
+});
+
+test('Kopierte Tabellen: Menge, Einheit und Name auf eigenen Zeilen oder mit Tabulator', () => {
+  const schritte = '\n\nZubereitung\nArbeitszeit ca. 10 Minuten\nMehl mit Milch verrühren.\nIn der Pfanne ausbacken.';
+  const soll = ['300 g Mehl', '2 Eier', '500 ml Milch', '1 Prise Salz'];
+  for (const liste of ['300 g\nMehl\n2\nEier\n500 ml\nMilch\n1 Prise\nSalz', 'Mehl\n300 g\nEier\n2\nMilch\n500 ml\nSalz\n1 Prise', 'Mehl\t300 g\nEier\t2\nMilch\t500 ml\nSalz\t1 Prise', '300\tg\tMehl\n2\t\tEier\n500\tml\tMilch\n1\tPrise\tSalz']) {
+    const r = ohneKi(`Zutaten\n${liste}${schritte}`);
+    assert.deepEqual([zeige(r), saetze(r)], [soll, ['Mehl mit Milch verrühren.', 'In der Pfanne ausbacken.']], liste);
+  }
+});
+
+test('Schritt-Überschriften: „Schritt 1“ auf eigener Zeile gehört nicht zum Text', () => {
+  assert.deepEqual(saetze(ohneKi('Zutaten:\n200 g Reis\n400 ml Wasser\n\nZubereitung:\nSchritt 1\nDen Reis waschen.\nIhn dann abtropfen lassen.\nSchritt 2\nMit dem Wasser 15 Minuten kochen.')), ['Den Reis waschen. Ihn dann abtropfen lassen.', 'Mit dem Wasser 15 Minuten kochen.']);
+});
+
+test('Portionen: „Zutaten für 3 Bleche“ sind keine 3 Portionen, „per serving: 30 g“ auch nicht', () => {
+  assert.deepEqual(['Zimtsterne\nZutaten für 3 Bleche:\n300 g Mandeln\n2 Eiweiß', 'Bars\nIngredients:\n200 g oats\n2 eggs\nPer serving: 30 g carbs'].map((x) => servingsIn(readSource(x))), [[], []]);
+});
+
+test('Name des Gerichts: eine Anweisung ist kein Name', () => {
+  assert.equal(titleIn(readSource('Heize den Ofen auf 200 °C vor.\n\nZutaten:\n4 Hähnchenkeulen\n2 EL Öl')), '');
+  assert.equal(titleIn(readSource('One-Pot-Pasta in 15 Minuten\n\nZutaten:\n300 g Nudeln\n1 Zwiebel')), 'One-Pot-Pasta in 15 Minuten');
+});
+
+// Rezept-Blöcke, wie Seiten sie wirklich eintragen
+const block = (ingredients, steps, text = '', lang = 'de') => recipeFromSource(pageSource({ text, recipe: { name: 'Test', ingredients, steps } }), lang);
+
+test('Rezept-Block: Die erste Zutat vor einer Gruppen-Überschrift bleibt', () => {
+  assert.deepEqual(mitGruppe(block(['1000 g Rindergulasch', 'Für die Soße:', '500 ml Rotwein', '2 EL Tomatenmark'], ['Fleisch anbraten.', 'Mit Rotwein ablöschen und 2 Stunden schmoren.'])), ['1000 g Rindergulasch', 'Für die Soße: 500 ml Rotwein', 'Für die Soße: 2 EL Tomatenmark']);
+});
+
+test('Rezept-Block: zerlegte Zutaten werden wieder zusammengesetzt', () => {
+  const schritte = ['Свеклу варить 40 минут.', 'Добавить чеснок и соль.'];
+  assert.deepEqual(mitGruppe(block(['Бульон', '(любой)', '—', '2 л', 'Свекла', '—', '400 г', 'Чеснок', '—', '2 зуб.', 'Соль', '—', 'по вкусу'], schritte, '', 'ru')), ['2 л Бульон (любой)', '400 г Свекла', '2 зуб. Чеснок', 'Соль (по вкусу)']);
+  assert.deepEqual(mitGruppe(block(['Творог', '500 грамм', 'Яйцо', '1 шт.', 'Мука', '5-6 ст. ложек', '3-4 ст. л. - в тесто, остальное для панировки', 'Масло', '4 ст. ложки'], schritte, '', 'ru')), ['500 г Творог', '1 шт. Яйцо', '5–6 ст. л. Мука (3-4 ст. л. - в тесто, остальное для панировки)', '4 ст. л. Масло']);
+});
+
+test('Rezept-Block: Schritte zwischen den Zutaten, Gestaltungsregeln und Nummern in den Schritten', () => {
+  const kuchen = block(['500 g Quark', '3 Eier', '100 g Zucker', 'Quark mit Eiern und Zucker in einer Schüssel glatt verrühren.', 'Die Masse in eine Form geben und 45 Minuten backen.'], []);
+  assert.deepEqual([kuchen.ingredients.length, saetze(kuchen)], [3, ['Quark mit Eiern und Zucker in einer Schüssel glatt verrühren.', 'Die Masse in eine Form geben und 45 Minuten backen.']]);
+  assert.deepEqual(saetze(block(['300 g Nudeln', '200 ml Sahne'], ['Nudeln kochen.', '.box a {', 'padding: 12px 8px;', '}', 'Sahne dazugeben und servieren.'])), ['Nudeln kochen.', 'Sahne dazugeben und servieren.']);
+  assert.deepEqual(saetze(block(['400 g Kartoffeln', '4 Eier'], ['1 Kartoffeln kochen', 'Die Kartoffeln in Salzwasser 20 Minuten kochen.', '2 Eier kochen', 'Die Eier 10 Minuten kochen und abschrecken.', '3 Alles mischen', 'Alles in Würfel schneiden und vermengen.'])),
+    ['Kartoffeln kochen. Die Kartoffeln in Salzwasser 20 Minuten kochen.', 'Eier kochen. Die Eier 10 Minuten kochen und abschrecken.', 'Alles mischen. Alles in Würfel schneiden und vermengen.']);
+  assert.deepEqual(saetze(block(['200 г чечевицы', '1 луковица'], ['Шаг 1 Лук нарезать и обжарить. Шаг 2 Добавить чечевицу и воду. Шаг 3 Варить 20 минут.'], '', 'ru')), ['Лук нарезать и обжарить.', 'Добавить чечевицу и воду.', 'Варить 20 минут.']);
+});
+
+test('Rezept-Block mit Beschreibung statt Schritten: Die Schritte kommen aus dem Text der Seite', () => {
+  const intro = 'Dieses Gulasch ist ein Klassiker aus Omas Küche und wärmt an kalten Tagen richtig gut durch.';
+  const r = block(['500 g Rindfleisch', '2 Zwiebeln'], [intro], `${intro}\n## Zutaten\n500 g Rindfleisch\n2 Zwiebeln\n## Zubereitung\nZwiebeln würfeln und anbraten.\nFleisch dazugeben und scharf anbraten.\nMit Brühe ablöschen und 2 Stunden schmoren.\nMit Salz abschmecken und servieren.`);
+  assert.deepEqual([r.steps.length, saetze(r)[0]], [4, 'Zwiebeln würfeln und anbraten.']);
+});
+
+test('Utensilien sind keine Zutaten', () => {
+  assert.deepEqual(zeige(block(['800 g Kartoffeln', '300 ml Milch', 'Gratinform'], ['Kartoffeln hobeln und in die Form schichten.', 'Milch darüber gießen und 50 Minuten backen.'], '## Zutaten\n800 g Kartoffeln\n300 ml Milch\n## Utensilien\nGratinform\n## Zubereitung\nKartoffeln hobeln.')), ['800 g Kartoffeln', '300 ml Milch']);
+});
+
+test('Steht die Anleitung über der Zutatenliste, zählt sie trotzdem', () => {
+  const r = recipeFromSource(pageSource({ text: '## So gehts\nTomaten waschen und in Scheiben schneiden.\nMozzarella abtropfen lassen und schneiden.\nAlles auf einem Teller anrichten und mit Öl beträufeln.\n## Zutaten\n4 Tomaten\n250 g Mozzarella\n2 EL Olivenöl\n1 Bund Basilikum' }));
+  assert.deepEqual([r.ingredients.length, r.steps.length], [4, 3]);
+});
+
+test('Große und kaputte Texte halten die App nicht auf', () => {
+  const lang = (s, n) => s.repeat(Math.ceil(n / s.length)).slice(0, n);
+  for (const text of [lang('lorem ipsum dolor sit amet ', 20000), lang('1234567890', 20000), lang('300 g Mehl 2 Eier 1 TL Salz ', 20000), lang('300 g Mehl\nkneten und backen\n', 20000)]) {
+    const start = performance.now();
+    recipeFromSource(readSource(text));
+    recipeFromSource(pageSource({ text }));
+    assert.ok(performance.now() - start < 4000, `${text.slice(0, 20)}: ${Math.round(performance.now() - start)} ms`);
+  }
 });
