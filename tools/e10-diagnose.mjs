@@ -1,6 +1,6 @@
 // node tools/e10-diagnose.mjs (auch in der Standardsuite, Exit 1 bei Abweichungen)
 // Prüft die Importentscheidung, keine echte KI, UI, Speicherung oder TikTok-Verfügbarkeit.
-import { fakeStorage } from './tests/helfer.mjs';
+import { fakeStorage, kiAntwort, vorlage } from './tests/helfer.mjs';
 import { fetchTikTokMeta, recipeFromLink, setKey, TIKTOK_WORKER } from '../js/ai.js';
 
 const link = 'https://vm.tiktok.com/OfflineDemo/';
@@ -27,16 +27,17 @@ const cases = [
   ['Mengen mit Profil-Link', 'Meine Zutaten: 200 g Mehl und 100 ml Wasser. Mehr auf https://www.instagram.com/offline/', false, 'teil'],
   ['Werbung ohne Mengen', 'Werbung: ' + ad, false, 'leer'],
   ['Erfundener Schritt', 'Zutaten für hausgemachte Fladen für zwei Personen: 200 g Mehl und 100 ml Wasser.', false, 'teil', 'invented'],
-  ['Titel als Beleg', 'Fladen. Zutaten: 200 g Mehl und 100 ml Wasser.', false, 'teil', 'titleQuote'],
+  ['Titel als Beleg', 'Fladen. Zutaten: 200 g Mehl und 100 ml Wasser.', false, 'teil', 'titleLine'],
 ];
 
 // Simuliert eine Extraktion ausschließlich aus den tatsächlich übergebenen Testdaten.
-// Die KI erkennt auch Zutatenlisten als Rezept. Im letzten Fall erfindet sie eine Anleitung.
-function extract(text) {
+// Die KI erkennt auch Zutatenlisten als Rezept. In den letzten Fällen erfindet sie eine Anleitung.
+function extract(v) {
   const ingredients = [];
-  if (text.includes('200 g Mehl')) ingredients.push({ amount: 200, unit: 'g', name: 'Mehl' });
-  if (text.includes('100 ml Wasser')) ingredients.push({ amount: 100, unit: 'ml', name: 'Wasser' });
-  return { isRecipe: !!ingredients.length, title: 'Fladen', ingredients, steps: text.includes(mix) ? [{text: mix, quote: mix, minutes: 0}] : [] };
+  if (v.zeile('200 g Mehl')) ingredients.push({ line: v.zeile('200 g Mehl'), amount: 200, unit: 'g', name: 'Mehl' });
+  if (v.zeile('100 ml Wasser')) ingredients.push({ line: v.zeile('100 ml Wasser'), amount: 100, unit: 'ml', name: 'Wasser' });
+  const steps = v.zeile(mix) ? [{ text: mix, lines: [v.zeile(mix)], minutes: 0 }] : [];
+  return { isRecipe: !!ingredients.length, title: 'Fladen', language: 'de', complete: true, recipes: 1, ingredients, steps };
 }
 
 fakeStorage();
@@ -54,14 +55,14 @@ for (const [index, [name, desc, expectPage, expectRecipe, mode]] of cases.entrie
       return Response.json({ ok: true, url: site, recipe: mode === 'noSteps' ? { ...page, steps: [] } : page });
     }
     if (url.hostname === 'generativelanguage.googleapis.com' && url.pathname.endsWith(':generateContent')) {
-      const body = JSON.parse(init.body);
-      const answer = body.tools ? { isRecipe: false } : extract(body.contents[0].parts[0].text);
-      if (mode === 'titleQuote') answer.steps = [{ text: 'Den Teig backen.', quote: 'Fladen', minutes: 0 }];
+      const v = vorlage(JSON.parse(init.body));
+      const answer = extract(v);
+      if (mode === 'titleLine') answer.steps = [{ text: 'Den Teig backen.', lines: [v.zeile('Fladen')], minutes: 0 }];
       if (mode === 'invented') answer.steps = [
-        { text: mix, quote: mix, minutes: 0 },
-        { text: 'Den Teig backen.', quote: '200 g Mehl und 100 ml Wasser', minutes: 0 },
+        { text: mix, lines: [99], minutes: 0 },
+        { text: 'Den Teig backen.', lines: [v.zeile('200 g Mehl')], minutes: 0 },
       ];
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+      return kiAntwort(answer);
     }
     unexpected.push(url.pathname);
     return new Response(null, { status: 400 });
@@ -74,7 +75,8 @@ for (const [index, [name, desc, expectPage, expectRecipe, mode]] of cases.entrie
   const accepted = recipe.isRecipe === true;
   const actual = !accepted ? 'leer' : recipe.incomplete === true ? 'teil' : 'fertig';
   const wrongSuccess = actual === 'fertig' && (expectRecipe !== 'fertig' || !complete);
-  const sourceOK = urls.length === Number(expectPage) && (!expectPage || urls[0] === site) &&
+  // Antwortet die Seite gar nicht, versucht es die App genau ein zweites Mal
+  const sourceOK = urls.length === Number(expectPage) * (mode === 'unreachable' ? 2 : 1) && (!expectPage || urls[0] === site) &&
     (!accepted || viaLink === (expectPage ? site : undefined));
   if (!meta || meta.desc !== desc || unexpected.length) throw Error('Unerwarteter Testaufbau: ' + name);
   const ok = sourceOK && actual === expectRecipe && !wrongSuccess &&

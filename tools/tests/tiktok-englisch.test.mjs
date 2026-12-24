@@ -1,15 +1,15 @@
 // Echte englische TikTok-Beschreibung (Käsestangen, Schritte inline nummeriert, ohne Zeilenumbruch).
-// Die KI liefert deutsche Schritte mit englischem Zitat. Alle 6 müssen bleiben.
+// Die KI liefert deutsche Schritte und nennt die englischen Zeilen, aus denen sie stammen. Alle 6 müssen bleiben.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fakeStorage } from './helfer.mjs';
+import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
 import { fetchTikTokMeta, recipeFromLink, setKey, TIKTOK_WORKER } from '../../js/ai.js';
 
 const link = 'https://vm.tiktok.com/OfflineEn/';
 const desc = readFileSync(new URL('./daten/kaesestangen-en.txt', import.meta.url), 'utf8').trim();
 const body = desc.split('INSTRUCTIONS ')[1].split(' #recipe')[0];
-const quotes = body.split(/ (?=\d\. )/).map(s => s.replace(/^\d\. /, ''));
+const quellen = body.split(/ (?=\d\. )/).map((s) => s.replace(/^\d\. /, ''));
 const de = [
   'Gewürze unter das Panko mischen. Drei Schalen mit Mehl, Ei und Panko vorbereiten.',
   'Jeden Stick in Mehl wenden, in Ei tauchen und in Panko drücken. Wiederholen, bis die Panade lückenlos ist.',
@@ -18,67 +18,67 @@ const de = [
   'Butter schmelzen, Knoblauch anbraten, Zucker, Honig, Paprika und scharfe Sauce einrühren und köcheln lassen.',
   'Die warme Sauce über die Sticks träufeln und servieren.',
 ];
-const make = (steps) => ({
-  isRecipe: true, title: 'Heiße Honig-Mozzarella-Käsestangen', language: 'en',
-  ingredients: [['Mozzarella', 3, 'Stück'], ['Mehl', 120, 'g'], ['Eier', 3, 'Stück'], ['Panko', 120, 'g'], ['Butter', 60, 'g'], ['Honig', 120, 'ml']].map(([name, amount, unit]) => ({ name, amount, unit })),
+const schritte = (v, welche = [0, 1, 2, 3, 4, 5], zeilen = (i) => v.zeilen(quellen[i])) => welche.map((i) => ({ text: de[i], lines: zeilen(i), minutes: 0 }));
+const rezept = (v, steps) => ({
+  isRecipe: true, title: 'Heiße Honig-Mozzarella-Käsestangen', language: 'en', complete: true, recipes: 1,
+  ingredients: [['Mozzarella', 3, 'Stück'], ['Eier', 3, 'Stück']].map(([name, amount, unit]) => ({ line: v.zeile('mozzarella'), name, amount, unit })),
   steps,
 });
-async function run(steps) {
+// ki(vorlage, nummer der Anfrage) → Antwort, oder null für einen Ausfall
+async function importiere(ki) {
   fakeStorage(); setKey('offline');
-  const answer = make(steps);
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(input);
-    if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
-    if (url.hostname === 'generativelanguage.googleapis.com')
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(JSON.parse(init.body).tools ? { isRecipe: false } : answer) }] } }] });
-    return new Response(null, { status: 400 });
-  };
-  const meta = await fetchTikTokMeta(link);
-  return (await recipeFromLink(link, { meta })).recipe;
-}
-
-test('Englisches Original, KI liefert 6 deutsche Schritte mit englischem Zitat: alle bleiben', async () => {
-  assert.equal(quotes.length, 6);
-  const r = await run(de.map((text, i) => ({ text, quote: quotes[i], minutes: 0 })));
-  assert.equal(r.steps.length, 6);
-  assert.notEqual(r.incomplete, true);
-});
-
-test('Zitate leicht ungenau: Schritte bleiben, wenn die Quelle sie belegt', async () => {
-  const r = await run(de.map((text, i) => ({ text, quote: quotes[i].replace(/\.$/, '').slice(0, 70), minutes: 0 })));
-  assert.equal(r.steps.length, 6);
-});
-
-test('Lässt die KI Schritt 2 und 3 aus: kein falsches „fertig“, kein englischer Text im Rezept', async () => {
-  const r = await run([0, 3, 4, 5].map(i => ({ text: de[i], quote: quotes[i], minutes: 0 })));
-  assert.equal(r.incomplete, true);
-  assert.ok(r.steps.every(s => !/\b(?:the|into|until)\b/i.test(s.text)));
-});
-
-test('Gleich viele Schritte wie Listenpunkte: alle bleiben, auch bei frei erfundenen Zitaten', async () => {
-  const r = await run(de.map((text) => ({ text, quote: 'Mix everything and cook it', minutes: 0 })));
-  assert.equal(r.steps.length, 6);
-  assert.notEqual(r.incomplete, true);
-});
-
-test('Erste KI-Antwort unvollständig, zweite vollständig: die App fragt einmal nach', async () => {
-  fakeStorage(); setKey('offline');
-  let calls = 0;
-  const bad = make([0, 3, 4, 5].map(i => ({ text: de[i], quote: quotes[i], minutes: 0 })));
-  const good = make(de.map((text, i) => ({ text, quote: quotes[i], minutes: 0 })));
+  const anfragen = [];
   globalThis.fetch = async (input, init) => {
     const url = new URL(input);
     if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
     if (url.hostname === 'generativelanguage.googleapis.com') {
-      if (JSON.parse(init.body).tools) return Response.json({ candidates: [{ content: { parts: [{ text: '{"isRecipe":false}' }] } }] });
-      calls += 1;
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(calls === 1 ? bad : good) }] } }] });
+      const v = vorlage(JSON.parse(init.body));
+      anfragen.push(v);
+      const data = ki(v, anfragen.length);
+      return data ? kiAntwort(data) : Response.json({ error: { message: 'kein Zugriff' } }, { status: 400 });
     }
     return new Response(null, { status: 400 });
   };
-  const meta = await fetchTikTokMeta(link);
-  const { recipe } = await recipeFromLink(link, { meta });
-  assert.equal(calls, 2);
+  const { recipe } = await recipeFromLink(link, { meta: await fetchTikTokMeta(link) });
+  return { recipe, anfragen };
+}
+// Fehlende Zeiten hängt die App in Klammern an, hier zählt nur der Text davor
+const texte = (r) => r.steps.map((s) => s.text.replace(/ \([^()]*\)\.$/, '.'));
+const ohneEnglisch = (r) => r.steps.every((s) => !/\b(?:the|into|until)\b/i.test(s.text));
+
+test('Englisches Original, KI liefert 6 deutsche Schritte mit den englischen Zeilen: alle bleiben', async () => {
+  assert.equal(quellen.length, 6);
+  const { recipe, anfragen } = await importiere((v) => rezept(v, schritte(v)));
   assert.equal(recipe.steps.length, 6);
   assert.notEqual(recipe.incomplete, true);
+  assert.equal(anfragen.length, 1);
+});
+
+test('Lässt die KI Schritt 2 und 3 aus, fragt die App genau einmal nach, nur nach den fehlenden Zeilen', async () => {
+  const { recipe, anfragen } = await importiere((v) => (v.nachfrage
+    ? { ingredients: [], steps: [1, 2].map((i) => ({ text: de[i], lines: v.zeilen(quellen[i]), minutes: 0 })) }
+    : rezept(v, schritte(v, [0, 3, 4, 5]))));
+  assert.equal(anfragen.length, 2);
+  assert.ok(anfragen[1].lines.every((l) => quellen[1].includes(l.text) || quellen[2].includes(l.text)), 'nur Schritt 2 und 3');
+  assert.deepEqual(texte(recipe), de);
+  assert.notEqual(recipe.incomplete, true);
+});
+
+test('Was die KI auch auf Nachfrage weglässt, kommt nicht ins Rezept', async () => {
+  const { recipe } = await importiere((v) => (v.nachfrage ? { ingredients: [], steps: [] } : rezept(v, schritte(v, [0, 3, 4, 5]))));
+  assert.equal(recipe.steps.length, 4);
+  assert.ok(ohneEnglisch(recipe));
+});
+
+test('Fällt die KI bei der Nachfrage aus, gehen die Zeilen nicht verloren: Original plus Hinweis', async () => {
+  const { recipe } = await importiere((v) => (v.nachfrage ? null : rezept(v, schritte(v, [0, 3, 4, 5]))));
+  assert.match(recipe.steps.map((s) => s.text).join('\n'), /freeze for 15-30 mins/);
+  assert.match(recipe.problem, /Originalsprache/);
+});
+
+test('Gar keine brauchbaren Zeilennummern: alle Schritte bleiben, nichts wird angehängt', async () => {
+  const { recipe, anfragen } = await importiere((v) => rezept(v, schritte(v, undefined, () => [99])));
+  assert.deepEqual(texte(recipe), de);
+  assert.notEqual(recipe.incomplete, true);
+  assert.equal(anfragen.length, 1);
 });

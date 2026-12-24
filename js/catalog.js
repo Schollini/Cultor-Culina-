@@ -66,18 +66,25 @@ export const sortById = (id) => {
   return s ? { ...s, label: sortLabel(s.id) } : null;
 };
 
-const RE_PASTA = wordRe('pasta|nudeln?|noodles?|spaghetti|penne|rigatoni|fusilli|tagliatelle|fettuccine|linguine|lasagne\\w*|lasagna\\w*|gnocchi|ravioli|tortellini|makkaroni|farfalle|orzo|udon|ramen|glasnudeln?|mienudeln?|reisnudeln?|spatzle|cannelloni|bandnudeln?|macaroni|bucatini|orecchiette|\\w*nudeln?|паст[ауые]|макарон[а-я]*|спагетти|лазань[а-я]*|лапш[а-я]*|феттуч[а-я]*|равиоли');
+const RE_PASTA = wordRe('pasta|nudeln?|noodles?|spaghetti|penne|rigatoni|fusilli|tagliatelle|fettuccine|linguine|lasagne\\w*|lasagna\\w*|gnocchi|ravioli|tortellini|makkaroni|farfalle|orzo|udon|ramen|glasnudeln?|mienudeln?|reisnudeln?|spatzle|cannelloni|bandnudeln?|macaroni|maccheroni|bucatini|orecchiette|pappardelle|conchiglie\\w*|cavatappi|casarecce|paccheri|vermicelli|capellini|ditalini|spirelli|tortiglioni|\\w*nudeln?|паст[ауые]|макарон[а-я]*|спагетти|лазань[а-я]*|лапш[а-я]*|феттуч[а-я]*|равиоли');
 // „паста“ heißt auf Russisch auch Paste (Tomatenmark, Erdnussmus); das ist keine Pasta
 const RE_PASTA_NOISE = wordRe('томатн[а-я]* паст[а-я]*|арахисов[а-я]* паст[а-я]*|кунжутн[а-я]* паст[а-я]*|орехов[а-я]* паст[а-я]*|шоколадн[а-я]* паст[а-я]*|паст[а-я]* карри|карри[- ]паст[а-я]*|паст[а-я]* мисо', 'gu');
-const RE_REIS = wordRe('risotto\\w*|basmati\\w*|jasminreis|naturreis|milchreis|sushi\\w*|paella|biryani|klebreis|wildreis|langkornreis|rundkornreis|parboiled|reis|rice|рис|риса|рисом|рису|ризотто|плов[а-я]*|суши');
+const RE_REIS = wordRe('risotto\\w*|arborio|carnaroli|basmati\\w*|jasminreis|duftreis|naturreis|milchreis|sushi\\w*|paella|biryani|klebreis|wildreis|langkornreis|rundkornreis|parboiled|reis|rice|рис|риса|рисом|рису|ризотто|плов[а-я]*|суши');
 const RE_REIS_NOISE = wordRe('reisessig|reismehl|reiswein|reispapier|reissirup|reisnudeln?|reismilch|reiswaffel\\w*|rice vinegar|rice flour|rice noodles?|rice paper|рисовая мука|рисовый уксус|рисовая лапша|рисовая бумага', 'gu');
 const RE_KARTOFFEL = wordRe('kartoffel\\w*|susskartoffel\\w*|pommes|kartoffelpuree|rosti|klosse|knodel|bratkartoffeln?|ofenkartoffeln?|wedges|pellkartoffeln?|salzkartoffeln?|stampfkartoffeln?|potatoe?s?|mashed potatoe?s?|fries|картофел[а-я]*|картошк[а-я]*|драник[а-я]*|картофельное пюре');
 
-const RE_HAEHNCHEN = wordRe('hahnchen\\w*|huhn\\w*|geflugel\\w*|pute\\w*|truthahn\\w*|chicken\\w*|turkey\\w*|poultry|poulet\\w*|masthahn\\w*|broiler\\w*|куриц[а-я]*|курин[а-я]*|индейк[а-я]*|цыпл[а-я]*');
-const RE_SCHWEIN = wordRe('schwein\\w*|\\w*speck|bacon|\\w*schinken|ham|pork\\w*|pancetta|guanciale|salami|bratwurst|chorizo|kasseler|mett\\w*|spareribs|pulled pork|prosciutto|krustenbraten|schnitzel|свинин[а-я]*|свино[а-я]*|бекон[а-я]*|ветчин[а-я]*|сало|салями|колбас[а-я]*');
+// Kartoffelstärke und Kartoffelmehl machen noch kein Kartoffelgericht
+const RE_KARTOFFEL_NOISE = wordRe('kartoffelstarke|kartoffelmehl|speisestarke|potato starch|potato flour|картофельн[а-я]* крахмал[а-я]*', 'gu');
+
+const RE_HAEHNCHEN = wordRe('hahnchen\\w*|hanchen\\w*|huhn\\w*|geflugel\\w*|pute\\w*|truthahn\\w*|chicken\\w*|turkey\\w*|poultry|poulet\\w*|masthahn\\w*|broiler\\w*|куриц[а-я]*|курин[а-я]*|индейк[а-я]*|цыпл[а-я]*');
+const RE_SCHWEIN = wordRe('schwein\\w*|\\w*speck\\w*|bacon\\w*|\\w*schinken\\w*|ham|pork\\w*|pancetta|guanciale|salami|bratwurst|chorizo|kasseler|kassler|mett|mettwurst\\w*|mettbrotchen|nduja|mortadella|cabanossi|krakauer|rippchen|eisbein|spareribs|pulled pork|prosciutto|krustenbraten|schnitzel|свинин[а-я]*|свино[а-я]*|бекон[а-я]*|ветчин[а-я]*|сало|салями|колбас[а-я]*');
 const RE_RIND = wordRe('rind\\w*|beef\\w*|roastbeef|entrecote|tafelspitz|brisket|corned beef|bolognese|gulasch|goulash|steak\\w*|говядин[а-я]*|говяж[а-я]*|стейк[а-я]*|гуляш[а-я]*|болоньезе');
-const RE_OTHER_MEAT = wordRe('lamm\\w*|lamb|kalb\\w*|veal|ente|enten\\w*|duck|gans|ganse\\w*|hirsch\\w*|reh\\w*|wildschwein\\w*|hackfleisch|rinderhack|schweinehack|minced meat|ground meat|wurst\\w*|sausage\\w*|salsiccia|leberkase|bresaola|carpaccio|fleisch\\w*|meat|bolognesesauce|мяс[а-я]*|фарш[а-я]*|баранин[а-я]*|телятин[а-я]*|утк[а-я]*|сосиск[а-я]*|котлет[а-я]*');
+const RE_OTHER_MEAT = wordRe('lamm\\w*|lamb|kalb\\w*|veal|ente|enten\\w*|duck|gans|ganse\\w*|hirsch\\w*|reh\\w*|wildschwein\\w*|hackfleisch\\w*|hack|gehacktes|faschiertes|hackball\\w*|frikadelle\\w*|cevapcici|sucuk|merguez|doner\\w*|gyros\\w*|kebap|kebab|rinderhack|schweinehack|minced meat|ground meat|\\w*wurst\\w*|kaninchen\\w*|sausage\\w*|salsiccia|leberkase|bresaola|carpaccio|fleisch\\w*|meat|bolognesesauce|мяс[а-я]*|фарш[а-я]*|баранин[а-я]*|телятин[а-я]*|утк[а-я]*|сосиск[а-я]*|котлет[а-я]*');
 const RE_FISH = wordRe('fisch\\w*|fish|lachs\\w*|salmon|thunfisch\\w*|tuna|garnele\\w*|shrimps?|prawns?|scampi|kabeljau|cod|forelle\\w*|trout|dorsch|seelachs|makrele|hering|sardelle\\w*|anchovis|muschel\\w*|tintenfisch|calamari|krabbe\\w*|hummer|matjes|pangasius|zander|dorade|fischsauce|austernsauce|рыб[а-я]*|лосос[а-я]*|семг[а-я]*|форел[а-я]*|тунец|тунц[а-я]*|креветк[а-я]*|кальмар[а-я]*|миди[а-я]*|селедк[а-я]*|сельдь');
+
+// Brühe macht aus einem Gericht noch kein Hähnchengericht, vegetarisch ist es damit aber auch nicht
+const RE_MEAT_BROTH = wordRe('(?:huhner|hahnchen|geflugel|rinder|rinds|kalbs|fleisch|knochen|schweine|wild|fisch)\\w*(?:bruhe|fond|bouillon|kraftbruhe)\\w*|(?:chicken|beef|meat|bone|veal|fish) (?:stock|broth|bouillon)|(?:курин|говяж|мясн|рыбн)[а-я]* бульон[а-я]*|бульон[а-я]* (?:курин|говяж|мясн|рыбн)[а-я]*', 'gu');
+const RE_GELATINE = wordRe('gelatine\\w*|gelatin|blattgelatine|желатин[а-я]*');
 
 // Fisch & Meeresfrüchte als Hauptzutat (Fisch-/Austernsauce und Sardellen zum Würzen zählen nicht)
 const RE_FISH_MAIN = wordRe('fisch(?!sauce|sosse|fond)\\w*|fish(?! sauce)|lachs\\w*|salmon|thunfisch\\w*|tuna|garnele\\w*|shrimps?|prawns?|scampi|kabeljau|cod|forelle\\w*|trout|dorsch|seelachs|makrele|hering|muschel\\w*|tintenfisch|calamari|oktopus|krabbe\\w*|hummer|matjes|pangasius|zander|dorade|wolfsbarsch|rotbarsch|scholle|heilbutt|sushi\\w*|sashimi|ceviche|рыб[а-я]*|лосос[а-я]*|семг[а-я]*|форел[а-я]*|тунец|тунц[а-я]*|креветк[а-я]*|кальмар[а-я]*|миди[а-я]*|селедк[а-я]*|сельдь|суши');
@@ -90,7 +97,7 @@ const RE_PLANT_DAIRY = wordRe('kokosmilch|coconut milk|hafermilch|oat milk|mande
 const RE_POULTRY_CUTS = wordRe('(geflugel|hahnchen|huhn|puten|chicken|turkey|kalb|rind|lamm)\\s*[-]?\\s*(schnitzel|wurst\\w*|salami|schinken|geschnetzeltes|hack)', 'gu');
 const RE_NON_MEAT_WORDS = wordRe('blumenkohlsteak\\w*|sellerieschnitzel|kohlrabischnitzel|auberginenschnitzel|fruchtfleisch|kokosfleisch|tomatenfleisch|wildkrauter|wildbeeren|wildpilze|wildreis|orangenschale|kalbsfond ersatz|мякоть', 'gu');
 
-const RE_DAIRY_EGG = wordRe('\\w*milch|milk|\\w*sahne|heavy cream|sour cream|whipping cream|kochcreme|\\w*butter|butter|buttermilch|buttermilk|\\w*joghurt|yogurt|yoghurt|quark|skyr|schmand|creme fraiche|\\w*kase|cheese|parmesan|pecorino|mozzarella|feta|cheddar|gouda|emmentaler|ricotta|mascarpone|burrata|halloumi|gorgonzola|camembert|brie|ei|eier|eiern|eigelb|eiweiss|vollei|eggs?|egg yolk|egg white|honig|honey|gelatine|gelatin|schmalz|lard|mayonnaise|mayo|ghee|molke|whey|kefir|молок[а-я]*|сливк[а-я]*|сливочн[а-я]*|творог[а-я]*|творожн[а-я]*|сметан[а-я]*|кефир[а-я]*|йогурт[а-я]*|сыр|сыра|сыром|сыру|сыры|пармезан|моцарелл[а-я]*|яйц[а-я]*|яиц[а-я]*|желт[а-я]*|белк[а-я]*|мед|меда|медом|желатин[а-я]*|майонез[а-я]*');
+const RE_DAIRY_EGG = wordRe('\\w*milch|milk|\\w*sahne|heavy cream|sour cream|whipping cream|kochcreme|\\w*butter|butter|buttermilch|buttermilk|\\w*joghurt|yogurt|yoghurt|quark|skyr|schmand|creme fraiche|\\w*kase|cheese|parmesan|pecorino|mozzarella|feta|cheddar|gouda|emmentaler|ricotta|mascarpone|burrata|halloumi|gorgonzola|camembert|brie|ei|eier|eiern|eigelb\\w*|eiweiss|eiklar|vollei|cremefine|philadelphia|milchpulver|\\w*milchschokolade|\\w*vollmilch\\w*|nutella|eggs?|egg yolk|egg white|honig|honey|gelatine|gelatin|schmalz|lard|mayonnaise|mayo|ghee|molke|whey|kefir|молок[а-я]*|сливк[а-я]*|сливочн[а-я]*|творог[а-я]*|творожн[а-я]*|сметан[а-я]*|кефир[а-я]*|йогурт[а-я]*|сыр|сыра|сыром|сыру|сыры|пармезан|моцарелл[а-я]*|яйц[а-я]*|яиц[а-я]*|желт[а-я]*|белк[а-я]*|мед|меда|медом|желатин[а-я]*|майонез[а-я]*');
 
 const CUISINE_RULES = [
   ['italienisch', wordRe('italien\\w*|italian|итальян[а-я]*|spaghetti|penne|rigatoni|tagliatelle|fettuccine|linguine|lasagne\\w*|lasagna\\w*|gnocchi|ravioli|tortellini|risotto|pizza|pesto|carbonara|bolognese|arrabbiata|aglio|parmesan|pecorino|mozzarella|burrata|mascarpone|ricotta|guanciale|pancetta|prosciutto|tiramisu|focaccia|ciabatta|bruschetta|minestrone|saltimbocca|ossobuco|caprese|bucatini|orecchiette|пицц[а-я]*|песто|карбонар[а-я]*|ризотто|тирамису|лазань[а-я]*')],
@@ -170,7 +177,8 @@ export function cuisineCounts(recipes = []) {
 }
 
 // Kategorien eines Rezepts:
-// 1. von der KI beim Erstellen festgelegt (r.categories),
+// 1. beim Import oder von Hand festgelegt (r.categories). „Vegetarisch“ und „vegan“ gelten nur, wenn nicht doch Fleisch
+//    oder Fisch in den Zutaten steht; hat der Mensch die Kategorien selbst gewählt (r.catsByHand), gilt seine Wahl.
 // 2. sonst nach Regeln: Grundzutaten (Pasta, Reis, Kartoffeln), Fleisch und Fisch nur nach den
 //    tatsächlichen ZUTATEN (ein Titel wie „Sushi Lasagne“ oder „Zucchini-Lasagne“ macht noch keine
 //    Pasta), die Beschreibung zählt nicht mit („passt zu Steak“). Ohne Zutatenliste zählt der Titel.
@@ -179,8 +187,32 @@ export function classifyRecipe(r) {
   if (Array.isArray(r.categories) && r.categories.length) {
     const valid = r.categories.filter((id) => CATEGORIES.some((c) => c.id === id));
     if (['haehnchen', 'schwein', 'rind'].some((id) => valid.includes(id)) && !valid.includes('fleisch')) valid.push('fleisch');
-    if (valid.length) return CATEGORIES.map((c) => c.id).filter((id) => valid.includes(id));
+    const meat = !r.catsByHand && (valid.includes('vegetarisch') || valid.includes('vegan')) && (valid.includes('fleisch') || valid.includes('fisch') || !categoriesByRules(r).includes('vegetarisch'));
+    const kept = meat && r.ingredients?.length ? valid.filter((id) => id !== 'vegetarisch' && id !== 'vegan') : valid;
+    if (kept.length) return CATEGORIES.map((c) => c.id).filter((id) => kept.includes(id));
   }
+  return categoriesByRules(r);
+}
+
+// Beim Import: Grundzutaten, Fleisch und Fisch liest die App selbst aus den Zutaten. Die KI entscheidet die Art des
+// Gerichts (Dessert, Gebäck) und nennt Fleisch oder Fisch, die in der Wortliste fehlen.
+export function settleCategories(r) {
+  const ai = new Set((r?.categories || []).filter((id) => CATEGORIES.some((c) => c.id === id)));
+  if (!r?.ingredients?.length || !ai.size) return [...ai];
+  const out = new Set(categoriesByRules(r));
+  for (const id of ['dessert', 'backen', 'plaetzchen']) { if (ai.has(id)) out.add(id); else out.delete(id); }
+  const kinds = ['haehnchen', 'schwein', 'rind'];
+  // Nennt die KI Fleisch und „vegetarisch“ zugleich, hat sie geraten
+  const trusted = !ai.has('vegetarisch') && !out.has('fisch');
+  if (!out.has('fleisch') && trusted && (ai.has('fleisch') || kinds.some((id) => ai.has(id)))) ['fleisch', ...kinds].filter((id) => ai.has(id) || id === 'fleisch').forEach((id) => out.add(id));
+  else if (out.has('fleisch') && !kinds.some((id) => out.has(id)) && kinds.filter((id) => ai.has(id)).length === 1) out.add(kinds.find((id) => ai.has(id)));
+  if (ai.has('fisch') && !ai.has('vegetarisch')) out.add('fisch');
+  if (out.has('fleisch') || out.has('fisch')) { out.delete('vegetarisch'); out.delete('vegan'); }
+  if (!ai.has('vegan')) out.delete('vegan');
+  return CATEGORIES.map((c) => c.id).filter((id) => out.has(id));
+}
+
+function categoriesByRules(r) {
   const tagsText = plain((r.tags || []).join(' '));
   const titleText = plain(r.title || '');
   const ingList = (r.ingredients || []).map((i) => plain(`${i.name || ''}`)).filter(Boolean);
@@ -190,8 +222,9 @@ export function classifyRecipe(r) {
   const baseText = hasIngs ? plain(ingList.join(' ; ')) : plain(`${r.title || ''} ${tagsText}`);
   const coreText = plain(`${r.title || ''} ${tagsText} ${ingRaw}`);
 
-  const meatText = (hasIngs ? plain(ingRaw) : coreText)
-    .replace(RE_VEGAN_SUBST, ' ')
+  const allMeat = (hasIngs ? plain(ingRaw) : coreText).replace(RE_VEGAN_SUBST, ' ');
+  const meatText = allMeat
+    .replace(RE_MEAT_BROTH, ' ')
     .replace(RE_NON_MEAT_WORDS, ' ');
   const porkText = meatText.replace(RE_POULTRY_CUTS, ' ');
   const cleanedForDairy = plain(`${tagsText} ${ingRaw || r.title || ''}`)
@@ -204,7 +237,7 @@ export function classifyRecipe(r) {
   const out = [];
   if (RE_PASTA.test(baseText.replace(RE_PASTA_NOISE, ' '))) out.push('pasta');
   if (RE_REIS.test(baseText.replace(RE_REIS_NOISE, ' '))) out.push('reis');
-  if (RE_KARTOFFEL.test(baseText)) out.push('kartoffeln');
+  if (RE_KARTOFFEL.test(baseText.replace(RE_KARTOFFEL_NOISE, ' '))) out.push('kartoffeln');
 
   const isChicken = RE_HAEHNCHEN.test(meatText);
   const isPork = RE_SCHWEIN.test(porkText);
@@ -230,7 +263,7 @@ export function classifyRecipe(r) {
   if (isBaking) out.push('backen');
   if (isCookie) out.push('plaetzchen');
 
-  const nonVeg = isMeat || isFishAny;
+  const nonVeg = isMeat || isFishAny || (!veg && (new RegExp(RE_MEAT_BROTH.source, 'u').test(allMeat) || RE_GELATINE.test(allMeat)));
   const isVegetarian = hasVegTag || hasVeganTag || (hasIngs && !nonVeg);
   const isVegan = hasVeganTag || (hasIngs && !nonVeg && !RE_DAIRY_EGG.test(cleanedForDairy));
 

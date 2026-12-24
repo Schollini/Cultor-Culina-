@@ -298,7 +298,7 @@ const photoIds = (r) => [r?.imageId, ...(r?.source?.pageIds || [])].filter(Boole
 const gist = (r) => {
   const x = sameLang(r, AI.applyRecipeTranslation);
   const s = (v) => String(v ?? '').trim();
-  return stable([s(x.title), x.servings, (x.ingredients || []).map((i) => [i.amount || 0, s(i.unit), s(i.name), s(i.note)]), (x.steps || []).map((y) => s(y.text))]);
+  return stable([s(x.title), x.servings, (x.ingredients || []).map((i) => [i.amount || 0, s(i.unit), s(i.name), s(i.note), ...(i.amountMax ? [i.amountMax] : [])]), (x.steps || []).map((y) => s(y.text)), ...(x.tips?.length ? [x.tips.map(s)] : [])]);
 };
 async function apply(key, d, local) {
   const kind = key[0];

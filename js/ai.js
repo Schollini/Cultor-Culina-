@@ -1,6 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, t as tr_ } from './i18n.js';
+import { checkRecipe, fillIn, isWhole, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -97,7 +98,10 @@ function textOf(data) {
   const text = (cand?.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('');
   if (!text) {
     const reason = cand?.finishReason || data?.promptFeedback?.blockReason;
-    throw new AiError(reason === 'SAFETY' ? 'Die KI hat dieses Foto abgelehnt. Versuch ein anderes Foto.' : 'Die KI hat keine Antwort geliefert. Versuch es noch einmal.');
+    const err = new AiError(reason === 'SAFETY' ? 'Die KI hat dieses Foto abgelehnt. Versuch ein anderes Foto.' : 'Die KI hat keine Antwort geliefert. Versuch es noch einmal.');
+    // Leer oder verweigert (RECITATION bei bekannten Rezepten): Ein anderes Modell antwortet oft trotzdem
+    err.askNext = reason !== 'SAFETY';
+    throw err;
   }
   return text;
 }
@@ -112,7 +116,9 @@ function parseJson(text) {
     if (start >= 0 && end > start) {
       try { return JSON.parse(clean.slice(start, end + 1)); } catch { /* unten */ }
     }
-    throw new AiError('Die Antwort der KI war unvollständig. Versuch es noch einmal.');
+    const err = new AiError('Die Antwort der KI war unvollständig. Versuch es noch einmal.');
+    err.askNext = true;
+    throw err;
   }
 }
 
@@ -121,7 +127,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(t); reject(new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.')); }, { once: true });
 });
 
-const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
+const retryable = (ex) => ex instanceof AiError && (ex.askNext || ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
 // Feste Obergrenzen für alles zusammen (nicht pro Versuch)
 export const LIMIT_TEXT = 30000; // Text, Rezeptseiten, TikTok
@@ -276,13 +282,15 @@ export async function testKey(rawKey, { onStatus = null } = {}) {
 const INGREDIENT = {
   type: 'object',
   properties: {
-    amount: { type: 'number', description: 'Menge als Zahl (0,5 für ½); 0, wenn keine Menge angegeben ist („Salz nach Geschmack“)' },
+    amount: { type: 'number', description: 'Menge als Zahl (0,5 für ½); bei „2–3“ die kleinere; 0, wenn keine Menge angegeben ist („Salz nach Geschmack“)' },
+    amountMax: { type: 'number', description: 'Nur bei einem Bereich wie „2–3 EL“ die größere Zahl (3), sonst 0' },
+    about: { type: 'boolean', description: 'Ungefähre oder geschätzte Menge („ca.“, „etwa“)?' },
     unit: { type: 'string', description: 'Einheit kurz: g, kg, ml, l, EL, TL, Prise, Stück, Bund, Dose, Zehe … oder leer' },
     name: { type: 'string', description: 'Zutat, z. B. „Mehl (Type 405)“' },
     note: { type: 'string', description: 'Zusatz wie „fein gehackt“ oder „zimmerwarm“, sonst leer' },
     group: { type: 'string', description: 'Gruppe, falls das Rezept die Zutaten gliedert (z. B. „Für den Teig“), sonst leer' },
   },
-  required: ['amount', 'unit', 'name', 'note', 'group'],
+  required: ['amount', 'amountMax', 'about', 'unit', 'name', 'note', 'group'],
 };
 
 const MICROS_SCHEMA = {
@@ -344,12 +352,15 @@ const RECIPE_SCHEMA = {
     isRecipe: { type: 'boolean', description: 'Ist ein Rezept zu erkennen?' },
     title: { type: 'string' },
     description: { type: 'string', description: 'Ein bis zwei Sätze, worum es geht und wie es schmeckt' },
-    servings: { type: 'integer', description: 'Portionen laut Rezept; 0, wenn unbekannt' },
+    servings: { type: 'integer', description: 'Portionen laut Vorlage, sonst aus den Mengen geschätzt; 0, wenn nicht abzuschätzen' },
+    servingsGuess: { type: 'boolean', description: 'true, wenn servings nicht in der Vorlage steht, sondern geschätzt ist' },
+    yield: { type: 'string', description: 'Form oder Ausbeute, falls genannt, z. B. „Springform 26 cm“ oder „9 Brötchen“, sonst leer' },
     prepMinutes: { type: 'integer', description: 'Vorbereitung in Minuten; 0, wenn unbekannt' },
     totalMinutes: { type: 'integer', description: 'Gesamtzeit in Minuten (mit Garen, ohne lange Kühlzeiten); 0, wenn unbekannt' },
     difficulty: { type: 'string', enum: ['leicht', 'mittel', 'anspruchsvoll', ''] },
     ingredients: { type: 'array', items: INGREDIENT },
     steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Nur eine in der Vorlage genannte Wartezeit oder Garzeit dieses Schritts in Minuten (auch im Schritttext nennen), sonst 0' } }, required: ['text', 'minutes'] } },
+    tips: { type: 'array', items: { type: 'string' }, description: 'Hinweise aus der Vorlage, die beim Nachkochen helfen (Ersatz, Trick, Aufbewahrung), je ein kurzer Satz; keine eigenen; sonst leer' },
     tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Kategorie & Land/Küche, z. B. „italienisch“, „Dessert“, „Backen“, „Plätzchen“, „Pasta“, „vegetarisch“, „schnell“' },
     nutrition: NUTRITION_SCHEMA,
     categories: {
@@ -372,20 +383,21 @@ const RECIPE_SCHEMA = {
     problem: { type: 'string', description: 'Was nicht lesbar war oder fehlt, sonst leer' },
     imageQuery: { type: 'array', items: { type: 'string' }, description: '2 bis 3 kurze ENGLISCHE Suchbegriffe für ein Foto dieses Gerichts, vom genauen zum allgemeinen, z. B. ["salmon rice bowl avocado", "salmon poke bowl", "rice bowl"]' },
   },
-  required: ['isRecipe', 'title', 'description', 'servings', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tags', 'nutrition', 'categories', 'cuisine', 'language', 'dishPhoto', 'problem', 'imageQuery'],
+  required: ['isRecipe', 'title', 'description', 'servings', 'servingsGuess', 'yield', 'prepMinutes', 'totalMinutes', 'difficulty', 'ingredients', 'steps', 'tips', 'tags', 'nutrition', 'categories', 'cuisine', 'language', 'dishPhoto', 'problem', 'imageQuery'],
 };
 
 const LANG_RULE = {
-  de: 'Schreib alle Texte (Titel, Beschreibung, Zutaten, Schritte, Stichworte, nutrition.note, problem) auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze sie natürlich ins Deutsche und rechne amerikanische Maße (cups, oz, °F) in Gramm, Milliliter und °C um. Lass difficulty immer bei einem der Enum-Werte leicht/mittel/anspruchsvoll.',
-  en: 'Write all text fields (title, description, ingredients, steps, tags, nutrition.note, problem) in natural English; if the source is in another language, translate it cleanly into English and convert US cups/oz/°F into metric grams (g), ml, and °C. Keep difficulty as one of the schema enum values leicht/mittel/anspruchsvoll.',
-  ru: 'Пиши все текстовые поля (title, description, ingredients, steps, tags, nutrition.note, problem) на естественном русском языке; если оригинал на другом языке, переведи его на русский и переведи американские меры (cups, oz, °F) в граммы (г), миллилитры (мл) и °C. Поле difficulty оставь одним из значений схемы leicht/mittel/anspruchsvoll.',
+  de: 'Schreib alle Texte (Titel, Beschreibung, Zutaten, Einheiten, Zusätze, Gruppen, Schritte, Tipps, Stichworte, nutrition.note, problem) auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze jedes Wort natürlich ins Deutsche und rechne amerikanische Maße (cups, oz, lb, °F) in Gramm, Milliliter und °C um. Lass difficulty immer bei einem der Enum-Werte leicht/mittel/anspruchsvoll.',
+  en: 'Write all text fields (title, description, ingredients, units, notes, groups, steps, tips, tags, nutrition.note, problem) in natural English; if the source is in another language, translate every word cleanly into English and convert US cups/oz/lb/°F into metric grams (g), ml, and °C. Keep difficulty as one of the schema enum values leicht/mittel/anspruchsvoll.',
+  ru: 'Пиши все текстовые поля (title, description, ingredients, unit, note, group, steps, tips, tags, nutrition.note, problem) на естественном русском языке; если оригинал на другом языке, переведи каждое слово на русский и переведи американские меры (cups, oz, lb, °F) в граммы (г), миллилитры (мл) и °C. Поле difficulty оставь одним из значений схемы leicht/mittel/anspruchsvoll.',
 };
 
 export function rulesForLang(lang = getLang()) {
   return [
     LANG_RULE[lang] || LANG_RULE.de,
-    'Übernimm Mengen genau so wie angegeben, erfinde keine. Fehlen Mengen, lass amount 0.',
-    'Schritte kurz und klar, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne Temperaturen und Zeiten. Steht in der Vorlage eine Zeit (Backen, Braten, Kochen, Ruhen, Marinieren), schreib sie in den Text dieses Schritts (z. B. „ca. 20 Minuten“) und setz minutes auf diese Zeit. Erfinde keine Zeit: steht keine in der Vorlage, ist minutes 0.',
+    'Übernimm Mengen genau so wie angegeben, erfinde keine. Ohne Angabe ist amount 0. Ein Bereich wie „2–3 EL“ ist amount 2 und amountMax 3, nie der Mittelwert. Bei „ca.“ und „etwa“ ist about true.',
+    'Schritte kurz und klar in eigenen Worten, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne darin alle Temperaturen und Zeiten der Vorlage. Zeiten im Wortlaut übernehmen („10–14 Stunden“, „über Nacht“), nicht umrechnen. minutes ist die Garzeit oder Wartezeit dieses Schritts, bei einem Bereich der größere Wert. Erfinde keine Zeit: steht keine in der Vorlage, ist minutes 0.',
+    'servings: Nennt die Vorlage keine Portionen, schätze sie aus den Mengen und setz servingsGuess auf true. Ist ein ganzer Kuchen, ein Brot oder ein Blech als „1 Portion“ angegeben, nimm stattdessen die übliche Stückzahl (z. B. 12) mit servingsGuess true.',
     'nutrition: Schätze realistische Nährwerte des fertigen Gerichts pro 100 g (per100g) und pro Portion inkl. Portionsgewicht in Gramm (perServing) anhand der Zutaten und Mengen. Fehlen Mengen, nutze typische Mengen und vermerke das kurz in nutrition.note.',
     'Ist kein Rezept zu erkennen, setze isRecipe auf false und beschreib in problem, warum.',
   ];
@@ -454,8 +466,11 @@ function normRecipe(r) {
   const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
   const ingredients = (Array.isArray(r?.ingredients) ? r.ingredients : []).map((i) => ({
     amount: Number(i?.amount) > 0 ? Number(i.amount) : 0, unit: str(i?.unit), name: str(i?.name), note: str(i?.note), group: str(i?.group),
+    ...(Number(i?.amount) > 0 && Number(i?.amountMax) > Number(i.amount) ? { amountMax: Number(i.amountMax) } : {}),
+    ...(Number(i?.amount) > 0 && i?.about === true ? { about: true } : {}),
   })).filter((i) => i.name);
   const steps = (Array.isArray(r?.steps) ? r.steps : []).map((s) => (typeof s === 'string' ? { text: str(s), minutes: 0 } : { text: str(s?.text), minutes: int(s?.minutes) })).filter((s) => s.text);
+  const tips = (Array.isArray(r?.tips) ? r.tips : []).map((x) => str(x?.text ?? x)).filter(Boolean).slice(0, 6);
   const dp = r?.dishPhoto;
   // Mengen je Personenzahl (Rezeptkarten mit Spalten 2P/3P/4P)
   const opts = (Array.isArray(r?.servingOptions) ? r.servingOptions : []).map(int);
@@ -463,7 +478,7 @@ function normRecipe(r) {
   if (columns) {
     (Array.isArray(r.ingredients) ? r.ingredients : []).filter((i) => str(i?.name)).forEach((raw, k) => {
       const a = (Array.isArray(raw.amounts) ? raw.amounts : []).map((v) => (Number(v) > 0 ? Number(v) : 0));
-      if (a.length === columns.length && a[0] > 0) Object.assign(ingredients[k], { amount: a[0], amounts: a });
+      if (a.length === columns.length && a[0] > 0) { Object.assign(ingredients[k], { amount: a[0], amounts: a }); delete ingredients[k].amountMax; }
     });
   } else steps.forEach((s) => { s.text = s.text.replace(/\{([^{}|]*)\|[^{}]*\}/g, '$1'); });
   return {
@@ -472,11 +487,14 @@ function normRecipe(r) {
     description: str(r?.description),
     servings: columns ? columns[0] : int(r?.servings),
     ...(columns ? { servingOptions: columns } : {}),
+    ...(!columns && r?.servingsGuess === true && int(r?.servings) ? { servingsGuess: true } : {}),
+    ...(str(r?.yield) ? { yield: str(r.yield).slice(0, 80) } : {}),
     prepMinutes: int(r?.prepMinutes),
     totalMinutes: int(r?.totalMinutes),
     difficulty: str(r?.difficulty),
     ingredients,
     steps,
+    ...(tips.length ? { tips } : {}),
     tags: (Array.isArray(r?.tags) ? r.tags : []).map(str).filter(Boolean).slice(0, 4),
     nutrition: normNutrition(r?.nutrition),
     categories: [...new Set((Array.isArray(r?.categories) ? r.categories : []).map(str).filter((c) => CATEGORY_IDS.includes(c)))],
@@ -498,7 +516,8 @@ export function thinkingConfigFor(model, level = 'MINIMAL') {
   return { thinkingLevel: lvl };
 }
 
-async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs, normalize = normRecipe } = {}) {
+// Eine Anfrage mit fester Antwortform. Liefert die Rohdaten der KI und das Modell, das geantwortet hat.
+async function ask(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   const run = async (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0.2 };
@@ -508,11 +527,14 @@ async function structured(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinki
     return parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
   };
   try {
-    const { data, model } = await withFallback(run, limit.signal, { hedgeMs });
-    return { recipe: normalize(data), model };
+    return await withFallback(run, limit.signal, { hedgeMs });
   } finally {
     limit.done();
   }
+}
+async function structured(parts, options) {
+  const { data, model } = await ask(parts, options);
+  return { recipe: normRecipe(data), model };
 }
 
 // Fotos zusätzlich: Mengen je Personenzahl, Drehung des Titelbilds, keine Personen darauf
@@ -555,25 +577,163 @@ export async function recipeFromPhotos(blobs, { context = '', timeoutMs = LIMIT_
     'Zutaten, die nur im Text oder in den Schritten vorkommen (z. B. „Basiszutaten aus Deiner Küche“ wie Butter, Öl, Salz, Milch, Honig), gehören auch in ingredients, mit group „Aus deiner Küche“ (in der Zielsprache) und den Mengen aus den Schritten.',
     'Stehen Nährwerte gedruckt da, übernimm genau diese in nutrition (statt zu schätzen) und vermerke in nutrition.note, dass sie aus der Vorlage stammen.',
     'Schritte, die vor dem ersten nummerierten Schritt stehen (z. B. Gemüse waschen), gehören als erster Schritt dazu.',
-    context ? `Das ist der Text zum Beitrag. Nutze ihn zusätzlich zu den Bildern (Titel, Mengen, Zeiten):\n${context.slice(0, 4000)}` : '',
+    context ? `Das ist der Text zum Beitrag. Nutze ihn zusätzlich zu den Bildern (Titel, Mengen, Zeiten):\n${context.slice(0, 8000)}` : '',
   ].filter(Boolean).join('\n') });
   return structured(parts, { thinking: 'LOW', timeoutMs, signal, schema: PHOTO_SCHEMA, hedgeMs: timeoutMs >= LIMIT_PHOTO ? HEDGE_PHOTO_MS : HEDGE_MS });
 }
 
-// Rezept aus Text (z. B. eingefügte Videobeschreibung)
-// stepsFromTextOnly: Videobeschreibungen haben oft nur die Zutaten; dann keine Schritte erfinden,
-// damit die App sie anschließend aus dem Video holt.
-export async function recipeFromText(text, source = '', { timeoutMs = LIMIT_TEXT, signal = null, stepsFromTextOnly = false } = {}) {
-  const sourceUrl = cleanRecipeLink(source);
-  return structured([{ text: [
-    `Hier ist ein Text${sourceUrl ? ` (aus ${sourceUrl})` : ''}, der ein Rezept enthält oder beschreibt. Mach daraus ein vollständiges Rezept.`,
-    ...rulesForLang(),
-    'Fehlen Mengen im Text, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
-    'Ignoriere Werbung, Rabattcodes, Links und Aufrufe zum Folgen.',
-    stepsFromTextOnly ? 'Wichtig: steps darf NUR Zubereitungsschritte enthalten, die wirklich im Text stehen (auch als Fließtext oder ein langer Satz). Stehen keine im Text, gib steps als leere Liste zurück und erfinde keine.' : '',
+// ---------- Rezept aus einer Textvorlage (Videobeschreibung, Rezeptseite, eingefügter Text)
+// Die Vorlage geht in nummerierten Zeilen an die KI. Zu jeder Zutat und jedem Schritt nennt sie die Zeile, aus der das
+// stammt. Damit prüft js/quelle.js, ob etwas verloren, verändert oder erfunden wurde.
+const STEP = RECIPE_SCHEMA.properties.steps.items;
+const LINE = { type: 'integer', description: 'Nummer der Zeile, aus der das stammt' };
+const WITH_LINES = {
+  ingredients: { type: 'array', items: { ...INGREDIENT, properties: { line: LINE, ...INGREDIENT.properties }, required: ['line', ...INGREDIENT.required] } },
+  steps: {
+    type: 'array',
+    items: { ...STEP, properties: { lines: { type: 'array', items: { type: 'integer' }, description: 'Nummern aller Zeilen, aus denen dieser Schritt stammt' }, ...STEP.properties }, required: ['lines', ...STEP.required] },
+  },
+};
+const SOURCE_SCHEMA = (() => {
+  const { dishPhoto, ...fields } = RECIPE_SCHEMA.properties;
+  const properties = {
+    ...fields,
+    ...WITH_LINES,
+    tips: { type: 'array', description: fields.tips.description, items: { type: 'object', properties: { line: LINE, text: { type: 'string' } }, required: ['line', 'text'] } },
+    complete: { type: 'boolean', description: 'Reichen die Schritte, um das ganze Gericht nachzukochen? false nur, wenn wesentliche Arbeitsschritte fehlen (z. B. steht nur die Backzeit da)' },
+    recipes: { type: 'integer', description: 'Wie viele verschiedene Rezepte mit eigener Zutatenliste stehen in der Vorlage?' },
+  };
+  return { type: 'object', properties, required: [...RECIPE_SCHEMA.required.filter((k) => k !== 'dishPhoto'), 'complete', 'recipes'] };
+})();
+const SOURCE_RULES = [
+  'Unten steht eine Vorlage in nummerierten Zeilen („12| 300 g Mehl“). Übertrage das Rezept daraus vollständig und genau. Ignoriere Werbung, Links, Rabattcodes, Menüs und Kommentare anderer Leute.',
+  'Nenne zu jeder Zutat in line und zu jedem Schritt in lines die Nummern der Zeilen, aus denen sie stammen. Was in keiner Zeile steht, gehört nicht ins Rezept. Lass keine Zutat und keinen Arbeitsschritt aus, auch nicht Salz, Öl oder das Vorheizen.',
+  'Eine Zeile mit mehreren Zutaten („Salz und Pfeffer“) ergibt mehrere Einträge. Alternativen („oder 8 g frische Hefe“) gehören in note. Steht die Menge in einer eigenen Zeile direkt vor oder nach der Zutat, gehört sie dazu.',
+  'Stehen Zutaten unter einer Zwischenüberschrift („Für den Teig“), kommt deren Name in group.',
+  'Enthält die Vorlage mehrere Rezepte, nimm nur das erste vollständige, bei einer Rezeptseite das aus dem Titel. Dasselbe Rezept in zwei Sprachen ist ein Rezept.',
+  'Auch ein Teilrezept (nur Zutaten oder nur Schritte) ist ein Rezept: isRecipe true. Stehen keine Schritte da, bleibt steps leer.',
+];
+
+const sourcePrompt = (src, rules) => [
+  ...rules,
+  ...rulesForLang(),
+  '',
+  src.facts.title ? `Titel: ${src.facts.title}` : '',
+  src.facts.description ? `Beschreibung: ${src.facts.description}` : '',
+  src.facts.yield ? `Portionen: ${src.facts.yield}` : '',
+  src.facts.prep ? `Vorbereitung: ${src.facts.prep} Minuten` : '',
+  src.facts.total ? `Gesamtzeit: ${src.facts.total} Minuten` : '',
+  'Vorlage:',
+  numberedText(src).slice(0, 20000),
+].filter((l, i, all) => l || all[i - 1]).join('\n');
+
+// Bei einer Übersetzung fehlende Zeilen kann die App nicht selbst ergänzen: gezielt nur nach ihnen fragen
+async function askForLines(missing, title, signal) {
+  const { data } = await ask([{ text: [
+    `Diese Zeilen aus dem Rezept „${title}“ fehlen noch. Übertrage sie als Zutat oder als Schritt, mit ihrer Nummer in line oder lines. Lass nur weg, was weder Zutat noch Arbeitsschritt ist (Werbung, Begrüßung).`,
+    ...rulesForLang().slice(0, 3),
     '',
-    String(text).slice(0, 20000),
-  ].join('\n') }], { thinking: 'MINIMAL', timeoutMs, signal });
+    ...missing.map((l) => `${l.n}| ${l.text}`),
+  ].join('\n') }], { timeoutMs: 12000, signal, schema: { type: 'object', properties: WITH_LINES, required: ['ingredients', 'steps'] } });
+  return data;
+}
+
+function servingsOf(data, src) {
+  const known = servingsIn(src);
+  const n = Math.round(Number(data?.servings)) || 0;
+  if (known.includes(n)) return { servings: n, servingsGuess: false };
+  if (!known.length || (n > 1 && Math.max(...known) === 1)) return { servings: n, servingsGuess: n > 0 }; // „1 Portion“ für ein ganzes Blech
+  return { servings: known[0], servingsGuess: false };
+}
+
+// Stehen Nährwerte auf der Rezeptseite, gehen sie vor die Schätzung der KI
+function siteNutrition(site, estimate, src, servings) {
+  const value = (x) => Number(String(x ?? '').replace(',', '.').match(/\d+(?:\.\d+)?/)?.[0] || 0);
+  const kj = /kj/i.test(site?.calories || '') && !/kcal/i.test(site.calories);
+  const per100 = /100 ?(?:g|ml)/i.test(site?.servingSize || '');
+  // „1 Portion“ für ein ganzes Blech: auf die Stückzahl umrechnen
+  const share = per100 ? 1 : (numbersIn(src.facts.yield || '')[0] || servings || 1) / (servings || 1);
+  const kcal = (value(site?.calories) / (kj ? 4.184 : 1)) * share;
+  if (!(kcal >= 15 && kcal <= 3000)) return estimate;
+  const old = (per100 ? estimate?.per100g : estimate?.perServing) || {};
+  const found = { protein: value(site.proteinContent), carbs: value(site.carbohydrateContent), fat: value(site.fatContent), fiber: value(site.fiberContent) };
+  const own = { ...old, kcal };
+  Object.entries(found).forEach(([k, v]) => { own[k] = v ? v * share : (old[k] || 0) * (old.kcal ? kcal / old.kcal : 1); });
+  const grams = estimate?.perServing?.grams || 0;
+  const scaled = (from, factor) => ({ ...from, ...Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'fiber'].map((k) => [k, own[k] * factor])) });
+  return normNutrition({
+    per100g: per100 ? own : grams ? scaled(estimate.per100g, 100 / grams) : estimate?.per100g,
+    perServing: per100 ? scaled(estimate?.perServing, grams / 100) : { ...own, grams },
+    note: tr_('nutri_from_site'),
+  });
+}
+
+// Hinweise, die auf der Rezeptseite über den Zutaten stehen
+function sourceHints(data, recipe) {
+  const n = recipe.ingredients.length;
+  return [
+    Number(data?.recipes) > 1 ? tr_('source_many', { n: Math.round(data.recipes) }) : '',
+    n >= 4 && recipe.ingredients.filter((i) => i.amount).length < n / 3 ? tr_('source_no_amounts') : '',
+  ].filter(Boolean).join(' ');
+}
+
+// Keine KI erreichbar: Zutaten und Schritte wörtlich aus der Vorlage, ohne Übersetzung. null, wenn das kein Rezept ergibt.
+function recipeWithoutAi(src) {
+  const own = recipeFromSource(src, getLang());
+  if (!own) return null;
+  const title = src.facts.title || src.lines.find((l) => l.kind === 'text')?.text || '';
+  const recipe = normRecipe({ ...own, isRecipe: true, title: title.replace(/#\S+/g, '').trim().slice(0, 90) || tr_('recipe_fallback'), description: src.facts.description, servings: servingsIn(src)[0] || 0, prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
+  recipe.textLang = recipeLang({ ...recipe, textLang: '' });
+  recipe.problem = tr_('source_no_ai');
+  return recipe;
+}
+
+// media: ein Video, das zur Vorlage gehört. Dann dürfen Zutaten und Schritte auch von dort kommen.
+async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, media = null, rules = SOURCE_RULES, ...options } = {}) {
+  const lang = getLang();
+  const limit = timeLimit(timeoutMs, signal);
+  try {
+    let answer;
+    try {
+      answer = await ask([...(media ? [media] : []), { text: sourcePrompt(src, rules) }], { timeoutMs, signal: limit.signal, schema: SOURCE_SCHEMA, ...options });
+    } catch (ex) {
+      // Ungültiger Schlüssel und Abbruch melden, sonst nicht in einer Sackgasse enden
+      const own = [400, 401, 403].includes(ex.status) || signal?.aborted || media ? null : recipeWithoutAi(src);
+      if (!own) throw ex;
+      return { recipe: own, model: '' };
+    }
+    const { data, model } = answer;
+    const opts = { lang, sameLang: String(data?.language || lang).toLowerCase().slice(0, 2) === lang, open: !!media };
+    if (data?.isRecipe === false || !String(data?.title || '').trim()) {
+      const own = !media && isWhole(src) ? recipeWithoutAi(src) : null;
+      return { recipe: own || normRecipe({ ...data, isRecipe: false }), model };
+    }
+    let checked = checkRecipe(data, src, opts);
+    let foreign = false;
+    if (checked.missing.length) {
+      const more = await askForLines(checked.missing, data.title, limit.signal).catch(() => null);
+      const merged = { ...data, ingredients: [...(data.ingredients || [])], steps: [...(data.steps || [])] };
+      if (more) fillIn(merged, more.ingredients || [], (more.steps || []).filter((x) => x?.lines?.length));
+      // Was die KI auch jetzt weglässt, gehört nicht ins Rezept. Antwortet sie nicht, bleiben die Zeilen in der Originalsprache.
+      checked = checkRecipe(merged, src, { ...opts, fill: !more });
+      foreign = !more;
+    }
+    const { servings, servingsGuess } = servingsOf(data, src);
+    const form = String(data.yield || '');
+    const inSource = numbersIn(numberedText(src).replace(/^\d+\| /gm, '') + ' ' + (src.facts.yield || ''));
+    const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
+    recipe.problem = [sourceHints(data, recipe), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');
+    if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings);
+    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || (data.complete === false && recipe.steps.length <= 3))) recipe.incomplete = true;
+    return { recipe, model };
+  } finally {
+    limit.done();
+  }
+}
+
+// Rezept aus eingefügtem Text
+export async function recipeFromText(text, { timeoutMs = LIMIT_TEXT, signal = null } = {}) {
+  return readSourceText(readSource(String(text || '').slice(0, 20000)), { timeoutMs, signal });
 }
 
 // Koch-Videos sind oft Unterhaltung: Comedy, Werbung, Nachkochen eines fremden Rezepts
@@ -701,7 +861,7 @@ export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
     if (!res.ok) return null;
     const d = await res.json();
     if (!d?.ok) return null;
-    return { title: String(d.title || ''), desc: String(d.desc || ''), lengthSeconds: Number(d.lengthSeconds || 0), authorName: String(d.author || '') };
+    return { title: String(d.title || ''), desc: String(d.desc || ''), comment: String(d.comment || ''), lengthSeconds: Number(d.lengthSeconds || 0), authorName: String(d.author || '') };
   } catch {
     return null;
   } finally {
@@ -709,50 +869,29 @@ export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
   }
 }
 
-// Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI). Liefert das strukturierte
-// Rezept der Seite (schema.org) oder den bereinigten Seitentext. null, wenn es nicht klappt.
-export async function fetchRecipePage(url, { timeoutMs = 15000, signal = null } = {}) {
+// Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI): der Rezept-Block der Seite (schema.org) und ihr Text.
+// Liefert { page } oder { status }: die Antwort der Seite (404, 403 …), 0, wenn schon der Abruf nicht klappte.
+async function loadPage(url, { timeoutMs = 15000, signal = null } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   try {
-    const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(cleanRecipeLink(url))}`, { signal: limit.signal });
-    if (!res.ok) return null;
-    const d = await res.json();
-    return d?.ok ? d : null;
-  } catch {
-    return null;
+    for (let i = 0; ; i += 1) {
+      let status = 0;
+      try {
+        const res = await fetch(`${TIKTOK_WORKER}/page?url=${encodeURIComponent(cleanRecipeLink(url))}`, { signal: limit.signal });
+        const d = await res.json().catch(() => null);
+        if (d?.ok) return { page: d };
+        status = Number(d?.status) || 0;
+      } catch { /* keine Verbindung: gleich noch einmal */ }
+      if (status || i || limit.signal.aborted) return { status };
+      await sleep(900, limit.signal).catch(() => {});
+    }
   } finally {
     limit.done();
   }
 }
+export const fetchRecipePage = async (url, options) => (await loadPage(url, options)).page || null;
 // Fotos einer gelesenen Seite: die des Rezepts, danach ihr Vorschaubild
 export const pageImages = (page) => [...new Set([...(page?.recipe?.images || []), ...(page?.images || [])])];
-const isoMin = (iso) => {
-  const m = String(iso || '').match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/i);
-  if (!m) return 0;
-  return (Number(m[1] || 0) * 1440) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
-};
-// Macht aus dem Seiten-Ergebnis einen Text, aus dem die KI das Rezept baut
-export function pageRecipeText(page) {
-  const r = page?.recipe;
-  if (r?.ingredients?.length) {
-    const total = isoMin(r.totalTime) || (isoMin(r.prepTime) + isoMin(r.cookTime));
-    return [
-      `Titel: ${r.name || page.title || ''}`,
-      r.description ? `Beschreibung: ${r.description}` : '',
-      r.yield ? `Portionen: ${r.yield}` : '',
-      isoMin(r.prepTime) ? `Vorbereitung: ${isoMin(r.prepTime)} Minuten` : '',
-      total ? `Gesamtzeit: ${total} Minuten` : '',
-      '',
-      'Zutaten:',
-      ...r.ingredients.map((x) => `- ${x}`),
-      '',
-      'Zubereitung:',
-      ...(r.steps || []).map((x, i) => (x.startsWith('## ') ? x.slice(3) + ':' : `${i + 1}. ${x}`)),
-    ].filter((l) => l !== null && l !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
-  }
-  const txt = String(page?.text || '').trim();
-  return txt.length > 300 ? `${page.title ? `Seitentitel: ${page.title}\n\n` : ''}${txt}` : '';
-}
 
 // Viele Koch-Videos schreiben das Rezept nicht in die Beschreibung, sondern verlinken es
 // („Recipe in the link below: https://…“). Liefert den ersten Link auf eine Rezept-Webseite.
@@ -780,7 +919,8 @@ export function looksLikeRecipeText(text) {
   return hasUnits || hasKeywords;
 }
 
-// TikTok-Beitragsdaten (Foto & Video) über den eigenen kostenlosen Cloudflare Worker auslesen
+// TikTok-Beitragsdaten (Foto & Video) über den eigenen kostenlosen Cloudflare Worker auslesen.
+// { gone: true }, wenn der Beitrag gelöscht oder privat ist. null, wenn TikTok gerade nicht antwortet.
 export async function fetchTikTokMeta(url, opts = {}) {
   if (!isTikTokUrl(url)) return null;
   const cleanUrl = cleanRecipeLink(url);
@@ -798,9 +938,9 @@ async function fetchTikTokMetaOnce(url, { timeoutMs = 8000 } = {}) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${TIKTOK_WORKER}/?url=${encodeURIComponent(url)}`, { signal: controller.signal });
-    if (!res.ok) return null;
     const d = await res.json();
-    if (!d?.ok) return null;
+    if (d?.gone) return { gone: true };
+    if (!res.ok || !d?.ok) return null;
     const web = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string' && /^https:\/\//i.test(x)) : []);
     const images = web(d.images);
     const cover = String(d.cover || images[0] || '').trim();
@@ -884,7 +1024,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
     'Lies alle eingeblendeten Texte/Untertitel, erfasste Zutaten im Bild und gesprochene Anweisungen aus, und mach daraus ein vollständiges Rezept zum Nachkochen.',
     ...VIDEO_RULES,
     ...rulesForLang(),
-    'Fehlen genaue Mengen im Video, schätze realistische Mengen passend zum Gezeigten und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
+    'Nennt das Video keine Menge, schätze sie passend zum Gezeigten und setz about auf true. dishPhoto: page -1.',
   ].join('\n');
 
   if (file.size <= MAX_INLINE_VIDEO_BYTES) {
@@ -919,11 +1059,11 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
 }
 
 // Video- oder Webseiten-Link. Alle Wege zusammen haben eine feste Obergrenze.
-// YouTube: erst die Beschreibung, das Video nur, wenn dort Rezept oder Schritte fehlen.
-export async function recipeFromLink(url, { meta = null, extraText = '', onStage = null, timeoutMs = 0, signal = null } = {}) {
+// loadSlides: lädt die Bilder eines Foto-Beitrags, falls das Rezept nicht im Text steht.
+export async function recipeFromLink(url, { meta = null, extraText = '', loadSlides = null, onStage = null, timeoutMs = 0, signal = null } = {}) {
   const limit = timeLimit(timeoutMs || (youTubeId(url) ? LIMIT_VIDEO : LIMIT_TEXT), signal);
   try {
-    return await readLink(cleanRecipeLink(url), { meta, extraText, onStage, signal: limit.signal });
+    return await readLink(cleanRecipeLink(url), { meta, extraText, loadSlides, onStage, signal: limit.signal });
   } finally {
     limit.done();
   }
@@ -944,217 +1084,132 @@ function tikTokRecipeLink(text) {
   return '';
 }
 
-// Bei Übersetzungen kann ein Schritt anders formuliert sein. Zum Abgleich
-// dient eine wörtliche Belegstelle, die nicht mitgespeichert wird.
-const stepSchema = RECIPE_SCHEMA.properties.steps.items;
-const tikTokSchema = {
-  ...RECIPE_SCHEMA,
-  properties: { ...RECIPE_SCHEMA.properties, steps: { type: 'array', items: {
-    ...stepSchema,
-    properties: { ...stepSchema.properties, quote: { type: 'string', description: 'Zugehörige Zubereitungsanweisung wörtlich in der Originalsprache' } },
-    required: [...stepSchema.required, 'quote'],
-  } } },
-};
-
-// Kurze Anweisungen wie „Backen.“ sind gültig. Ein Gerichtname allein oder
-// ein Zitat aus der Zutatenliste darf dagegen keine Anweisung bestätigen.
-const cookingAction = /^(?:\p{L}*(?:backen|kochen|rühren|mischen|schneiden|hacken|braten|garen|kneten|würzen|schlagen|schälen|formen|rollen|stellen|geben|erhitzen|gießen|lassen|servieren|pürieren|schmelzen|kühlen|verrühren|dünsten|rösten|grillen|mixen|waschen|füllen|wenden|ziehen|ruhen|warten|vermengen|panieren|halbieren|einfrieren|frittieren|anbraten|träufeln|wenden|wälzen|tauchen|drücken|legen|einrühren|abtropfen|zugeben|hinzufügen|köcheln|verteilen|bestreichen|belegen|ausrollen|backen|abkühlen|marinieren|einlegen|abgießen|abschmecken|garnieren|bereitstellen|vorbereiten|auflösen|zerkleinern|raspeln|reiben|pressen|quirlen|aufgießen|ablöschen|reduzieren|aufkochen|einweichen|zerdrücken|stampfen|bestreuen|beträufeln|panier\p{L}*|brat\p{L}*)|bake|cook|mix|stir|chop|cut|fry|boil|serve|blend|roast|add|whisk|knead|heat|season|peel|pour|fold|simmer|chill|coat|dip|press|place|freeze|drain|melt|drizzle|set|divide|slice|dice|mince|toss|spread|brush|grill|steam|marinate|combine|transfer|remove|reduce|sprinkle|top|layer|roll|shape|form|rest|cool|refrigerate|preheat|beat|crack|squeeze|grate|rinse|wash|soak|stuff|wrap|flip|turn|brown|sauté|saute|toast|garnish|spoon|scoop|knead|\p{L}+(?:ить|ать|ять|ьте))$/u;
-
-// Steht die Anleitung als nummerierte Liste (1. 2. 3. …, auch in einer Zeile) in der Quelle,
-// darf kein Punkt fehlen. Ein Schritt der KI, dessen Zitat zu einem Listenpunkt passt, bleibt
-// erhalten. Fehlt ein Punkt, kommt er wörtlich aus der Quelle (nur ohne Übersetzung),
-// sonst gilt das Rezept als unvollständig.
-function numberedItems(source) {
-  const text = String(source || '');
-  const marks = [];
-  let from = 0;
-  for (let n = 1; n <= 40; n += 1) {
-    const m = new RegExp(`(?:^|\\s)${n}[.)]\\s+(?=\\S)`).exec(text.slice(from));
-    if (!m) break;
-    marks.push({ start: from + m.index, end: from + m.index + m[0].length });
-    from = from + m.index + m[0].length;
+// Rezeptseite lesen: { recipe, model, pageImages } oder { status }, wenn die Seite sich nicht abrufen lässt.
+// Merkzettel (Pinterest) verlinken das Rezept nur: dann die eigentliche Seite lesen.
+async function readPage(url, { signal, timeoutMs = 12000 }) {
+  let { page, status } = await loadPage(url, { timeoutMs, signal });
+  const link = page?.link && !page.recipe?.ingredients?.length ? recipeSiteLink(page.link) : '';
+  if (link) {
+    const target = await loadPage(link, { timeoutMs, signal });
+    if (target.page) ({ page, status } = target);
   }
-  if (marks.length < 2) return [];
-  return marks.map((mark, i) => {
-    let item = text.slice(mark.end, i + 1 < marks.length ? marks[i + 1].start : text.length);
-    if (i + 1 === marks.length) item = item.split(/\s#\w/)[0];
-    return item.replace(/\s+/g, ' ').trim();
-  });
+  if (!page) return { status };
+  const src = pageSource(page);
+  const pictures = pageImages(page);
+  if (numberedText(src).length < 300 && !src.lines.some((l) => l.kind === 'ingr')) return { pageImages: pictures };
+  return { ...(await readSourceText(src, { signal })), pageImages: pictures, ...(link ? { viaLink: link } : {}) };
 }
 
-function numberedSteps(source, raw, verified, clean, translated) {
-  const items = numberedItems(source);
-  if (!items.length) return { steps: verified, missing: 0 };
-  // Gleich viele Schritte wie Listenpunkte: die Reihenfolge belegt sie, Zitate sind dann nicht nötig.
-  if (raw.length === items.length) return { steps: raw, missing: 0 };
-  const result = [];
-  const used = new Set();
-  let missing = 0;
-  for (const item of items) {
-    const text = clean(item);
-    const hits = raw.filter(step => {
-      const quote = clean(step?.quote || '');
-      return quote.length >= 12 && !used.has(step) && (text.includes(quote) || quote.includes(text.slice(0, 40)));
-    });
-    if (hits.length) { hits.forEach(step => { used.add(step); result.push(step); }); continue; }
-    if (item.length < 8) continue;
-    if (translated) missing += 1;
-    else result.push({ text: item, quote: item, minutes: 0 });
-  }
-  // Schritte ohne Listenpunkt, die die Prüfung schon bestanden haben, bleiben am Ende.
-  verified.filter(step => !used.has(step) && !result.includes(step)).forEach(step => result.push(step));
-  return result.length >= verified.length ? { steps: result, missing } : { steps: verified, missing };
-}
-
-function tikTokText(text, signal, instructions = text) {
-  const clean = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
-  const evidence = clean(instructions);
-  const intro = evidence.split(/(?:zutaten|ingredients|ингредиенты)\s*:/u);
-  const normalize = data => {
-    const raw = Array.isArray(data?.steps) ? data.steps : [];
-    // Ein Zitat wie „200 g Mehl und 100 ml Wasser“ ist kein Beleg für eine Anleitung.
-    const ingredientWords = new Set((Array.isArray(data?.ingredients) ? data.ingredients : [])
-      .flatMap(item => clean(item?.name).match(/\p{L}+/gu) || []));
-    const title = clean(data?.title);
-    const translated = data?.language && clean(data.language).slice(0, 2) !== getLang();
-    const verified = raw.filter(step => {
-      const quote = clean(step?.quote || step?.text || step);
-      const instruction = clean(step?.text || step);
-      if (quote.length < 3 || !evidence.includes(quote) || title === quote) return false;
-      const actions = (quote.match(/\p{L}{3,}/gu) || []).filter(word =>
-        !ingredientWords.has(word) && cookingAction.test(word));
-      if (!actions.length && (title.includes(quote) || (intro.length > 1 && intro[0].includes(quote)))) return false;
-      if (translated) return actions.length > 0;
-      const stepActions = (instruction.match(/\p{L}{3,}/gu) || []).filter(word => cookingAction.test(word));
-      // Das wörtliche Zitat mit einem Kochwort belegt den Schritt, auch wenn die KI ihn umformuliert hat.
-      if (actions.length) return true;
-      if (stepActions.length) return false;
-      // Für unbekannte Verben nur wörtliche Anweisungen zulassen.
-      return quote === instruction && (quote.match(/\p{L}{3,}/gu) || []).some(word =>
-        !ingredientWords.has(word) && !/^(?:zutaten|zubereitung|und|oder|mit|für|gramm|liter|stück|prise|ingredients|and|with)$/.test(word));
-    });
-    const { steps: finalSteps, missing } = numberedSteps(instructions, raw, verified, clean, !!translated);
-    const recipe = normRecipe({ ...data, steps: finalSteps });
-    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || missing > 0 || finalSteps.length < raw.length)) recipe.incomplete = true;
-    return recipe;
-  };
-  return structured([{ text: [
-    'Extrahiere ausschließlich die Rezeptangaben aus der Vorlage. Ignoriere Werbung, Links und Rabattcodes.',
-    ...rulesForLang(),
-    'Bei erkennbaren Teilrezepten (auch nur Zutaten) setze isRecipe auf true und gib einen kurzen Titel an.',
-    'Keine Schritte ergänzen. Zu jedem Schritt in quote die vollständige Anweisung wörtlich aus der Quelle angeben. Ohne Anleitung steps leer lassen. dishPhoto: page -1.',
-    '', text.slice(0, 20000),
-  ].join('\n') }], { signal, schema: tikTokSchema, normalize });
-}
-
-async function readTikTok(text, onStage, signal) {
+const RECIPE_WORD = /zutaten|zubereitung|ingredients|instructions|directions|ингредиенты|приготовление/i;
+// Beitrag mit Text, Fotos (loadSlides) und vielleicht einem Link zum Rezept. Reihenfolge: Text, Fotos, verlinkte Seite.
+async function readTikTok(meta, extraText, { loadSlides, onStage, signal }) {
+  const text = [meta?.desc || meta?.title, extraText].filter(Boolean).join('\n\n');
   const link = tikTokRecipeLink(text);
   const caption = text.replace(/https?:\/\/\S+/gi, '').trim();
-  let partial;
-  if (hasAmounts(caption) || /zutaten|zubereitung|ingredients|instructions/i.test(caption) || looksLikeRecipeText(caption) || caption.length >= 120) {
-    let result = await tikTokText(caption, signal);
-    // Fehlen bei einer nummerierten Anleitung Schritte, fragt die App die KI einmal noch einmal.
-    if (result.recipe.isRecipe && result.recipe.incomplete && numberedItems(caption).length > result.recipe.steps.length && !signal?.aborted) {
-      try {
-        const again = await tikTokText(caption, signal);
-        if (again.recipe.isRecipe && (!again.recipe.incomplete || again.recipe.steps.length > result.recipe.steps.length)) result = again;
-      } catch (error) {
-        if (signal?.aborted) throw error;
-      }
-    }
-    if (result.recipe.isRecipe) {
-      if (!result.recipe.incomplete) return result;
-      partial = result;
-    }
-  }
-  if (link) {
-    onStage?.('recipe-site');
-    const page = await fetchRecipePage(link, { timeoutMs: 12000, signal });
-    const source = pageRecipeText(page);
-    if (source) {
-      const r = page.recipe;
-      const instructions = r?.ingredients?.length ? (r.steps || []).filter(s => !s.startsWith('## ')).join('\n') : source;
-      let result;
-      try {
-        result = await tikTokText(source, signal, instructions);
-      } catch (error) {
-        if (!partial || signal.aborted) throw error;
-        return partial;
-      }
-      if (result.recipe.isRecipe && (!partial || !result.recipe.incomplete || result.recipe.ingredients.length > partial.recipe.ingredients.length)) {
-        return { ...result, viaLink: link, pageImages: pageImages(page) };
-      }
-    }
-  }
-  return partial || {
-    recipe: { isRecipe: false, problem: link ? tr_('tiktok_site_failed', { host: new URL(link).hostname }) : tr_('tiktok_no_recipe') },
-    model: '',
+  const src = readSource(caption);
+  const photo = !!(meta?.isPhoto && loadSlides);
+  const more = (a, b) => (b?.recipe?.isRecipe && (!a || !b.recipe.incomplete || b.recipe.ingredients.length > a.recipe.ingredients.length) ? b : a);
+  let best = null;
+  let failed = null;
+  const attempt = async (run) => {
+    if (best && !best.recipe.incomplete) return;
+    try { best = more(best, await run()); } catch (ex) { if (signal?.aborted && !best) throw ex; failed = ex; }
   };
+  const fromText = () => readSourceText(src, { signal });
+  const textFirst = isWhole(src) || (!photo && (hasAmounts(caption) || RECIPE_WORD.test(caption) || caption.length >= 120));
+  if (textFirst) await attempt(fromText);
+  if (photo) {
+    await attempt(async () => {
+      onStage?.('slides');
+      const pages = await loadSlides();
+      return pages.length ? { ...(await recipeFromPhotos(pages, { context: caption, signal, timeoutMs: LIMIT_TEXT })), pages } : null;
+    });
+    if (!textFirst && hasAmounts(caption)) await attempt(fromText);
+  }
+  let status;
+  if (link) {
+    await attempt(async () => {
+      onStage?.('recipe-site');
+      const page = await readPage(link, { signal });
+      ({ status } = page);
+      return { viaLink: link, ...page };
+    });
+  }
+  if (best) return best;
+  if (failed) throw failed;
+  return { recipe: { isRecipe: false, problem: link && status !== undefined ? tr_('tiktok_site_failed', { host: new URL(link).hostname }) : tr_('tiktok_no_recipe') }, model: '' };
 }
 
-async function readLink(url, { meta, extraText, onStage, signal }) {
-  const yt = youTubeId(url);
-  const tiktok = isTikTokUrl(url);
-  // Steht in der Beschreibung kein Rezept, aber ein Link zur Rezept-Webseite: dort lesen
-  const captionText = [meta?.title, meta?.desc, extraText].filter(Boolean).join('\n\n').trim();
-  if (tiktok) return readTikTok(captionText, onStage, signal);
-  const siteLink = yt ? recipeSiteLink(captionText) : '';
-  if (siteLink && !hasAmounts(captionText)) {
-    onStage?.('recipe-site');
+const VIDEO_TASK = [
+  'Das ist ein Koch-Video, darunter steht seine Beschreibung in nummerierten Zeilen. Mach daraus ein Rezept zum Nachkochen mit allen Zutaten und allen Schritten.',
+  'Mengen: Stehen sie in der Beschreibung, übernimm genau diese, auch wenn im Video etwas anderes gesagt wird. Sonst nimm die gesprochenen oder eingeblendeten Mengen. Gibt es keine, schätze sie nach dem Gezeigten und setz about auf true.',
+  'Schritte: Nimm sie aus dem Video (Bild, Ton, eingeblendeter Text). Temperaturen und Zeiten aus der Beschreibung gehören dazu.',
+  'line und lines: Nummer der Zeile in der Beschreibung. Stammt etwas nur aus dem Video, ist line 0 und lines leer.',
+  'Zeigt das Video mehrere Gerichte, nimm nur das erste und nenne in recipes, wie viele es sind.',
+];
+// Erst die Beschreibung (und der Kommentar des Kanals), dann die verlinkte Rezeptseite, zuletzt das Video selbst
+async function readYouTube(id, meta, extraText, { onStage, signal }) {
+  const text = [meta?.desc, meta?.comment, extraText].filter(Boolean).join('\n\n');
+  const src = readSource(text);
+  src.facts.title = meta?.title || '';
+  const amounts = src.lines.filter((l) => l.kind === 'ingr' && l.item?.amount).length;
+  const whole = (x) => x?.recipe?.isRecipe && !x.recipe.incomplete && x.recipe.ingredients.length >= 2 && x.recipe.steps.length >= 2;
+  let partial = null;
+  const attempt = async (stage, run) => {
+    onStage?.(stage);
     try {
-      const viaSite = await recipeFromLink(siteLink, { timeoutMs: 20000, signal });
-      if (viaSite.recipe?.isRecipe && viaSite.recipe.ingredients?.length) return { ...viaSite, viaLink: siteLink };
-    } catch { /* weiter mit Beschreibung bzw. Video */ }
-  }
-  if (yt) {
-    const ytUrl = `https://www.youtube.com/watch?v=${yt}`;
-    if (looksLikeRecipeText(captionText)) {
-      onStage?.('fast-text');
-      try {
-        const fromDesc = await recipeFromText(captionText, ytUrl, { timeoutMs: 25000, signal, stepsFromTextOnly: true });
-        if (fromDesc.recipe?.isRecipe && fromDesc.recipe.ingredients.length >= 2 && fromDesc.recipe.steps.length >= 2) return fromDesc;
-      } catch (ex) {
-        // Ungültiger Schlüssel oder Zeit um: nicht weiter probieren
-        if (signal.aborted || ex.status === 401 || ex.status === 403) throw ex;
-      }
+      const res = await run();
+      if (res?.recipe?.isRecipe && (!partial || res.recipe.ingredients.length > partial.recipe.ingredients.length)) partial = res;
+      return whole(res) ? res : null;
+    } catch (ex) {
+      if (signal.aborted || [400, 401, 403].includes(ex.status)) throw ex; // Zeit um oder Schlüssel ungültig
+      return null;
     }
-    onStage?.('yt-video');
-    const ctxHint = [meta?.title ? `Videotitel: ${meta.title}` : '', meta?.desc ? `Videobeschreibung:\n${meta.desc.slice(0, 5000)}` : '', extraText ? `Mitgesendeter Text:\n${extraText.slice(0, 3000)}` : ''].filter(Boolean).join('\n');
-    const fps = meta?.lengthSeconds > 900 ? 0.2 : meta?.lengthSeconds > 300 ? 0.33 : 0.5;
-    const res = await structured([
-      { file_data: { file_uri: ytUrl }, videoMetadata: { fps } },
-      { text: [
-        'Das ist ein Koch-Video. Mach daraus ein Rezept zum Nachkochen mit allen Zutaten und allen Schritten.',
-        'Mengen: Stehen sie in der Videobeschreibung unten, übernimm genau diese, auch wenn im Video nichts oder etwas anderes gesagt wird. Sonst nimm die gesprochenen oder eingeblendeten Mengen.',
-        'Schritte: Nimm sie aus dem Video (Bild, Ton, eingeblendeter Text). Temperaturen und Zeiten aus der Beschreibung gehören dazu.',
-        ...VIDEO_RULES,
-        ctxHint,
-        ...rulesForLang(),
-        'Fehlen Mengen, schätze sie anhand des Videos und schreib das in problem („Mengen geschätzt“). dishPhoto: page -1.',
-      ].filter(Boolean).join('\n') },
-    ], { timeoutMs: LIMIT_VIDEO, signal, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
-    if (!meta?.desc && !extraText && res.recipe.isRecipe) res.recipe.problem = [res.recipe.problem, tr_('yt_no_desc')].filter(Boolean).join(' ');
-    return res;
+  };
+  const site = recipeSiteLink(text);
+  const fromSite = () => (site ? attempt('recipe-site', async () => ({ viaLink: site, ...(await readPage(site, { signal })) })) : null);
+  const early = amounts >= 2 || isWhole(src);
+  const found = (!early && await fromSite()) || (early && await attempt('fast-text', () => readSourceText(src, { timeoutMs: 25000, signal }))) || (early && await fromSite());
+  if (found) return found;
+
+  onStage?.('yt-video');
+  const seconds = meta?.lengthSeconds || 0;
+  const short = seconds > 0 && seconds <= 120; // Shorts zeigen Mengen oft nur kurz als Schrift: genauer hinsehen
+  const fps = short ? 1 : seconds > 900 ? 0.2 : seconds > 300 ? 0.33 : 0.5;
+  try {
+    const res = await readSourceText(src, {
+      media: { file_data: { file_uri: `https://www.youtube.com/watch?v=${id}` }, videoMetadata: { fps } },
+      rules: [...VIDEO_TASK, ...VIDEO_RULES], timeoutMs: LIMIT_VIDEO, signal, thinking: 'LOW', mediaResolution: short ? 'MEDIA_RESOLUTION_HIGH' : 'MEDIA_RESOLUTION_LOW',
+    });
+    if (!meta && !extraText && res.recipe.isRecipe) res.recipe.problem = [res.recipe.problem, tr_('yt_no_desc')].filter(Boolean).join(' ');
+    return res.recipe.isRecipe || !partial ? res : partial;
+  } catch (ex) {
+    if (!partial) throw ex;
+    return partial; // Das Video ging nicht: lieber das Teilrezept aus der Beschreibung
   }
-  if (captionText.length >= 40) {
-    const fromTxt = await recipeFromText(captionText, url, { signal });
-    if (fromTxt.recipe?.isRecipe) return fromTxt;
+}
+
+async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
+  if (isTikTokUrl(url)) return readTikTok(meta, extraText, { loadSlides, onStage, signal });
+  const yt = youTubeId(url);
+  if (yt) return readYouTube(yt, meta, extraText, { onStage, signal });
+
+  // Webseiten zuerst selbst lesen, dann den mitgeteilten Text, erst danach Geminis Seitenleser
+  const page = await readPage(url, { signal });
+  if (page.recipe?.isRecipe) return page;
+  if (looksLikeRecipeText(extraText)) {
+    const shared = await readSourceText(readSource(extraText), { signal });
+    if (shared.recipe.isRecipe) return { ...shared, pageImages: page.pageImages };
   }
-  // Webseiten zuerst selbst lesen (Rezept-Block der Seite), erst danach Geminis Seitenleser
-  const page = await fetchRecipePage(url, { timeoutMs: 12000, signal });
-  const pageText = pageRecipeText(page);
-  if (pageText) {
-    const fromPage = await recipeFromText(pageText, page.url || url, { signal });
-    if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImages: pageImages(page) };
-  }
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  if (page.status === 404 || page.status === 410) return { recipe: { isRecipe: false, problem: tr_('site_gone', { host }) }, model: '' };
   const prompt = [
     `Öffne diesen Link: ${url}`,
     extraText ? `Mitgesendeter Text: ${extraText}` : '',
     'Es ist ein Koch-Video oder eine Rezeptseite (z. B. Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
     'Steht auf einer Rezeptseite ein Rezept-Block (Zutatenliste mit Mengen und Zubereitungsschritte, oft unten auf der Seite), übernimm genau dieses Rezept vollständig.',
-    'Wichtig: Erfinde KEIN Rezept. Steht auf der Seite kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
+    'Wichtig: Erfinde KEIN Rezept. Kannst du die Seite nicht öffnen oder steht dort kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
     ...rulesForLang(),
-    'Fehlen Mengen, schätze übliche Mengen und schreib das in problem („Mengen geschätzt“).',
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
   ].filter(Boolean).join('\n');
   const run = async (model, sig) => {
@@ -1168,7 +1223,10 @@ async function readLink(url, { meta, extraText, onStage, signal }) {
     }, sig, model)));
   };
   const { data, model } = await withFallback(run, signal);
-  return { recipe: normRecipe(data), model, pageImages: pageImages(page) };
+  const recipe = normRecipe(data);
+  // Die Seite ließ sich nicht abrufen: sagen, was stattdessen hilft
+  if (!recipe.isRecipe && page.status !== undefined) recipe.problem = tr_('site_blocked', { host });
+  return { recipe, model, pageImages: page.pageImages };
 }
 
 // ---------- Titelbild: Bilder ansehen und fertige Bilder prüfen (Ablauf in js/titelbild.js)
@@ -1362,7 +1420,7 @@ export async function searchFreePhotos(queries) {
 // Nährwerte für ein bestehendes Rezept anhand von Zutaten & Portionen schätzen
 export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
   const ingrLines = (recipe?.ingredients || [])
-    .map((i) => `- ${[i.amount > 0 ? i.amount : '', i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`)
+    .map((i) => `- ${[i.amount > 0 ? [i.amount, i.amountMax].filter(Boolean).join('–') : '', i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`)
     .join('\n');
   const prompt = [
     `Schätze die realistischen Nährwerte für das fertig gekochte Gericht „${recipe?.title || 'Rezept'}“.`,
@@ -1430,6 +1488,8 @@ function recipeTextSnapshot(r) {
       group: String(i?.group || ''),
     })),
     steps: (r?.steps || []).map((s) => String(s?.text || '')),
+    ...(r?.yield ? { yield: String(r.yield) } : {}),
+    ...(r?.tips?.length ? { tips: r.tips.map(String) } : {}),
     tags: Array.isArray(r?.tags) ? r.tags.map((x) => String(x || '')).filter(Boolean).slice(0, 4) : [],
     nutritionNote: String(r?.nutrition?.note || ''),
     problem: String(r?.problem || ''),
@@ -1444,6 +1504,8 @@ function mergeRecipeSnapshot(recipe, snap, targetLang, i18n) {
     const ti = trIngr[idx];
     return {
       amount: orig.amount || 0,
+      ...(orig.amountMax ? { amountMax: orig.amountMax } : {}),
+      ...(orig.about ? { about: true } : {}),
       ...(orig.amounts ? { amounts: orig.amounts } : {}),
       unit: ti ? str(ti.unit) : (orig.unit || ''),
       name: ti && str(ti.name) ? str(ti.name) : (orig.name || ''),
@@ -1466,6 +1528,8 @@ function mergeRecipeSnapshot(recipe, snap, targetLang, i18n) {
     description: snap?.description !== undefined ? str(snap.description) : (recipe.description || ''),
     ingredients,
     steps,
+    ...(recipe.yield ? { yield: str(snap?.yield) || recipe.yield } : {}),
+    ...(recipe.tips?.length ? { tips: recipe.tips.map((x, idx) => str(snap?.tips?.[idx]) || x) } : {}),
     tags: Array.isArray(snap?.tags) && snap.tags.length ? snap.tags.map(str).filter(Boolean).slice(0, 4) : (recipe.tags || []),
     nutrition,
     problem: snap?.problem !== undefined ? str(snap.problem) : (recipe.problem || ''),
@@ -1538,6 +1602,8 @@ const TRANSLATE_SCHEMA = {
       },
     },
     steps: { type: 'array', items: { type: 'string' } },
+    yield: { type: 'string' },
+    tips: { type: 'array', items: { type: 'string' } },
     tags: { type: 'array', items: { type: 'string' } },
     nutritionNote: { type: 'string' },
     problem: { type: 'string' },
@@ -1559,7 +1625,7 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
   const prompt = [
     `Übersetze das folgende Kochrezept vollständig und natürlich in: ${TARGET_LANG_NAME[target]}.`,
     'Wichtig:',
-    '- Behalte die EXAKTE Reihenfolge und Anzahl der ingredients-Einträge und steps-Einträge bei.',
+    '- Behalte die EXAKTE Reihenfolge und Anzahl der Einträge in ingredients, steps und tips bei.',
     '- Übersetze Einheiten passend (z. B. EL/TL ↔ tbsp/tsp ↔ ст. л./ч. л., Stück ↔ pcs ↔ шт., Prise ↔ pinch ↔ щепотка; g/kg/ml/l in Russisch г/кг/мл/л).',
     '- Lass leere Felder leer.',
     '- Angaben in geschweiften Klammern wie {1 TL|1,5 TL|2 TL} behalten diese Form (gleich viele Werte, durch | getrennt); übersetze darin nur die Einheiten.',

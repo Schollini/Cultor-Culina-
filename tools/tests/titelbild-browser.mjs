@@ -37,7 +37,10 @@ try {
     let data;
     if (text.includes('Beschreibe JEDES Bild')) { rufe.push('ansehen'); if (kiAus) return route.fulfill({ status: 429, headers: cors, json: { error: { message: 'quota' } } }); const was = typeof sehen === 'function' ? sehen(rufe.filter((x) => x === 'ansehen').length) : sehen; data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...(was[i] || was[0]) })) }; }
     else if (text.includes('mögliche Titelbilder')) { rufe.push('prüfen'); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...pruefen(i, n, rufe.filter((x) => x === 'prüfen').length) })) }; }
-    else data = { isRecipe: true, title: 'Quesadillas', servings: 2, ingredients: [{ amount: 200, unit: 'g', name: 'Käse' }, { amount: 4, unit: '', name: 'Tortillas' }], steps: [{ text: 'Tortillas braten.', minutes: 0, quote: 'Tortillas braten' }], imageQuery: ['quesadillas'], nutrition: null };
+    else {
+      const zeile = (wort) => Number(text.match(new RegExp(`^(\\d+)\\| .*${wort}`, 'm'))?.[1] || 0);
+      data = { isRecipe: true, title: 'Quesadillas', language: 'de', servings: 2, complete: true, recipes: 1, ingredients: [{ line: zeile('200 g Käse'), amount: 200, unit: 'g', name: 'Käse' }, { line: zeile('4 Tortillas'), amount: 4, unit: '', name: 'Tortillas' }], steps: [{ text: 'Tortillas braten.', minutes: 0, lines: [zeile('Tortillas braten')] }], imageQuery: ['quesadillas'], nutrition: null };
+    }
     return route.fulfill({ status: 200, headers: cors, json: { candidates: [{ content: { parts: [{ text: JSON.stringify(data) }] } }] } });
   });
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {

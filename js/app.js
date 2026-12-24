@@ -14,6 +14,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
+import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
 export const APP_VERSION = '0.20.0';
@@ -73,6 +74,13 @@ function amountFor(r, i, want) {
   const c = columnOf(r, want);
   if (c >= 0 && i.amounts?.length > c) return i.amounts[c];
   return scaleAmount(i, r.servings && want ? want / r.servings : 1);
+}
+// „2–3 EL“, „ca. 200 g“: Menge und Einheit, wie sie in der Zutatenliste stehen
+function amountText(r, i, want = r.servings || 0) {
+  const a = amountFor(r, i, want);
+  const from = fmtAmount(a);
+  const to = a && i.amountMax > i.amount && !i.amounts ? fmtAmount(scaleAmount({ ...i, amount: i.amountMax }, a / i.amount)) : '';
+  return [i.about && from ? t('about_short') : '', to && to !== from ? `${from}–${to}` : from, i.unit].filter(Boolean).join(' ');
 }
 // {1 TL|1,5 TL|2 TL} in Schritten → Wert der gewählten Spalte
 const stepText = (s, column = 0) => String(s.text || '').replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => {
@@ -653,7 +661,7 @@ function viewBook(id) {
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${partialBadge(r)}
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
-      ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc([fmtAmount(i.amount), i.unit].filter(Boolean).join(' '))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
+      ${ingrList.length ? `<div class="bp-sec"><h3>${esc(t('sec_ingredients'))}</h3><ul class="bp-ingr">${ingrList.map((i) => `<li><b>${esc(amountText(r, i))}</b><span>${esc(i.name)}</span></li>`).join('')}${(r.ingredients || []).length > ingrList.length ? `<li class="more">${esc(t('book_more_ingr', { n: r.ingredients.length - ingrList.length }))}</li>` : ''}</ul></div>` : ''}
       ${stepList.length ? `<div class="bp-sec"><h3>${esc(t('sec_steps'))}</h3><ol class="bp-steps">${stepList.map((s) => `<li>${esc(stepText(s))}</li>`).join('')}${(r.steps || []).length > stepList.length ? `<li class="more">${esc(t('book_more_steps', { n: r.steps.length - stepList.length }))}</li>` : ''}</ol></div>` : ''}
       <a class="btn primary block" href="#/r/${esc(r.id)}">${esc(t('book_open_cook'))}</a>
       <button class="link-btn danger block" type="button" data-act="book-remove-recipe" data-id="${esc(book.id)}" data-rid="${esc(r.id)}">${icon.trash}${esc(t('book_page_remove'))}</button>
@@ -925,6 +933,8 @@ async function runImportPackage(token, pkg) {
     jobFailed(j);
   }
 }
+// So viele Bilder eines TikTok-Fotobeitrags liest die KI
+const MAX_SLIDES = 8;
 async function runJob(token) {
   const j = jobs.get(token);
   try {
@@ -952,33 +962,28 @@ async function runJob(token) {
         jobUpdate(j);
         meta = await AI.fetchTikTokMeta(j.link);
         if (!alive(token)) return;
+        if (meta?.gone || (!meta && !j.extraText)) {
+          j.status = meta ? 'none' : 'error';
+          j.error = t(meta ? 'tiktok_gone' : 'tiktok_unreachable');
+          jobFailed(j);
+          return;
+        }
         loadEarly(Cover.tikTokPhotos(meta));
-        // Fotobeiträge: immer die Bilder lesen, der Beschreibungstext kommt als Zusatz dazu
-        if (meta?.isPhoto && meta.images?.length) {
-          j.stage = t('new_busy_tiktok_slides');
-          jobUpdate(j);
-          const slides = (await shots.catch(() => [])).slice(0, 4);
-          if (slides.length) {
-            pages = await Promise.all(slides.map((x) => Img.shrink(x.blob, 1600)));
-            const context = [meta.title, meta.desc, j.extraText].filter(Boolean).join('\n\n');
-            res = await AI.recipeFromPhotos(pages, { context, timeoutMs: remaining() });
-            if (!res.recipe.isRecipe) res.recipe.problem = t('tiktok_no_recipe');
-          }
-        }
-        if (!res) {
-          j.stage = t('new_busy_tiktok_ai');
-          jobUpdate(j);
-          res = await AI.recipeFromLink(j.link, {
-            meta,
-            extraText: j.extraText || '',
-            timeoutMs: remaining(),
-            onStage: (st) => {
-              if (!alive(token) || st !== 'recipe-site') return;
-              j.stage = t('new_busy_site');
-              jobUpdate(j);
-            },
-          });
-        }
+        j.stage = t('new_busy_tiktok_ai');
+        jobUpdate(j);
+        res = await AI.recipeFromLink(j.link, {
+          meta,
+          extraText: j.extraText || '',
+          timeoutMs: remaining(),
+          // Fotobeitrag: Steht das Rezept nicht im Text, liest die KI die Bilder
+          loadSlides: async () => Promise.all((await shots.catch(() => [])).slice(0, MAX_SLIDES).map((x) => Img.shrink(x.blob, 1600))),
+          onStage: (st) => {
+            if (!alive(token)) return;
+            j.stage = t(st === 'slides' ? 'new_busy_tiktok_slides' : 'new_busy_site');
+            jobUpdate(j);
+          },
+        });
+        pages = res.pages || [];
       } else if (yt) {
         j.stage = t('new_busy_yt_desc');
         jobUpdate(j);
@@ -1001,7 +1006,7 @@ async function runJob(token) {
         res = await AI.recipeFromLink(j.link, { meta, extraText: j.extraText || '' });
       }
     } else {
-      res = await AI.recipeFromText(j.text, j.source || '');
+      res = await AI.recipeFromText(j.text);
     }
     if (!alive(token)) return;
     const rec = res.recipe;
@@ -1030,14 +1035,15 @@ async function runJob(token) {
       await storeDishImage(r, await Img.shrink(srcBlob, DISH_MAX, rec.dishPhoto.box, DISH_Q, rec.dishPhoto.rotate));
     }
     // Das Titelbild entsteht danach im Hintergrund: Das Rezept ist sofort da
-    const wantsImage = !ownPhoto && j.kind !== 'text';
+    const wantsImage = !ownPhoto && (j.kind !== 'text' || !!cleanSourceUrl);
     if (wantsImage) r.coverTodo = { n: 1, next: Date.now() + COVER_WAIT[0] };
     await DB.putRecipe(r);
     await loadAll();
     if (wantsImage) {
       if (j.kind === 'photo') shots = pages.map((blob) => ({ blob }));
       const siteUrl = res.viaLink || (AI.youTubeId(j.link) || AI.isTikTokUrl(j.link) ? '' : j.link || '');
-      addCover(r.id, Cover.gather([shots, siteUrl ? Cover.sitePhotos(res.pageImages, siteUrl) : []]));
+      // Text, der zu einem Link eingefügt wurde: die Bilder dazu erst noch holen
+      addCover(r.id, j.kind === 'text' ? sourcePhotos(r, { must: true }) : Cover.gather([shots, siteUrl ? Cover.sitePhotos(res.pageImages, siteUrl) : []]));
     }
     jobDone(j, `#/r/${r.id}`, t(r.incomplete ? 'job_partial_title' : 'job_done_title', { title: r.title }));
   } catch (ex) {
@@ -1366,6 +1372,7 @@ function viewRecipe(id) {
   const chips = [
     r.totalMinutes ? `${icon.clock}${fmtMin(r.totalMinutes)}` : '',
     r.difficulty ? `${icon.chef}${esc(I18n.diffLabel(r.difficulty))}` : '',
+    r.yield ? `${icon.pot}${esc(r.yield)}` : '',
   ].filter(Boolean);
   const src = r.source || {};
   const srcName = src.kind === 'photo' ? t('src_photo') : src.kind === 'video' ? t('src_video') : src.kind === 'link' ? t('src_link') : src.kind === 'share' ? t('src_share') : t('src_text');
@@ -1407,12 +1414,12 @@ function viewRecipe(id) {
               <output>${esc(pl(want, 'portion'))}</output>
               <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="+1">${icon.plus}</button></span>` : ''}
           </div>
+          ${r.servingsGuess && base ? `<p class="muted small">${esc(t('servings_guess'))}</p>` : ''}
           ${r.servingOptions ? `<div class="chip-wrap persons" role="group" aria-label="${esc(t('edit_servings'))}">${r.servingOptions.map((n) => `<button class="fchip" type="button" data-act="por-set" data-v="${n}" aria-pressed="${n === want}">${esc(t('persons_n', { n }))}</button>`).join('')}</div>` : ''}
           ${groups.map((g) => `${g.name ? `<h3 class="grp">${esc(g.name)}</h3>` : ''}<ul class="ingr">${g.items.map(([n, i]) => {
-            const a = fmtAmount(amountFor(r, i, want));
             return `<li><button type="button" class="ing ${have.has(n) ? 'have' : ''}" data-act="have" data-n="${n}" aria-pressed="${have.has(n)}">
               <span class="tick" aria-hidden="true">${icon.check}</span>
-              <span class="amt">${esc([a, i.unit].filter(Boolean).join(' '))}</span>
+              <span class="amt">${esc(amountText(r, i, want))}</span>
               <span class="nm">${esc(i.name)}${i.note ? `<small>${esc(i.note)}</small>` : ''}</span></button></li>`;
           }).join('')}</ul>`).join('')}
           ${groups.length ? `
@@ -1424,6 +1431,11 @@ function viewRecipe(id) {
         <section class="sec">
           <h2>${esc(t('sec_steps'))}</h2>
           ${recipeStepsHtml(steps, done, column)}
+        </section>` : ''}
+        ${r.tips?.length ? `
+        <section class="sec">
+          <h2>${esc(t('sec_tips'))}</h2>
+          <ul class="tips">${r.tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
         </section>` : ''}
       </details>` : ''}
 
@@ -1456,11 +1468,17 @@ function recipeStepsHtml(steps, done, column) {
 function recipeText(r) {
   const lines = [r.title, ''];
   if (isPartialRecipe(r)) lines.push(t('recipe_incomplete'), '');
-  if (r.servings) lines.push(pl(r.servings, 'portion'), '');
+  const amount = [r.servings ? pl(r.servings, 'portion') : '', r.yield].filter(Boolean).join(' · ');
+  if (amount) lines.push(amount, '');
   lines.push(`${t('sec_ingredients')}:`);
-  for (const i of r.ingredients || []) lines.push(`- ${[fmtAmount(i.amount), i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`);
+  let group = '';
+  for (const i of r.ingredients || []) {
+    if ((i.group || '') !== group) { group = i.group || ''; if (group) lines.push('', `${group}:`); }
+    lines.push(`- ${[amountText(r, i), i.name].filter(Boolean).join(' ')}${i.note ? ` (${i.note})` : ''}`);
+  }
   lines.push('', `${t('sec_steps')}:`);
   (r.steps || []).forEach((s, n) => lines.push(`${n + 1}. ${stepText(s)}`));
+  if (r.tips?.length) lines.push('', `${t('sec_tips')}:`, ...r.tips.map((x) => `- ${x}`));
   if (r.nutrition?.per100g?.kcal > 0) {
     const p = r.nutrition.per100g;
     lines.push('', `${t('sec_nutrition')} (${t('nutr_100g')}): ~${p.kcal} kcal · ${t('nutr_protein')} ${fmtMacro(p.protein)} · ${t('nutr_carbs')} ${fmtMacro(p.carbs)} · ${t('nutr_fat')} ${fmtMacro(p.fat)}`);
@@ -1474,7 +1492,6 @@ function viewEdit(id) {
   const r = byId(id);
   if (!r) { location.replace('#/'); return null; }
   document.title = `${t('edit_title')} · Cultor Culina`;
-  const ingr = (r.ingredients || []).map(editLine).join('\n');
   return `<div class="top-bar"><a class="glass-btn" href="#/r/${esc(r.id)}" aria-label="${esc(t('book_prev'))}">${icon.back}</a></div>
     <h1 class="display small">${esc(t('edit_title'))}</h1>
     <form class="edit" data-form="edit" data-id="${esc(r.id)}">
@@ -1484,6 +1501,7 @@ function viewEdit(id) {
         <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${esc(r.servings || '')}"></label>
         <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${esc(r.totalMinutes || '')}"></label>
       </div>
+      <label class="field"><span>${esc(t('edit_yield'))}</span><input name="yield" value="${esc(r.yield || '')}" placeholder="${esc(t('edit_yield_ph'))}" autocomplete="off"></label>
       <fieldset class="field cat-pick"><span>${esc(t('edit_categories'))}</span>
         <div class="chips">${Catalog.CATEGORIES.map((c) => `<label class="chip-check"><input type="checkbox" name="cat" value="${esc(c.id)}" ${Catalog.classifyRecipe(r).includes(c.id) ? 'checked' : ''}><span>${esc(I18n.catLabel(c.id))}</span></label>`).join('')}</div>
       </fieldset>
@@ -1492,27 +1510,40 @@ function viewEdit(id) {
         ${Catalog.CUISINES.map((c) => `<option value="${esc(c.id)}" ${r.cuisine === c.id ? 'selected' : ''}>${esc(I18n.cuiLabel(c.id))}</option>`).join('')}
         <option value="none" ${r.cuisine === 'none' ? 'selected' : ''}>${esc(t('edit_cuisine_none'))}</option>
       </select></label>
-      <label class="field"><span>${esc(t('edit_ingr'))}</span><textarea name="ingredients" rows="10">${esc(ingr)}</textarea></label>
+      <label class="field"><span>${esc(t('edit_ingr'))}</span><textarea name="ingredients" rows="10">${esc(ingredientLines(r))}</textarea></label>
       <label class="field"><span>${esc(t('edit_steps'))}</span><textarea name="steps" rows="10">${esc((r.steps || []).map((s) => s.text).join('\n'))}</textarea></label>
+      <label class="field"><span>${esc(t('edit_tips'))}</span><textarea name="tips" rows="3">${esc((r.tips || []).join('\n'))}</textarea></label>
       <button class="btn primary block" type="submit">${esc(t('btn_save'))}</button>
     </form>`;
 }
-const editLine = (i) => [[fmtAmount(i.amount), i.unit].filter(Boolean).join(' '), i.name + (i.note ? `, ${i.note}` : '')].filter(Boolean).join(' | ');
-function parseIngredientLine(line) {
-  const [left, right] = line.includes('|') ? line.split('|').map((s) => s.trim()) : ['', line.trim()];
-  let amount = 0;
-  let unit = '';
-  let name = right;
-  const src = left || '';
-  const m = src.match(/^([\d.,½¼¾⅓⅔]+)\s*(.*)$/);
-  if (m) {
-    const t = m[1].replace(',', '.').replace('½', '.5').replace('¼', '.25').replace('¾', '.75').replace('⅓', '.333').replace('⅔', '.667');
-    amount = parseFloat(t.startsWith('.') ? `0${t}` : t) || 0;
-    unit = m[2].trim();
-  } else if (src) unit = src;
-  let note = '';
-  if (name.includes(',')) { [name, note] = [name.slice(0, name.indexOf(',')).trim(), name.slice(name.indexOf(',') + 1).trim()]; }
-  return { amount, unit, name, note, group: '' };
+const editLine = (r, i) => [amountText(r, i), i.name + (i.note ? `, ${i.note}` : '')].filter(Boolean).join(' ');
+// Zutaten als Text: eine pro Zeile, darüber die Gruppe („Für den Teig:“)
+function ingredientLines(r) {
+  const out = [];
+  let group = '';
+  for (const i of r.ingredients || []) {
+    if ((i.group || '') !== group) { group = i.group || ''; if (group) out.push(...(out.length ? [''] : []), `${group}:`); }
+    out.push(editLine(r, i));
+  }
+  return out.join('\n');
+}
+// Zurück in Zutaten. before (Zeile → Zutaten): unveränderte Zeilen behalten ihre Angaben, etwa Mengen je Personenzahl.
+// „500 g | Mehl“ (alte Schreibweise) geht weiterhin.
+function readIngredientLines(text, before = null) {
+  let group = '';
+  const out = [];
+  for (const line of String(text || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const same = before?.get(line);
+    if (same?.length) {
+      const n = Math.max(0, same.findIndex((i) => (i.group || '') === group));
+      out.push({ ...same.splice(n, 1)[0], group });
+      continue;
+    }
+    if (/^[^\d½¼¾]{2,60}:$/.test(line)) { group = line.slice(0, -1).trim(); continue; }
+    const { amount, amountMax, about, unit, name, note } = parseIngredient(line.replace(/\s*\|\s*/g, ' '));
+    out.push({ amount, unit, name: name || line, note, group, ...(amountMax ? { amountMax } : {}), ...(about && amount ? { about } : {}) });
+  }
+  return out;
 }
 
 // ---------- Rezept selbst schreiben
@@ -1555,7 +1586,7 @@ async function saveManual(f) {
   readManualForm(f);
   const m = manual;
   const title = m.title.trim();
-  const ingredients = m.ingredients.split('\n').map((l) => l.trim()).filter(Boolean).map(parseIngredientLine);
+  const ingredients = readIngredientLines(m.ingredients);
   const steps = m.steps.split('\n').map((l) => l.trim()).filter(Boolean).map((text) => ({ text, minutes: Kochen.parseMinutes(text) }));
   if (!title) { toast(t('manual_need_title')); return; }
   if (!ingredients.length && !steps.length) { toast(t('manual_need_more')); return; }
@@ -1625,11 +1656,8 @@ function viewCook(id) {
 }
 // Menge für den Kochmodus: ohne Zahl keine Einheit wie „g“ oder „ml“ allein, nur Mengenwörter („Prise“, „Bund“) bleiben
 function cookAmount(r, ing, want) {
-  const a = fmtAmount(amountFor(r, ing, want));
-  const unit = String(ing.unit || '').trim();
-  if (!a && /^(g|kg|ml|l|cl|dl|mg|el|tl|stück|stk|st\.?)$/i.test(unit)) return '';
-  const txt = [a, unit].filter(Boolean).join(' ');
-  return txt ? `<b>${esc(txt)}</b> ` : '';
+  const txt = amountText(r, ing, want);
+  return txt && !/^(g|kg|ml|l|cl|dl|mg|el|tl|stück|stk|st\.?)$/i.test(txt) ? `<b>${esc(txt)}</b> ` : '';
 }
 function cookGo(d) {
   const r = byId(cook.id);
@@ -1739,7 +1767,7 @@ function addToShopping(r, want, skip) {
   let added = 0;
   for (const [n, i] of (r.ingredients || []).entries()) {
     if (skip.has(n)) continue;
-    const amount = amountFor(r, i, want);
+    const amount = i.amountMax > i.amount && !i.amounts ? scaleAmount({ ...i, amount: i.amountMax }, r.servings && want ? want / r.servings : 1) : amountFor(r, i, want);
     const key = `${plain(i.name)}|${plain(i.unit)}`;
     const same = list.find((x) => !x.done && `${plain(x.name)}|${plain(x.unit)}` === key);
     if (same) {
@@ -3277,10 +3305,10 @@ document.addEventListener('submit', async (e) => {
   if (!f) return;
   e.preventDefault();
   if (f.dataset.form === 'shop-add') {
-    const t = f.t.value.trim();
-    if (!t) return;
-    const m = t.match(/^([\d.,½¼¾]+)\s*(g|kg|ml|l|EL|TL|Stück|Stk|Bund|Dose|Pck|Packung)?\s+(.+)$/i);
-    const item = m ? { amount: parseFloat(m[1].replace(',', '.').replace('½', '.5')) || 0, unit: m[2] || '', name: m[3] } : { amount: 0, unit: '', name: t };
+    const text = f.t.value.trim();
+    if (!text) return;
+    const i = parseIngredient(text);
+    const item = i.amount && i.name ? { amount: i.amountMax || i.amount, unit: i.unit, name: [i.name, i.note].filter(Boolean).join(', ') } : { amount: 0, unit: '', name: text };
     setShopping([...shopping(), { id: uuid(), ...item, from: [], done: false }]);
     render();
     document.querySelector('[data-form="shop-add"] input')?.focus();
@@ -3290,10 +3318,18 @@ document.addEventListener('submit', async (e) => {
     const num = (v) => Math.max(0, parseInt(v, 10) || 0);
     const el = f.elements;
     // Unveränderte Zutatenzeilen behalten Gruppe und Mengen je Personenzahl
-    const before = new Map((r.ingredients || []).map((i) => [editLine(i), i]));
     const keepColumns = num(el.servings.value) === r.servings;
+    const before = new Map();
+    for (const i of r.ingredients || []) {
+      const { amounts, ...rest } = i;
+      const key = editLine(r, i).trim();
+      before.set(key, [...(before.get(key) || []), keepColumns && amounts ? { ...rest, amounts } : rest]);
+    }
     const editedContent = ['ingredients', 'steps'].some(name => el[name].value.trim() !== el[name].defaultValue.trim());
-    if (!keepColumns) delete r.servingOptions;
+    if (!keepColumns) { delete r.servingOptions; delete r.servingsGuess; }
+    if (editedContent) r.problem = ''; // Der Hinweis galt der eingelesenen Fassung
+    const lines = (name) => el[name].value.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const [name, value] of [['yield', el.yield.value.trim()], ['tips', lines('tips')]]) if (value.length) r[name] = value; else delete r[name];
     Object.assign(r, {
       title: el.title.value.trim() || r.title,
       description: el.description.value.trim(),
@@ -3305,15 +3341,11 @@ document.addEventListener('submit', async (e) => {
         const picked = [...f.querySelectorAll('input[name="cat"]:checked')].map((x) => x.value);
         const auto = Catalog.classifyRecipe(r);
         const same = picked.length === auto.length && picked.every((x) => auto.includes(x));
+        if (!same) r.catsByHand = true;
         return same ? (r.categories || []) : picked;
       })(),
-      ingredients: el.ingredients.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-        const old = before.get(l);
-        if (!old) return parseIngredientLine(l);
-        const { amounts, ...rest } = old;
-        return keepColumns && amounts ? { ...rest, amounts } : rest;
-      }),
-      steps: el.steps.value.split('\n').map((l) => l.trim()).filter(Boolean).map((text, n) => ({ text, minutes: r.steps?.[n]?.text === text ? r.steps[n].minutes : 0 })),
+      ingredients: readIngredientLines(el.ingredients.value, before),
+      steps: lines('steps').map((text) => r.steps?.find((x) => x.text === text) || { text, minutes: Kochen.parseMinutes(text) }),
       textLang: I18n.getLang(),
       isNew: false,
     });

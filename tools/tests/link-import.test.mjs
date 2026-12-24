@@ -55,7 +55,7 @@ test('Die Instagram-Teilen-Kennung erreicht weder Worker noch Gemini', async (t)
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     requests.push({ url: new URL(url), body: opts.body });
-    if (requests.length === 1) return Response.json({ ok: false });
+    if (requests.length === 1) return Response.json({ ok: false, error: 'Die Seite antwortete mit 403.', status: 403 });
     return Response.json({ candidates: [{ content: { parts: [{ text: '{"isRecipe":false}' }] } }] });
   });
   const cleanUrl = 'https://www.instagram.com/reel/ABC/?lang=de';

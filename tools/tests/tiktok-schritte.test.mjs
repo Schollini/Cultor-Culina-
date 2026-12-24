@@ -1,8 +1,8 @@
 // Echte TikTok-Beschreibung (Hot Honey Mozzarella Sticks): alle 6 Schritte müssen bleiben.
-// Die KI wird mit einer typischen Antwort simuliert (Schritt = leicht umformuliert, Zitat = wörtlich).
+// Die KI wird mit einer typischen Antwort simuliert (Schritte leicht umformuliert, dazu die Zeilen der Vorlage).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fakeStorage } from './helfer.mjs';
+import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
 import { fetchTikTokMeta, recipeFromLink, setKey, TIKTOK_WORKER } from '../../js/ai.js';
 
 const link = 'https://vm.tiktok.com/OfflineSticks/';
@@ -17,65 +17,59 @@ const q = [
 const desc = 'HOT HONEY MOZZARELLA STICKS\nZUTATEN\n3 Mozzarella\n120 g Mehl\n3 Eier\n120 g Panko\n60 g Butter\n120 ml Honig\nANLEITUNG\n' +
   q.map((s, i) => `${i + 1}. ${s}`).join('\n') + '\n#recipe #cooking';
 
-const answer = {
-  isRecipe: true, title: 'Hot Honey Mozzarella Sticks',
+const schritte = [
+  'Gewürze unter das Panko mischen. Drei Schalen mit Mehl, Ei und Panko vorbereiten.',
+  'Die Sticks in Mehl wälzen, in Ei tauchen und in Panko drücken. Wiederholen, bis die Panade lückenlos ist.',
+  'Die panierten Sticks auf ein Blech mit Backpapier legen und 15 bis 30 Minuten einfrieren.',
+  'Öl auf 175 °C erhitzen. Die gefrorenen Sticks 3 bis 4 Minuten frittieren und abtropfen lassen.',
+  'Butter schmelzen, Knoblauch anbraten, Zucker, Honig, Paprika und scharfe Sauce einrühren und köcheln lassen.',
+  'Die warme Sauce über die Sticks träufeln und servieren.',
+];
+const antwort = (v, welche = [0, 1, 2, 3, 4, 5], zeilen = (i) => v.zeilen(q[i])) => ({
+  isRecipe: true, title: 'Hot Honey Mozzarella Sticks', language: 'de', complete: true, recipes: 1,
   ingredients: [['Mozzarella', 3, 'Stück'], ['Mehl', 120, 'g'], ['Eier', 3, 'Stück'], ['Panko', 120, 'g'], ['Butter', 60, 'g'], ['Honig', 120, 'ml']]
-    .map(([name, amount, unit]) => ({ name, amount, unit })),
-  steps: [
-    'Gewürze unter das Panko mischen. Drei Schalen mit Mehl, Ei und Panko vorbereiten.',
-    'Die Sticks in Mehl wälzen, in Ei tauchen und in Panko drücken. Wiederholen, bis die Panade lückenlos ist.',
-    'Die panierten Sticks auf ein Blech mit Backpapier legen und 15 bis 30 Minuten einfrieren.',
-    'Öl auf 175 °C erhitzen. Die gefrorenen Sticks 3 bis 4 Minuten frittieren und abtropfen lassen.',
-    'Butter schmelzen, Knoblauch anbraten, Zucker, Honig, Paprika und scharfe Sauce einrühren und köcheln lassen.',
-    'Die warme Sauce über die Sticks träufeln und servieren.',
-  ].map((text, i) => ({ text, quote: q[i], minutes: 0 })),
-};
+    .map(([name, amount, unit]) => ({ line: v.zeile(name), name, amount, unit })),
+  steps: welche.map((i) => ({ text: schritte[i], lines: zeilen(i), minutes: 0 })),
+});
 
-test('Alle sechs Schritte der Käsestangen bleiben erhalten, kein „unvollständig“', async () => {
+async function importiere(ki) {
   fakeStorage(); setKey('offline');
+  let anfragen = 0;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input);
     if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
-    if (url.hostname === 'generativelanguage.googleapis.com' && url.pathname.endsWith(':generateContent'))
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(init.body && JSON.parse(init.body).tools ? { isRecipe: false } : answer) }] } }] });
+    if (url.hostname === 'generativelanguage.googleapis.com' && url.pathname.endsWith(':generateContent')) { anfragen += 1; return kiAntwort(ki(vorlage(JSON.parse(init.body)))); }
     return new Response(null, { status: 400 });
   };
-  const meta = await fetchTikTokMeta(link);
-  const { recipe } = await recipeFromLink(link, { meta });
+  const { recipe } = await recipeFromLink(link, { meta: await fetchTikTokMeta(link) });
+  return { recipe, anfragen };
+}
+
+test('Alle sechs Schritte der Käsestangen bleiben erhalten, kein „unvollständig“', async () => {
+  const { recipe, anfragen } = await importiere((v) => antwort(v));
   assert.equal(recipe.steps.length, 6);
+  assert.deepEqual(recipe.ingredients.map((i) => i.amount), [3, 120, 3, 120, 60, 120]);
   assert.notEqual(recipe.incomplete, true);
+  assert.equal(anfragen, 1);
+});
+
+test('Verlorene Zeiten kommen aus der Vorlage zurück', async () => {
+  const { recipe } = await importiere((v) => antwort(v));
+  assert.match(recipe.steps[4].text, /1–2 Min\./); // im Schritt der KI steht nur „köcheln lassen“
 });
 
 test('Lässt die KI nummerierte Schritte aus, werden sie wörtlich aus der Quelle ergänzt', async () => {
-  fakeStorage(); setKey('offline');
-  const short = { ...answer, steps: [0, 3, 4, 5].map(i => answer.steps[i]) };
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(input);
-    if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
-    if (url.hostname === 'generativelanguage.googleapis.com')
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(JSON.parse(init.body).tools ? { isRecipe: false } : short) }] } }] });
-    return new Response(null, { status: 400 });
-  };
-  const meta = await fetchTikTokMeta(link);
-  const { recipe } = await recipeFromLink(link, { meta });
-  assert.equal(recipe.steps.length, 6);
-  assert.match(recipe.steps[1].text, /Mehl wenden/);
-  assert.match(recipe.steps[2].text, /einfrieren/);
+  const { recipe, anfragen } = await importiere((v) => antwort(v, [0, 3, 4, 5]));
+  const text = recipe.steps.map((s) => s.text).join('\n');
+  assert.match(text, /Mehl wenden/);
+  assert.match(text, /einfrieren/);
+  assert.ok(text.indexOf('Mehl wenden') < text.indexOf('einfrieren') && text.indexOf('einfrieren') < text.indexOf('175 °C'), 'in der richtigen Reihenfolge');
   assert.notEqual(recipe.incomplete, true);
+  assert.equal(anfragen, 1);
 });
 
-test('Zitat der KI nicht wörtlich (Schritt 2 und 3): Schritte kommen aus der Quelle, kein Hinweis', async () => {
-  fakeStorage(); setKey('offline');
-  const loose = { ...answer, steps: answer.steps.map((s, i) => i === 1 || i === 2 ? { ...s, quote: 'Wende jeden Stick in Mehl, Ei und Panko.' } : s) };
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(input);
-    if (url.origin === TIKTOK_WORKER && url.pathname === '/') return Response.json({ ok: true, desc });
-    if (url.hostname === 'generativelanguage.googleapis.com')
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(JSON.parse(init.body).tools ? { isRecipe: false } : loose) }] } }] });
-    return new Response(null, { status: 400 });
-  };
-  const meta = await fetchTikTokMeta(link);
-  const { recipe } = await recipeFromLink(link, { meta });
+test('Falsche Zeilennummern der KI (Schritt 2 und 3): alle Schritte bleiben, kein Hinweis, nichts doppelt', async () => {
+  const { recipe } = await importiere((v) => antwort(v, undefined, (i) => (i === 1 || i === 2 ? [v.zeile('Mozzarella')] : v.zeilen(q[i]))));
   assert.equal(recipe.steps.length, 6);
   assert.notEqual(recipe.incomplete, true);
 });
