@@ -130,3 +130,21 @@ test('Bild-KI: aufgebrauchtes Tageskontingent wird als solches gemeldet', async 
   assert.deepEqual([kaputt.status, (await kaputt.json()).used], [502, false]);
   assert.equal((await bild(malt({ gericht: 'Pasta' }), ki({}))).status, 502);
 });
+
+test('Bild-KI: kurz überlastet, dann klappt der zweite Versuch; Kontingent leer wird nicht wiederholt', async () => {
+  const einmal = ki(); const run = einmal.AI.run; let n = 0;
+  einmal.AI.run = async (...a) => { n += 1; if (n === 1) throw new Error('3040: Capacity temporarily exceeded'); return run(...a); };
+  assert.equal((await bild(malt({ gericht: 'Pasta' }), einmal)).status, 200);
+  assert.equal(n, 2);
+  const leer = ki(new Error('4006: daily free allocation of 10,000 neurons'));
+  await bild(malt({ gericht: 'Pasta' }), leer);
+  assert.equal(leer.log.length, 1);
+});
+
+test('Bild-KI: nur feste Bildgrößen', async () => {
+  const env = ki();
+  for (const [seite, breite] of [['512', '512'], ['4096', '1024'], ['abc', '1024']]) {
+    await bild(malt({ gericht: 'Pasta', seite }), env);
+    assert.equal(env.log.at(-1).form.get('width'), breite, seite);
+  }
+});

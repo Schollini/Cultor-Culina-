@@ -1361,9 +1361,8 @@ function viewRecipe(id) {
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
       ${steps.length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
-      ${!img && !imagePending.has(r.id) && ['link', 'video'].includes(src.kind) ? `<p class="hint">${icon.image}<span>${esc(t(imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
-      <div class="btn-col"><button class="btn outline block" type="button" data-act="own-photo">${icon.camera}${esc(t('btn_own_photo_add'))}</button>
-      <button class="btn outline block" type="button" data-act="video-image">${icon.video}${esc(t('btn_video_image'))}</button></div>` : ''}
+      ${!img && !imagePending.has(r.id) && (['link', 'video'].includes(src.kind) || r.coverTodo) ? `<p class="hint">${icon.image}<span>${esc(t(r.coverTodo ? 'cover_later' : imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
+      <div class="btn-col"><button class="btn confirm block" type="button" data-act="other-cover">${icon.sparkle}${esc(t('btn_make_cover'))}</button></div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
@@ -1410,7 +1409,7 @@ function viewRecipe(id) {
 
       <div class="btn-col">
         <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
-        ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="safe-image">${icon.image}${esc(t('btn_other_cover'))}</button>` : ''}
+        <button class="btn outline block" type="button" data-act="other-cover">${icon.sparkle}${esc(t(img ? 'btn_other_cover' : 'btn_make_cover'))}</button>
         ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="shot-image">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>` : ''}
         <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
@@ -3539,9 +3538,8 @@ document.addEventListener('click', async (e) => {
       render();
       break;
     }
-    case 'video-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickVideoForImage(r); } break;
     case 'shot-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickScreenshot(r); } break;
-    case 'safe-image': {
+    case 'other-cover': {
       if (!r) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
       el.disabled = true;
@@ -3550,7 +3548,7 @@ document.addEventListener('click', async (e) => {
       let failed = false;
       try { covers = await Cover.coverChoices(await sourcePhotos(r), r); } catch { failed = true; }
       el.disabled = false;
-      el.innerHTML = `${icon.image}${esc(t('btn_other_cover'))}`;
+      el.innerHTML = `${icon.sparkle}${esc(t(r.imageId ? 'btn_other_cover' : 'btn_make_cover'))}`;
       if (route().page === 'r' && route().arg === r.id) openCoverPicker(r, covers, { failed });
       break;
     }

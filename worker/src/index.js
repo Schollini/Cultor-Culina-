@@ -441,7 +441,7 @@ async function handleYouTube(request, id, env) {
 // ein Bild braucht gut 100). Der Dienst nimmt nur feste Aufgaben an, keine freien Anweisungen, sonst nutzen
 // Fremde ihn als Gratis-KI. Gespeichert wird hier nichts.
 const PAINT_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
-const PAINT_SIDE = 1024; // fertiges Bild, quadratisch
+const PAINT_SIDES = [1024, 768, 512]; // Kantenlänge des fertigen Bilds, immer quadratisch
 const MAX_PAINT_BYTES = 900 * 1024; // alle Vorlagen zusammen; sie sind höchstens 512 px groß
 const foodWords = (s, max) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -457,17 +457,26 @@ function paintPrompt(task, dish, extra, second) {
   return `Edit this photo into a professional food photo of ${dish}. Remove every person completely: no face, no body, no clothing, no arms, no hands, no fingers. Remove all captions, subtitles, numbers, stickers, logos, icons and app buttons. Keep the food exactly as it is: same dish, same shape, same ingredients, same colors, same plate or pan, same camera angle. Move the camera back a little. ${WHOLE} Keep the original table and the original light. ${wall} ${LOOK}`;
 }
 
-async function paint(env, prompt, images, seed) {
-  const form = new FormData();
-  form.append('prompt', prompt);
-  form.append('width', String(PAINT_SIDE));
-  form.append('height', String(PAINT_SIDE));
-  form.append('seed', String(seed));
-  images.forEach((b, i) => form.append(`input_image_${i}`, b, `bild${i}.jpg`));
-  const packed = new Response(form);
-  const out = await env.AI.run(PAINT_MODEL, { multipart: { body: packed.body, contentType: packed.headers.get('content-type') } });
-  if (!out?.image) throw new Error('kein Bild');
-  return Uint8Array.from(atob(out.image), (c) => c.charCodeAt(0));
+// Tageskontingent aufgebraucht (die App nimmt dann ein anderes Bild)
+const usedUp = (ex) => /neurons|allocation|\b4006\b|\b3036\b/i.test(String(ex?.message || ex));
+async function paint(env, prompt, images, seed, side) {
+  for (let turn = 1; ; turn += 1) {
+    const form = new FormData();
+    form.append('prompt', prompt);
+    form.append('width', String(side));
+    form.append('height', String(side));
+    form.append('seed', String(seed));
+    images.forEach((b, i) => form.append(`input_image_${i}`, b, `bild${i}.jpg`));
+    const packed = new Response(form);
+    try {
+      const out = await env.AI.run(PAINT_MODEL, { multipart: { body: packed.body, contentType: packed.headers.get('content-type') } });
+      if (!out?.image) throw new Error('kein Bild');
+      return Uint8Array.from(atob(out.image), (c) => c.charCodeAt(0));
+    } catch (ex) {
+      // Kurz überlastet: einmal gleich noch einmal
+      if (turn > 1 || usedUp(ex)) throw ex;
+    }
+  }
 }
 
 async function handlePaint(request, env) {
@@ -482,12 +491,12 @@ async function handlePaint(request, env) {
   if (!dish || (task !== 'neu' && !images.length)) return json({ ok: false, error: 'Es fehlen Angaben zum Gericht.' }, request, 400);
   if (images.reduce((n, b) => n + b.size, 0) > MAX_PAINT_BYTES) return json({ ok: false, error: 'Das Bild ist zu groß.' }, request, 413);
   const attempt = Math.min(99, Math.max(1, Math.round(Number(form.get('versuch')) || 1)));
+  const side = PAINT_SIDES.find((x) => x === Number(form.get('seite'))) || PAINT_SIDES[0];
   try {
-    const bytes = await paint(env, paintPrompt(task, dish, foodWords(form.get('zutaten'), 200), attempt % 2 === 0), images, attempt * 7);
+    const bytes = await paint(env, paintPrompt(task, dish, foodWords(form.get('zutaten'), 200), attempt % 2 === 0), images, attempt * 7, side);
     return new Response(bytes, { status: 200, headers: { ...corsHeaders(request), 'Content-Type': bytes[0] === 0x89 ? 'image/png' : 'image/jpeg', 'Cache-Control': 'no-store' } });
   } catch (ex) {
-    // Tageskontingent aufgebraucht: die App nimmt dann ein anderes Bild
-    const used = /neurons|allocation|\b4006\b|\b3036\b|\b429\b/i.test(String(ex?.message || ex));
+    const used = usedUp(ex);
     return json({ ok: false, error: used ? 'Das kostenlose Tageskontingent der Bild-KI ist aufgebraucht.' : 'Die Bild-KI hat nicht geantwortet.', used }, request, used ? 429 : 502);
   }
 }

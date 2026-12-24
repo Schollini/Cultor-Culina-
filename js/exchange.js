@@ -79,6 +79,7 @@ function cleanIncoming(r) {
   if (Number.isInteger(r._idx)) out._idx = r._idx;
   const credit = cleanCredit(r.imageCredit);
   if (credit) out.imageCredit = credit;
+  if (['clean', 'new'].includes(r.imageAi)) out.imageAi = r.imageAi;
   const aspect = Number(r.imageAspect);
   if (aspect > 0.2 && aspect < 5) out.imageAspect = aspect;
   const image = webUrl(r.imageUrl);
@@ -122,6 +123,7 @@ function stripLocalRecipeFields(r) {
   if (r.imageUrl) copy.imageUrl = r.imageUrl;
   const credit = cleanCredit(r.imageCredit);
   if (credit) copy.imageCredit = credit;
+  if (r.imageAi) copy.imageAi = r.imageAi;
   if (r.imageAspect) copy.imageAspect = r.imageAspect;
   return copy;
 }
