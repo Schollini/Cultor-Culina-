@@ -15,9 +15,10 @@ try {
   const malen = (w, h, farbe) => p.evaluate(([b, k, f]) => {
     const c = document.createElement('canvas'); c.width = b; c.height = k; const x = c.getContext('2d');
     x.fillStyle = '#caa'; x.fillRect(0, 0, b, k); x.fillStyle = '#fff'; x.beginPath(); x.arc(b / 2, k * 0.55, b * 0.4, 0, 7); x.fill(); x.fillStyle = f; x.beginPath(); x.arc(b / 2, k * 0.55, b * 0.3, 0, 7); x.fill();
+    if (f === 'leer') x.fillRect(0, 0, b, k);
     return c.toDataURL('image/jpeg', 0.9).split(',')[1];
   }, [w, h, farbe]).then((s) => Buffer.from(s, 'base64'));
-  const bilder = { person: await malen(1080, 1920, '#c40'), anfang: await malen(540, 960, '#0a4'), gemalt: await malen(1024, 1024, '#06c'), gemalt2: await malen(1024, 1024, '#608'), klein: await malen(600, 450, '#c40'), gross: await malen(1600, 1200, '#c40') };
+  const bilder = { person: await malen(1080, 1920, '#c40'), anfang: await malen(540, 960, '#0a4'), gemalt: await malen(1024, 1024, '#06c'), gemalt2: await malen(1024, 1024, '#608'), klein: await malen(600, 450, '#c40'), gross: await malen(1600, 1200, '#c40'), leer: await malen(2000, 1500, 'leer') };
 
   // Was die nachgestellten Dienste antworten; jeder Abschnitt stellt das um
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
@@ -42,7 +43,7 @@ try {
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
     if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
-    if (u.pathname === '/page') return route.fulfill({ headers: cors, json: { ok: true, url: 'https://www.kochseite.example/suppe', title: 'Suppe', images: [], recipe: { name: 'Suppe', ingredients: ['200 g Käse', '4 Tortillas'], steps: ['Tortillas braten.'], images: ['https://kochseite.example/foto.jpg?fassung=klein', 'https://kochseite.example/foto.jpg?fassung=gross'] } } });
+    if (u.pathname === '/page') return route.fulfill({ headers: cors, json: { ok: true, url: 'https://www.kochseite.example/suppe', title: 'Suppe', images: [], recipe: { name: 'Suppe', ingredients: ['200 g Käse', '4 Tortillas'], steps: ['Tortillas braten.'], images: ['klein', 'gross', 'leer'].map((x) => `https://kochseite.example/foto.jpg?fassung=${x}`) } } });
     if (u.pathname === '/img' && bilderWeg) return route.abort('internetdisconnected');
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
     return route.fulfill({ headers: cors, json: { ok: true, desc: 'Zutaten: 200 g Käse, 4 Tortillas. Zubereitung: Tortillas braten.', videoId: '1', canonicalUrl: 'https://www.tiktok.com/@koch/video/1234567890123456789', frames: [['https://p16.tiktokcdn.com/fehlt.jpg', 'https://p16.tiktokcdn.com/person.jpg'], ['https://p16.tiktokcdn.com/anfang.jpg']] } });

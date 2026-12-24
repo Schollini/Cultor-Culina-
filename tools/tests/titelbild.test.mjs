@@ -64,12 +64,12 @@ test('Erkennt, wenn man nur einen Ausschnitt vom Teller sieht (zu nah), ein Kuch
 });
 
 test('Foto einer Rezeptseite: weniger heranzoomen, Gläser in der Dekoration stören nicht', () => {
-  const bild = { w: 1440, h: 960 };
-  const teile = { food: [374, 244, 848, 606], dish: [374, 155, 878, 718], things: [{ label: 'packaging', box: [100, 650, 500, 760] }] };
+  const bild = { w: 2048, h: 1319 }; // gedeckter Tisch, die Schüssel ist nur ein kleiner Teil davon
+  const teile = { food: [316, 521, 542, 733], dish: [313, 513, 570, 747], things: [{ label: 'packaging', box: [100, 420, 330, 530] }] };
   const video = planCrop(bild, teile, { clean: true });
   const seite = planCrop(bild, teile, { clean: true, site: true });
-  assert.ok(seite.side > video.side && seite.side >= 850, `${video.side} ${seite.side}`);
-  assert.ok(drin(teile.dish, seite.box) && !beruehrt(video.box, teile.things[0].box), `${video.box} ${seite.box}`);
+  assert.ok(seite.side > video.side + 100 && seite.side >= 720, `${video.side} ${seite.side}`);
+  assert.ok(drin(teile.dish, seite.box) && beruehrt(seite.box, teile.things[0].box) && !beruehrt(video.box, teile.things[0].box), `${video.box} ${seite.box}`);
 });
 
 test('Für die Bild-KI zählt das ganze Gericht, Störendes darf im Ausschnitt liegen', () => {
@@ -162,7 +162,7 @@ test('Rezeptseite: dasselbe Foto in mehreren Größen zählt einmal, die größt
   });
   const fotos = await sitePhotos(['https://r.example/a-300x200.jpg', 'https://r.example/a-1200x800.jpg', 'https://r.example/b.jpg?w=5', 'data:nein'], 'https://www.r.example/suppe');
   assert.equal(fotos.length, 2);
-  assert.deepEqual(geladen, ['https://r.example/a.jpg', 'https://r.example/b.jpg?w=5']);
+  assert.deepEqual(geladen.slice(0, 2), ['https://r.example/a.jpg', 'https://r.example/b.jpg?w=5']);
   assert.deepEqual(fotos[0].credit, { source: 'r.example', url: 'https://www.r.example/suppe' });
 });
 
@@ -177,7 +177,7 @@ test('Chefkoch nennt nur ein kleines Querformat: Culina holt die größeren Fass
   const seite = 'https://www.chefkoch.de/rezepte/1/Lasagne.html';
   const bild = 'https://img.chefkoch-cdn.de/rezepte/1/bilder/2/crop-960x540/lasagne.jpg';
   assert.equal((await sitePhotos([bild], seite)).length, 2);
-  assert.deepEqual(geladen, ['crop-960x960', 'crop-960x720']);
+  assert.deepEqual(geladen.slice(0, 2), ['crop-960x960', 'crop-960x720']);
   gross = false; geladen.length = 0;
   assert.ok((await sitePhotos([bild], seite)).length >= 1);
   assert.ok(geladen.includes('crop-960x540'));

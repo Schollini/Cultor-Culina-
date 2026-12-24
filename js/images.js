@@ -53,6 +53,8 @@ export async function info(blob) {
     ctx.drawImage(img, 0, 0, 16, 16);
     const d = ctx.getImageData(0, 0, 16, 16).data;
     const print = Array.from({ length: 256 }, (_, i) => 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]);
+    // Überall gleich: leer oder beschädigt. Manche Seiten liefern Fotos, die der Browser nur schwarz zeichnet
+    if (Math.max(...print) - Math.min(...print) < 2) throw new Error('Das Foto ist leer.');
     return { w: img.naturalWidth, h: img.naturalHeight, print };
   } finally {
     URL.revokeObjectURL(url);

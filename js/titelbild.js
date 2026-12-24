@@ -24,7 +24,8 @@ const harmless = (label, site) => label === 'cutlery' || (site && label === 'pac
 // site: Foto einer Rezeptseite. Es ist schon gut aufgenommen, also weniger heranzoomen; Gläser und Flaschen
 // in der Dekoration stören nicht.
 export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = false, site = false } = {}) {
-  const [room, sharp] = site ? [0.2, 900] : [0.34, 640]; // so klein darf das Essen, so groß soll der Ausschnitt sein
+  // So klein darf das Essen, so groß soll der Ausschnitt sein; so sehr zählt es, wenn das Essen bis zum Rand des Fotos reicht
+  const [room, sharp, edge] = site ? [0.2, 720, 0.7] : [0.34, 640, 0.35];
   const px = (b) => [(b[0] / 1000) * H, (b[1] / 1000) * W, (b[2] / 1000) * H, (b[3] / 1000) * W];
   const F = px(food || dish);
   const D = px(dish || food);
@@ -56,7 +57,7 @@ export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = 
     const share = (seen * size) / (cw * ch);
     const whole = overlap(R, D) / (area(D) || 1); // so viel vom ganzen Gericht samt Teller ist zu sehen
     // Fehlender Rand ums Essen; endet dort schon das Foto, zählt es weniger
-    const gap = (d, side, edge) => Math.min(1.6, Math.max(0, 0.07 - d / side) / 0.07) * (edge ? 0.35 : 1);
+    const gap = (d, side, end) => Math.min(1.6, Math.max(0, 0.07 - d / side) / 0.07) * (end ? edge : 1);
     const margin = gap(F[0] - R[0], ch, R[0] < 2) + gap(R[2] - F[2], ch, R[2] > H - 2) + gap(F[1] - R[1], cw, R[1] < 2) + gap(R[3] - F[3], cw, R[3] > W - 2);
     const cost = (1 - seen) * 55 + (1 - whole) * 10 + margin * 2.6
       + Math.hypot((cx - (left + cw / 2)) / cw, (cy - (top + ch / 2)) / ch) * 9
@@ -196,7 +197,7 @@ async function largest(urls) {
   const got = await Promise.allSettled([...new Set(urls)].slice(0, 4).map(async (u) => {
     const blob = await fetchAny(u);
     const size = blob && await Img.info(blob).catch(() => null);
-    return blob && { blob, short: size ? Math.min(size.w, size.h) : 0 };
+    return size && { blob, short: Math.min(size.w, size.h) };
   }));
   return got.map((x) => x.value).filter(Boolean).sort((a, b) => b.short - a.short)[0]?.blob || null;
 }
