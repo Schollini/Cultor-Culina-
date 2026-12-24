@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRecipe, durationMinutes, isWhole, languageOf, numberedText, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
+import { introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -357,4 +357,11 @@ test('Nach einer Leerzeile endet die Gruppe, die direkt über ihren Mengen stand
 test('Links, Gruß und Name nach der Zutatenliste sind keine Zutaten', () => {
   const { lines } = readSource('Zutaten:\n1 Ei, 500g Mehl, 100g Butter, Hefe\n\nZum Drucken:\nhttps://example.org/rezept\n\n*****Bratapfelkuchen*****\nhttps://youtu.be/abc\n*****Apfeltaschen*****\nhttps://youtu.be/def\n\nLiebe Grüße,\n\nGaston');
   assert.deepEqual(lines.filter((l) => l.kind === 'ingr').map((l) => l.text), ['1 Ei', '500g Mehl', '100g Butter', 'Hefe']);
+});
+
+test('Beschreibung ohne KI: ganze Sätze, keine Werbung der Seite, keine Zutatenliste, nichts Abgeschnittenes', () => {
+  assert.equal(introOf('Apfelkuchen mit Streuseln vom Blech - schnell gemachter, leckerer Apfelkuchen. Über 1576 Bewertungen und für ausgezeichnet befunden. Mit ► Portionsrechner ► Kochbuch ► Video-Tipps!'), 'Apfelkuchen mit Streuseln vom Blech - schnell gemachter, leckerer Apfelkuchen.');
+  assert.equal(introOf('Einfaches Rezept für Apfelkrapfen: Zutaten Für den Teig1 Ei, 4 Eigelb, 500g Mehl, 100g Butter, Hefe, 250ml warme Milch...'), '');
+  assert.equal(introOf('Il tiramisù classico è uno di quei dolci che preparo sempre con emozione.Se ami i dolci cremosi e senza cottur...'), 'Il tiramisù classico è uno di quei dolci che preparo sempre con emozione.');
+  assert.equal(introOf('Schnell gemacht, z. B. mit Äpfeln und Birnen. Lecker! Drittens. Viertens.'), 'Schnell gemacht, z. B. mit Äpfeln und Birnen. Lecker!');
 });

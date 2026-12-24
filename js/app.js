@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.21.2';
+export const APP_VERSION = '0.21.3';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -710,7 +710,7 @@ async function checkForUpdate() {
     const reg = await navigator.serviceWorker?.getRegistration?.();
     await reg?.update?.().catch(() => {});
     await newWorkerReady(reg);
-    const busy = imagePending.size > 0 || [...jobs.values()].some((x) => x.status === 'busy');
+    const busy = imagePending.size > 0 || jobs.size > 0; // auch ein gescheiterter Auftrag hält noch die Fotos
     const tried = sessionStorage.getItem('culina.reloadFor') === latest;
     if (busy || tried || route().page === 'bearbeiten' || document.querySelector('.sheet-wrap.open')) {
       toast(t('update_ready', { v: latest }), { label: t('update_reload'), run: () => location.reload() }, 12000);
@@ -946,6 +946,7 @@ async function runJob(token) {
     const loadEarly = (photos) => { photos.catch(() => {}); shots = photos; };
     if (j.kind === 'photo') {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 2200)));
+      j.pages = pages;
       res = await AI.recipeFromPhotos(pages);
     } else if (j.kind === 'video') {
       shots = Img.videoFrames(j.file, [0.03, 0.45, 0.65, 0.8, 0.92, 0.98]).then((list) => list.map((blob) => ({ blob })));
@@ -1036,11 +1037,7 @@ async function runJob(token) {
     }
     // Fotos mit Link sind Screenshots fremder Beiträge: wie Videobilder behandeln (nie Personen)
     const ownPhoto = j.kind === 'photo' && !j.link;
-    if (ownPhoto && rec.dishPhoto && pages[rec.dishPhoto.page] && Img.usableBox(rec.dishPhoto.box)) {
-      // Eigene Kochbuch-Fotos: Bild des Gerichts direkt ausschneiden
-      const srcBlob = j.files?.[rec.dishPhoto.page] || pages[rec.dishPhoto.page];
-      await storeDishImage(r, await Img.shrink(srcBlob, DISH_MAX, rec.dishPhoto.box, DISH_Q, rec.dishPhoto.rotate));
-    }
+    if (ownPhoto) await cropDish(r, rec.dishPhoto, j.files?.length ? j.files : pages);
     // Das Titelbild entsteht danach im Hintergrund: Das Rezept ist sofort da
     const wantsImage = !ownPhoto && (j.kind !== 'text' || !!cleanSourceUrl);
     if (wantsImage) r.coverTodo = { n: 1, next: Date.now() + COVER_WAIT[0] };
@@ -1059,6 +1056,53 @@ async function runJob(token) {
     j.error = ex.message || t('err_unknown');
     jobFailed(j);
   }
+}
+
+// Eigene Kochbuch-Fotos: Bild des Gerichts direkt ausschneiden
+async function cropDish(r, dish, files) {
+  const file = files[dish?.page];
+  if (file && Img.usableBox(dish.box)) await storeDishImage(r, await Img.shrink(file, DISH_MAX, dish.box, DISH_Q, dish.rotate));
+}
+// Die KI antwortet nicht: Fotos als Rezept ohne Inhalt merken, damit sie nicht verloren gehen. Eingelesen werden sie später mit einem Tipp.
+const onlyPhotos = (r) => !!r?.noAi && !r.ingredients?.length && !r.steps?.length && !!r.source?.pageIds?.length;
+async function keepPhotos(j) {
+  const r = {
+    id: uuid(), createdAt: new Date().toISOString(), title: t('keep_title', { date: fmtDate(new Date().toISOString()) }), description: '', servings: 0, prepMinutes: 0, totalMinutes: 0,
+    ingredients: [], steps: [], tags: [], categories: [], source: { kind: 'photo', url: AI.cleanRecipeLink(j.link || ''), pageIds: [] }, textLang: I18n.getLang(),
+    incomplete: true, noAi: true, problem: t('keep_note'), isNew: false,
+  };
+  for (const [k, p] of j.pages.entries()) {
+    const pid = `${r.id}-p${k}`;
+    await DB.putPhoto(pid, p);
+    r.source.pageIds.push(pid);
+  }
+  await DB.putRecipe(r);
+  await loadAll();
+  jobDone(j, `#/r/${r.id}`, t('keep_done'));
+}
+// Beim Einlesen war die KI nicht erreichbar: jetzt nachholen, aus den gemerkten Fotos oder aus den Zeilen des Rezepts
+async function finishWithAi(r) {
+  const later = onlyPhotos(r);
+  const pages = later ? await Promise.all(r.source.pageIds.map((id) => DB.getPhoto(id))) : [];
+  const blobs = pages.filter(Boolean);
+  if (later && !blobs.length) throw new Error(t('keep_gone'));
+  const { recipe: { isRecipe, dishPhoto, ...recipe } } = later ? await AI.recipeFromPhotos(blobs) : await AI.finishRecipe(r);
+  if (later && !isRecipe) throw new Error(recipe.problem || t('ai_no_recipe'));
+  const now = byId(r.id);
+  if (!now) return;
+  for (const k of ['noAi', 'i18n', 'incomplete']) delete now[k];
+  Object.assign(now, recipe);
+  now.categories = Catalog.settleCategories(now);
+  if (isPartialRecipe(now)) now.incomplete = true;
+  if (later) {
+    now.isNew = true;
+    const { url } = now.source;
+    if (url && !now.imageId) now.coverTodo = { n: 1, next: Date.now() + COVER_WAIT[0] }; else if (!now.imageId) await cropDish(now, dishPhoto, blobs);
+    for (const [k, id] of now.source.pageIds.entries()) if (pages[k]) { await DB.putPhoto(id, await Img.shrink(pages[k], 1400, null, 0.8)); Img.forget(id); }
+  }
+  await DB.putRecipe(now);
+  if (now.coverTodo && later) addCover(now.id, sourcePhotos(now, { must: true }));
+  toast(t('finish_done'));
 }
 
 // ---------- Titelbild (wie es entsteht: js/titelbild.js)
@@ -1287,6 +1331,7 @@ function viewNew() {
     <div class="btn-col">
       ${j.kind === 'link' ? `<button class="btn primary block" type="button" data-act="job-shot">${icon.camera}${esc(t('shot_btn'))}</button>` : ''}
       <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">${esc(t('new_retry'))}</button>
+      ${j.status === 'error' && j.pages?.length ? `<button class="btn outline block" type="button" data-act="job-keep">${icon.book}${esc(t('keep_btn'))}</button>` : ''}
       ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}${esc(t('new_photo_again'))}</button>` : ''}
     </div>`;
 }
@@ -1412,7 +1457,7 @@ function viewRecipe(id) {
       <div class="btn-col">${coverButton(r, 'confirm', 'btn_make_cover')}</div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
-      ${r.noAi ? `<div class="btn-col"><button class="btn confirm block" type="button" data-act="finish-ai" ${finishing.has(r.id) ? 'disabled' : ''}>${icon.sparkle}${esc(t(finishing.has(r.id) ? 'finish_busy' : 'btn_finish_ai'))}</button></div>` : ''}
+      ${r.noAi ? `<div class="btn-col"><button class="btn confirm block" type="button" data-act="finish-ai" ${finishing.has(r.id) ? 'disabled' : ''}>${icon.sparkle}${esc(t(finishing.has(r.id) ? 'finish_busy' : onlyPhotos(r) ? 'btn_finish_photos' : 'btn_finish_ai'))}</button></div>` : ''}
 
       ${groups.length || steps.length ? `
       <details class="sec recipe-details" data-recipe-id="${esc(id)}"${detailsOpen ? ' open' : ''}>
@@ -1449,7 +1494,7 @@ function viewRecipe(id) {
         </section>` : ''}
       </details>` : ''}
 
-      ${nutritionSectionHtml(r)}
+      ${onlyPhotos(r) ? '' : nutritionSectionHtml(r)}
 
       <section class="sec">
         <h2>${esc(t('sec_source'))}</h2>
@@ -1461,10 +1506,10 @@ function viewRecipe(id) {
       </section>
 
       <div class="btn-col">
-        <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
+        ${onlyPhotos(r) ? '' : `<button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
         ${coverButton(r, 'outline', img ? 'btn_other_cover' : 'btn_make_cover')}
         ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="shot-image">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>` : ''}
-        <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
+        <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>`}
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
       </div>
     </article>`;
@@ -3568,6 +3613,11 @@ document.addEventListener('click', async (e) => {
       break;
     case 'job-abort': discardJob(job); location.hash = '#/'; break;
     case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg, onSaved: job.onSaved }); break;
+    case 'job-keep':
+      if (!job?.pages?.length) break;
+      el.disabled = true;
+      try { await keepPhotos(job); } catch (ex) { el.disabled = false; toast(ex.message || t('err_unknown'), null, 6000); }
+      break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': case 'por-set': {
       if (!r) break;
@@ -3668,15 +3718,7 @@ document.addEventListener('click', async (e) => {
       finishing.add(r.id);
       render();
       try {
-        const { recipe } = await AI.finishRecipe(r);
-        const now = byId(r.id);
-        if (now) {
-          for (const k of ['noAi', 'i18n']) delete now[k];
-          Object.assign(now, recipe);
-          now.categories = Catalog.settleCategories(now);
-          await DB.putRecipe(now);
-          toast(t('finish_done'));
-        }
+        await finishWithAi(r);
       } catch (ex) { toast(ex.message, null, 6000); }
       finishing.delete(r.id);
       if (route().page === 'r' && route().arg === r.id) render();

@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { checkRecipe, fillIn, isWhole, languageOf, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
+import { checkRecipe, fillIn, introOf, isWhole, languageOf, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -706,7 +706,9 @@ function sourceHints(data, recipe) {
 function recipeWithoutAi(src) {
   const own = recipeFromSource(src, getLang());
   if (!own) return null;
-  const recipe = normRecipe({ ...own, isRecipe: true, title: titleIn(src) || tr_('recipe_fallback'), description: src.facts.description, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
+  const title = titleIn(src) || tr_('recipe_fallback');
+  const intro = introOf(src.facts.description);
+  const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
   return { ...recipe, incomplete: !recipe.steps.length, problem: tr_('source_no_ai'), noAi: true };
 }
