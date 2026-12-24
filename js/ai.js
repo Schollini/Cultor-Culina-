@@ -1262,7 +1262,7 @@ export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
     'writing: true, sobald Schrift, Buchstaben, Zahlen, ein Logo oder ein Wasserzeichen zu sehen sind.',
     'icons: true, sobald etwas Aufgesetztes zu sehen ist: Herz, Sprechblase, Emoji, Pfeil, Sticker, Knöpfe oder Leisten einer App, einfarbiger Balken, Streifen oder Rahmen am Bildrand, auch wenn es klein ist.',
     'cropped: true, wenn der Bildrand so viel vom Gericht wegnimmt, dass man nicht erkennt, was es ist oder wie es angerichtet ist. In Stücke geschnittenes Essen ist damit nicht gemeint.',
-    'odd: true, wenn etwas unnatürlich aussieht: schwebendes Essen, verformtes Geschirr oder Besteck, verschmolzene Teile, unmögliche Schatten, Reste von entfernten Dingen.',
+    'odd: true, wenn ein Fehler der Bildbearbeitung zu sehen ist: Essen schwebt oder steht unmöglich in der Luft, Geschirr oder Besteck ist verformt, Teile sind verschmolzen, Schatten sind unmöglich, Reste von entfernten Dingen. Ein hoher Stapel, grobes oder unordentliches Essen und ungewöhnliche Gerichte sind kein Fehler.',
     'match: 0–10, wie gut das Gericht zum Rezept passt.',
     'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt.',
     'dish: Box [ymin, xmin, ymax, xmax], 0–1000, um das Gericht samt Teller, Schüssel, Form oder Brett.',

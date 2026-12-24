@@ -247,8 +247,10 @@ async function check(covers, recipe) {
 // kann nur Gemaltes sein: Fallendes Basilikum auf einem echten Foto ist kein Fehler.
 // Internetfotos zeigen ein fremdes Gericht: Von allein kommt nur ein sehr gutes und sehr ähnliches ins Rezept
 const passed = (c) => c.clean && (!c.cut || (c.rank === 2 && !c.web)) && !(c.ai && c.odd) && Math.min(c.match, c.appeal) >= (c.web ? 8 : 6);
-// Echte Fotos, die schon gut sind, gewinnen; bei zu nahen oder kleinen meist die aufbereitete Fassung
-const worth = (c) => c.appeal + Math.min(0, c.match - 8) * 0.5 + (c.ai ? 0 : c.rank === 2 ? 4 : -1.5) - (c.odd ? 1 : 0);
+// Bei ähnlich schönen Bildern gewinnt das gute echte Foto, danach das aufbereitete aus dem Original. Zu nahe oder
+// kleine echte Fotos, nur nach dem Rezept Gemaltes und Internetfotos müssen deutlich schöner sein
+const lead = (c) => (c.ai === 'clean' ? 0 : c.rank === 2 && !c.web ? 4 : -1.5);
+const worth = (c) => c.appeal + Math.min(0, c.match - 8) * 0.5 + lead(c) - (c.odd ? 1 : 0);
 const bestOf = (covers) => covers.filter(passed).sort(byWorth(worth))[0] || null;
 
 // Gemalte Bilder: Sitzt das Gericht klein oder schief im Bild, etwas näher heran
