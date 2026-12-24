@@ -5,7 +5,8 @@ const pause = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 export const N = { log: [], erg: {}, M: null, REC: {}, jetzt: '', zeiten: [], fertig: true };
 
 // Lädt den Code der App aus einem Stand des Repos und schreibt mit, was gefragt, gemalt und geantwortet wird
-export async function laden(code, test) {
+export async function laden(code, test, ersatz = {}) {
+  N.TEST = test;
   N.REC = await (await echt(raw(test, 'rezepte.json'))).json();
   window.fetch = async (u, o) => {
     const s = String(u?.url || u);
@@ -32,7 +33,8 @@ export async function laden(code, test) {
   };
   const url = {};
   for (const n of ['i18n', 'images', 'ai', 'titelbild']) {
-    const t = (await (await echt(raw(code, `js/${n}.js`))).text()).replace(/from '\.\/(\w+)\.js'/g, (_, m) => `from '${url[m]}'`);
+    let t = (await (await echt(raw(code, `js/${n}.js`))).text()).replace(/from '\.\/(\w+)\.js'/g, (_, m) => `from '${url[m]}'`);
+    for (const [a, b] of ersatz[n] || []) { if (!t.includes(a)) throw new Error(`nicht gefunden: ${a}`); t = t.replace(a, b); }
     url[n] = URL.createObjectURL(new Blob([t], { type: 'text/javascript' }));
   }
   N.M = { AI: await import(url.ai), C: await import(url.titelbild), Img: await import(url.images) };
@@ -82,3 +84,6 @@ export function bogen(ids, breite = 240, { nur = false } = {}) {
     zeig(`${id} ${e.was || e.fehler || '…'} ${N.REC[id].title}`, e.blob, true);
   }
 }
+
+// Endkontrolle auf Bilder aus probe/ mit einer anderen Fassung des Codes
+export const probeBild = async (name) => (await echt(raw(N.TEST, `probe/${name}.jpg`))).blob();
