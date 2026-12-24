@@ -1,4 +1,4 @@
-// Kochbuchseiten fotografiert, aber die KI antwortet nicht: Fotos bleiben gespeichert und lassen sich später einlesen.
+// Die KI antwortet nicht: Fotos von Kochbuchseiten und Links bleiben gespeichert und lassen sich später einlesen.
 // BILDER=<Ordner> speichert Bildschirmfotos.
 import { starte } from './browser.mjs';
 
@@ -73,6 +73,35 @@ try {
   ok('Titelbild ist aus dem Foto ausgeschnitten, die Originalseiten bleiben', !!fertig.imageId && fertig.breit.length === 2 && fertig.breit.every((x) => x === 1400), JSON.stringify([fertig.imageId, fertig.breit]));
   ok('Nichts bleibt vom Merkzettel stehen', !/Fotorezept|Deine Fotos sind gespeichert/.test(await p.textContent('.recipe')));
   await foto(p, 'fotos-fertig');
+
+  // Dasselbe mit einem Link
+  antwort = null;
+  const link = 'https://www.kochseite.invalid/lasagne';
+  await p.route('**/culina-tiktok.alexschollenberger.workers.dev/**', (route) => route.fulfill({ contentType: 'application/json', body: '{"ok":false,"status":503}' }));
+  await p.reload();
+  await p.evaluate(() => { location.hash = '#/'; });
+  await p.waitForTimeout(300);
+  const linkLesen = async () => {
+    await p.evaluate(() => { const k = document.createElement('button'); k.dataset.act = 'add-link'; document.querySelector('#app').append(k); k.click(); });
+    await p.fill('textarea[name="u"]', link);
+    await p.locator('.sheet [type="submit"]').click();
+  };
+  await linkLesen();
+  await p.locator('[data-act="job-keep"]').waitFor({ timeout: 20000 });
+  await foto(p, 'link-fehler');
+  await p.click('[data-act="job-keep"]');
+  await p.waitForSelector('.r-title');
+  const alleRezepte = () => p.evaluate(async () => (await import('/js/db.js')).allRecipes());
+  const [kurz] = (await alleRezepte()).filter((x) => x.noAi);
+  const text = await p.textContent('.recipe');
+  ok('Der Link ist gespeichert und lässt sich später einlesen', kurz?.source.url === link && /kochseite\.invalid-Rezept vom/.test(text) && /Link jetzt einlesen/.test(text) && !/Titelbild/.test(text), text.slice(0, 300));
+  await foto(p, 'link-gemerkt');
+  antwort = { ...rezept, title: 'Lasagne', dishPhoto: undefined };
+  await p.reload();
+  await p.click('[data-act="finish-ai"]');
+  await p.waitForFunction(() => document.querySelector('.r-title')?.textContent === 'Lasagne', null, { timeout: 20000 });
+  const danach = await alleRezepte();
+  ok('Das fertige Rezept ersetzt den gespeicherten Link', danach.length === 2 && danach.some((x) => x.id === kurz.id && x.title === 'Lasagne' && !x.noAi && !x.incomplete && x.steps.length === 2), JSON.stringify(danach.map((x) => [x.title, x.noAi, x.incomplete])));
   ok('keine Fehler in der App', !fehler.length, fehler.join(' | '));
 } catch (e) { ok('Durchlauf', false, e.message); }
 await ende();

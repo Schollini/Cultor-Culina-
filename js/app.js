@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.21.3';
+export const APP_VERSION = '0.21.4';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -962,6 +962,7 @@ async function runJob(token) {
         j.stage = t('new_busy_tiktok_load');
         jobUpdate(j);
         meta = await AI.fetchTikTokMeta(j.link);
+        j.meta = meta;
         if (!alive(token)) return;
         if (meta?.gone || (!meta && !j.extraText)) {
           j.status = meta ? 'none' : 'error';
@@ -990,6 +991,7 @@ async function runJob(token) {
         jobUpdate(j);
         // Erst Titel & Beschreibung lesen (schnell); das Video schaut die KI nur an, wenn dort kein Rezept steht
         meta = await AI.fetchYouTubeMeta(yt);
+        j.meta = meta;
         if (!alive(token)) return;
         if (meta?.gone) {
           j.status = 'none';
@@ -1024,7 +1026,7 @@ async function runJob(token) {
       return;
     }
     const cleanSourceUrl = AI.cleanRecipeLink(meta?.canonicalUrl || j.link || '');
-    const r = { id: uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [], ...(res.viaLink ? { via: res.viaLink } : {}) }, isNew: true };
+    const r = { id: (isKept(byId(j.keepId)) && j.keepId) || uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [], ...(res.viaLink ? { via: res.viaLink } : {}) }, isNew: true };
     delete r.isRecipe;
     delete r.dishPhoto;
     r.categories = Catalog.settleCategories(r);
@@ -1063,26 +1065,34 @@ async function cropDish(r, dish, files) {
   const file = files[dish?.page];
   if (file && Img.usableBox(dish.box)) await storeDishImage(r, await Img.shrink(file, DISH_MAX, dish.box, DISH_Q, dish.rotate));
 }
-// Die KI antwortet nicht: Fotos als Rezept ohne Inhalt merken, damit sie nicht verloren gehen. Eingelesen werden sie später mit einem Tipp.
-const onlyPhotos = (r) => !!r?.noAi && !r.ingredients?.length && !r.steps?.length && !!r.source?.pageIds?.length;
-async function keepPhotos(j) {
-  const r = {
-    id: uuid(), createdAt: new Date().toISOString(), title: t('keep_title', { date: fmtDate(new Date().toISOString()) }), description: '', servings: 0, prepMinutes: 0, totalMinutes: 0,
-    ingredients: [], steps: [], tags: [], categories: [], source: { kind: 'photo', url: AI.cleanRecipeLink(j.link || ''), pageIds: [] }, textLang: I18n.getLang(),
-    incomplete: true, noAi: true, problem: t('keep_note'), isNew: false,
+// Klappt das Einlesen gerade nicht: Fotos oder Link als Rezept ohne Inhalt merken, damit nichts verloren geht.
+// Eingelesen wird später mit einem Tipp auf der Rezeptseite.
+const isKept = (r) => !!r?.noAi && !r.ingredients?.length && !r.steps?.length;
+const canKeep = (j) => (j?.kind === 'photo' ? j.status === 'error' && !!j.pages?.length : j?.kind === 'link' && !j.meta?.gone && !!AI.recipeLinkHost(j.link));
+async function keepForLater(j) {
+  const known = isKept(byId(j.keepId)) && byId(j.keepId); // von dort kam der Versuch, der Eintrag steht schon da
+  const pages = j.kind === 'photo' ? j.pages : [];
+  const date = fmtDate(new Date().toISOString());
+  const r = known || {
+    id: uuid(), createdAt: new Date().toISOString(), description: '', servings: 0, prepMinutes: 0, totalMinutes: 0, ingredients: [], steps: [], tags: [], categories: [],
+    title: (!pages.length && AI.nameOfPost(j.meta)) || t(pages.length ? 'keep_title' : 'keep_link_title', { date, host: AI.recipeLinkHost(j.link) }),
+    source: { kind: j.kind, url: AI.cleanRecipeLink(j.meta?.canonicalUrl || j.link || ''), pageIds: [] }, textLang: I18n.getLang(),
+    incomplete: true, noAi: true, problem: t(pages.length ? 'keep_note' : 'keep_link_note'), isNew: false,
   };
-  for (const [k, p] of j.pages.entries()) {
-    const pid = `${r.id}-p${k}`;
-    await DB.putPhoto(pid, p);
-    r.source.pageIds.push(pid);
+  if (!known) {
+    for (const [k, p] of pages.entries()) {
+      const pid = `${r.id}-p${k}`;
+      await DB.putPhoto(pid, p);
+      r.source.pageIds.push(pid);
+    }
+    await DB.putRecipe(r);
+    await loadAll();
   }
-  await DB.putRecipe(r);
-  await loadAll();
-  jobDone(j, `#/r/${r.id}`, t('keep_done'));
+  jobDone(j, `#/r/${r.id}`, t(pages.length ? 'keep_done' : 'keep_link_done'));
 }
 // Beim Einlesen war die KI nicht erreichbar: jetzt nachholen, aus den gemerkten Fotos oder aus den Zeilen des Rezepts
 async function finishWithAi(r) {
-  const later = onlyPhotos(r);
+  const later = isKept(r);
   const pages = later ? await Promise.all(r.source.pageIds.map((id) => DB.getPhoto(id))) : [];
   const blobs = pages.filter(Boolean);
   if (later && !blobs.length) throw new Error(t('keep_gone'));
@@ -1331,7 +1341,7 @@ function viewNew() {
     <div class="btn-col">
       ${j.kind === 'link' ? `<button class="btn primary block" type="button" data-act="job-shot">${icon.camera}${esc(t('shot_btn'))}</button>` : ''}
       <button class="btn ${j.kind === 'link' ? 'outline' : 'primary'} block" type="button" data-act="job-retry">${esc(t('new_retry'))}</button>
-      ${j.status === 'error' && j.pages?.length ? `<button class="btn outline block" type="button" data-act="job-keep">${icon.book}${esc(t('keep_btn'))}</button>` : ''}
+      ${canKeep(j) ? `<button class="btn outline block" type="button" data-act="job-keep">${icon.book}${esc(t(j.kind === 'photo' ? 'keep_btn' : 'keep_link_btn'))}</button>` : ''}
       ${j.kind === 'photo' ? `<button class="btn outline block" type="button" data-act="add-photo">${icon.camera}${esc(t('new_photo_again'))}</button>` : ''}
     </div>`;
 }
@@ -1453,11 +1463,11 @@ function viewRecipe(id) {
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
       ${steps.length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
-      ${!img && !imagePending.has(r.id) && (['link', 'video'].includes(src.kind) || r.coverTodo) ? `<p class="hint">${icon.image}<span>${esc(r.coverTodo?.used && r.coverTodo.next > Date.now() ? usedText('cover_later_used', r.coverTodo.next) : t(r.coverTodo ? 'cover_later' : imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
+      ${!img && !isKept(r) && !imagePending.has(r.id) && (['link', 'video'].includes(src.kind) || r.coverTodo) ? `<p class="hint">${icon.image}<span>${esc(r.coverTodo?.used && r.coverTodo.next > Date.now() ? usedText('cover_later_used', r.coverTodo.next) : t(r.coverTodo ? 'cover_later' : imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
       <div class="btn-col">${coverButton(r, 'confirm', 'btn_make_cover')}</div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
-      ${r.noAi ? `<div class="btn-col"><button class="btn confirm block" type="button" data-act="finish-ai" ${finishing.has(r.id) ? 'disabled' : ''}>${icon.sparkle}${esc(t(finishing.has(r.id) ? 'finish_busy' : onlyPhotos(r) ? 'btn_finish_photos' : 'btn_finish_ai'))}</button></div>` : ''}
+      ${r.noAi ? `<div class="btn-col"><button class="btn confirm block" type="button" data-act="finish-ai" ${finishing.has(r.id) ? 'disabled' : ''}>${icon.sparkle}${esc(t(finishing.has(r.id) ? 'finish_busy' : isKept(r) ? (src.pageIds?.length ? 'btn_finish_photos' : 'btn_finish_link') : 'btn_finish_ai'))}</button></div>` : ''}
 
       ${groups.length || steps.length ? `
       <details class="sec recipe-details" data-recipe-id="${esc(id)}"${detailsOpen ? ' open' : ''}>
@@ -1494,7 +1504,7 @@ function viewRecipe(id) {
         </section>` : ''}
       </details>` : ''}
 
-      ${onlyPhotos(r) ? '' : nutritionSectionHtml(r)}
+      ${isKept(r) ? '' : nutritionSectionHtml(r)}
 
       <section class="sec">
         <h2>${esc(t('sec_source'))}</h2>
@@ -1506,7 +1516,7 @@ function viewRecipe(id) {
       </section>
 
       <div class="btn-col">
-        ${onlyPhotos(r) ? '' : `<button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
+        ${isKept(r) ? '' : `<button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
         ${coverButton(r, 'outline', img ? 'btn_other_cover' : 'btn_make_cover')}
         ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="shot-image">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>` : ''}
         <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>`}
@@ -3612,11 +3622,11 @@ document.addEventListener('click', async (e) => {
       }
       break;
     case 'job-abort': discardJob(job); location.hash = '#/'; break;
-    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg, onSaved: job.onSaved }); break;
+    case 'job-retry': if (job) startJob(job.kind, { files: job.files, file: job.file, link: job.link, keepId: job.keepId, extraText: job.extraText, text: job.text, source: job.source, pkg: job.pkg, onSaved: job.onSaved }); break;
     case 'job-keep':
-      if (!job?.pages?.length) break;
+      if (!canKeep(job)) break;
       el.disabled = true;
-      try { await keepPhotos(job); } catch (ex) { el.disabled = false; toast(ex.message || t('err_unknown'), null, 6000); }
+      try { await keepForLater(job); } catch (ex) { el.disabled = false; toast(ex.message || t('err_unknown'), null, 6000); }
       break;
     case 'seen': if (r) { r.isNew = false; await DB.putRecipe(r); render(); } break;
     case 'por': case 'por-set': {
@@ -3715,6 +3725,7 @@ document.addEventListener('click', async (e) => {
     case 'finish-ai': { // Beim Einlesen war die KI nicht erreichbar
       if (!r || finishing.has(r.id)) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
+      if (isKept(r) && !r.source?.pageIds?.length) { startJob('link', { link: r.source.url, keepId: r.id }); break; }
       finishing.add(r.id);
       render();
       try {

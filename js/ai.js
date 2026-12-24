@@ -1160,6 +1160,18 @@ const joinTexts = (list) => list.filter(Boolean).reduce((out, x) => {
 }, []).join('\n\n');
 
 const RECIPE_WORD = /zutaten|zubereitung|ingredients|instructions|directions|ингредиенты|приготовление/i;
+// Name für einen gemerkten Link: aus dem Titel des Videos oder der Beschreibung, leer, wenn beides nichts hergibt
+export function nameOfPost(meta) {
+  const src = readSource(joinTexts([meta?.desc || meta?.title]));
+  if (meta?.desc && meta.title) src.facts.title = meta.title;
+  return meta?.desc || meta?.title ? titleIn(src) : '';
+}
+// „TikTok“, „YouTube“ oder die Adresse der Seite. Leer, wenn das kein Link ist, den die App lesen kann
+export function recipeLinkHost(link) {
+  if (isTikTokUrl(link)) return 'TikTok';
+  if (youTubeId(link)) return 'YouTube';
+  try { const u = new URL(link); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : ''; } catch { return ''; }
+}
 // Beitrag mit Text, Fotos (loadSlides) und vielleicht einem Link zum Rezept. Reihenfolge: Text, Fotos, verlinkte Seite.
 async function readTikTok(meta, extraText, { loadSlides, onStage, signal }) {
   const text = joinTexts([meta?.desc || meta?.title, extraText]);
