@@ -215,10 +215,11 @@ const templates = (seen) => [
 
 // ---------- Aufbereiten
 let paintPause = 0; // Tageskontingent leer: erst nach dem Zurücksetzen (0 Uhr UTC) wieder versuchen
-const paused = () => Date.now() < paintPause;
+// Bis wann die kostenlosen KI-Bilder des Tages aufgebraucht sind (0 = es gibt noch welche)
+export const usedUntil = () => (Date.now() < paintPause ? paintPause : 0);
 // job.trouble merkt sich eine Störung der Bild-KI. Dann lohnt sich später ein neuer Versuch
 async function paint(job, recipe, v, attempt) {
-  if (paused()) return null;
+  if (usedUntil()) return null;
   const task = !v ? 'neu' : v.held || v.stage === 'cooking' ? 'anrichten' : 'putzen';
   try {
     const photo = v ? await Img.shrink(v.blob, PAINT_PX, v.wide.box, 0.9) : null;
@@ -269,12 +270,14 @@ async function webPhotos(recipe, max) {
 }
 
 // ---------- Titelbild von allein
-// Gibt { blob, ai, credit } zurück, null ohne passendes Bild und { failed: true }, wenn die KI nicht erreichbar war.
+// Gibt { blob, ai, credit } zurück, null ohne passendes Bild und { failed: true }, wenn die KI nicht erreichbar war
+// (until: das Tageskontingent ist aufgebraucht, ab dann geht es wieder).
 // last: letzter Versuch, dann lieber ein Internetfoto als weiter auf die Bild-KI warten
 export async function makeCover(photos, recipe, { last = false } = {}) {
   const job = {};
+  const failed = () => ({ failed: true, until: usedUntil() });
   let seen;
-  try { seen = photos.length ? await look(photos, recipe) : []; } catch { return { failed: true }; }
+  try { seen = photos.length ? await look(photos, recipe) : []; } catch { return failed(); }
   const real = seen.filter((v) => finished(v) && realRank(v)).sort(byWorth((v) => realRank(v) * 10 + v.appeal - v.real.cost * 0.5))[0];
   const from = templates(seen);
   const rounds = [
@@ -282,7 +285,7 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
     // Gericht auch gleich das Bild nach dem Rezept
     () => [real && cut(real), !(real && realRank(real) === 2) && from[0] && paint(job, recipe, from[0], 1), !seen.some(finished) && paint(job, recipe, null, 1)],
     () => [from.length && paint(job, recipe, from[1] || from[0], 2), paint(job, recipe, null, seen.some(finished) ? 1 : 2)],
-    () => (job.trouble && !last ? [] : webPhotos(recipe, 3)),
+    () => ((job.trouble || usedUntil()) && !last ? [] : webPhotos(recipe, 3)),
   ];
   const tried = [];
   for (const round of rounds) {
@@ -296,7 +299,7 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
   // Nichts war rundum gut: das beste Bild ohne Personen und Schrift, auf dem das Gericht ganz zu sehen ist
   const rest = tried.filter((c) => c.clean && !c.cut && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
   if (rest) return finish(rest);
-  return job.trouble || paused() ? { failed: true } : null;
+  return job.trouble || usedUntil() ? failed() : null;
 }
 
 // ---------- Auswahl „Anderes Bild“: echte Ausschnitte, aufbereitete Fassungen, Bild nach dem Rezept, Internetfotos
@@ -314,7 +317,7 @@ export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
     ...(from.length ? [] : [paint(job, recipe, null, nr + 1)]),
   ]);
   const good = (await check(made.flat(), recipe)).filter((c) => c.clean && c.match >= 5);
-  if (!good.length && (job.trouble || paused())) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
+  if (!good.length && (job.trouble || usedUntil())) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
   return Promise.all(good.sort(byWorth(worth)).slice(0, 8).map(finish));
 }
 
@@ -329,6 +332,6 @@ export async function coverFromPhoto(blob, recipe, attempt = 1) {
   let tried = await check(await Promise.all(made), recipe);
   if (!bestOf(tried)) tried = [...tried, ...await check([await paint(job, recipe, v, attempt + 1)], recipe)];
   const best = bestOf(tried) || tried.filter((c) => c.clean && !c.cut).sort(byWorth(worth))[0];
-  if (!best && (job.trouble || paused())) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
+  if (!best && (job.trouble || usedUntil())) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
   return best ? finish(best) : null;
 }

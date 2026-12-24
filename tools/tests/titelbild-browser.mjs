@@ -23,7 +23,7 @@ try {
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
   const mitHand = { ...teller, things: [{ label: 'text', box_2d: [500, 200, 560, 800] }, { label: 'face', box_2d: [0, 200, 300, 800] }] };
   const gut = { people: false, writing: false, cut: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
-  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = false; let gemaltes = 'gemalt';
+  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = 0; let gemaltes = 'gemalt';
   let rufe = [];
   const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s) }; };
   const ctx = p.context();
@@ -41,7 +41,7 @@ try {
   });
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
-    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: 502, headers: cors, json: { ok: false, used: false } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
     return route.fulfill({ headers: cors, json: { ok: true, desc: 'Zutaten: 200 g Käse, 4 Tortillas. Zubereitung: Tortillas braten.', videoId: '1', canonicalUrl: 'https://www.tiktok.com/@koch/video/1234567890123456789', frames: [['https://p16.tiktokcdn.com/fehlt.jpg', 'https://p16.tiktokcdn.com/person.jpg'], ['https://p16.tiktokcdn.com/anfang.jpg']] } });
   });
@@ -103,13 +103,13 @@ try {
     ok('ohne KI: ehrlicher Hinweis und gemerkte Aufgabe', !r.imageId && r.todo?.n === 1, JSON.stringify(r));
     await foto(p, 'rezept-spaeter');
     kiAus = false;
-    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.at -= 3600000; await DB.putRecipe(x); }, r.id);
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.next = 0; await DB.putRecipe(x); }, r.id);
     await p.reload(); await bildDa();
     r = await rezept();
     ok('nach dem Neustart holt Culina das Bild nach', !!r.imageId && !r.todo, JSON.stringify(r));
 
     // Bild-KI kurz gestört: nicht zum Internetfoto greifen, sondern später noch einmal
-    sehen = [mitHand]; malenAus = true;
+    sehen = [mitHand]; malenAus = 502;
     await importiere();
     await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
     r = await rezept();
@@ -117,10 +117,22 @@ try {
     await p.click('[data-act="other-cover"]');
     const meldung = await auswahlOffen();
     ok('Bild-KI gestört: Auswahl sagt es', meldung.includes('nicht erreichbar'), meldung);
-    malenAus = false;
-    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.at -= 3600000; await DB.putRecipe(x); }, r.id);
+    malenAus = 0;
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.next = 0; await DB.putRecipe(x); }, r.id);
     await p.reload(); await bildDa();
     ok('danach entsteht das Bild von allein', (await rezept()).ai === 'clean');
+
+    // Kostenlose KI-Bilder des Tages aufgebraucht: Hinweis mit Uhrzeit, danach von allein weiter
+    malenAus = 429;
+    await importiere();
+    await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('für heute sind aufgebraucht'), null, { timeout: 30000 });
+    r = await rezept();
+    ok('Kontingent leer: nächster Versuch erst nach dem Zurücksetzen', r.todo?.used && r.todo.next === new Date().setUTCHours(24, 0, 0, 0), JSON.stringify(r));
+    rufe = [];
+    await p.click('[data-act="other-cover"]');
+    await auswahlOffen();
+    ok('Kontingent leer: Auswahl nennt die Uhrzeit und fragt die Bild-KI nicht noch einmal', /ab \d\d:\d\d Uhr/.test(await p.textContent('.sheet .hint')) && !rufe.some((x) => /putzen|neu/.test(x)), rufe.join(','));
+    malenAus = 0;
   }
 
   if (teil !== 'import') {
