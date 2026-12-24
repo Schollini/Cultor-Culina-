@@ -63,6 +63,7 @@ const OTHER_UNIT = new RegExp(`^ ?(?:/|=|(?=\\()) ?\\(?(?:${ABOUT} ?)?(${NUM}) ?
 // „2x 250 g Hähnchenbrust“, „1 x 400 g Dose Tomaten“: Anzahl mal Größe, die Größe wird zum Zusatz
 const PACKED = new RegExp(`^ ?(${ABOUT} ?)?(${NUM} ?-?(?:g|gr|kg|ml|cl|l|oz|lbs?|г|гр|мл|кг)(?: ?[/(] ?${NUM} ?(?:${UNIT})\\)?)?)[ -](?=\\p{L})`, 'iu');
 const EACH = new RegExp(`^ ?(?:à|á|je|zu je) ?(?:ca\\.? ?)?${NUM} ?(?:${UNIT})(?!\\p{L})`, 'iu');
+const YEAR = /^(?:19|20)\d\d$/;
 const SECOND = new RegExp(`^${TO}(${NUM}) ?(?:${UNIT})(?=$|[^\\p{L}])`, 'iu');
 const HEAD_WORD = new RegExp(`^(?:(?:eine?[nmrs]?|an?) )?(?:(${SIZE}) )?(${ALONE}) (?:of )?(?=\\p{L})(.+)$`, 'iu');
 // „творог (250 г)“, „Mehl (ca. 500 g, gesiebt)“
@@ -79,7 +80,7 @@ const plain = (word) => {
   const w = word.toLowerCase().replace(/^((?:.* )?(?:gehäuft|gestrichen|klein|groß|gross|gut|voll|dick|dünn|knapp|ordentlich|zügig|reif|ganz|mittler|mittelgroß|großzügig))e[nmrs]?$/u, '$1');
   return { gut: 'reichlich', ordentlich: 'reichlich', good: 'generous', mittler: 'mittelgroß', mittel: 'mittelgroß' }[w] || w;
 };
-const NO_FOOD = /^[ .]{0,2}(?:bild(?:er)?(?!\p{L})|fotos?(?!\p{L})|photos?(?!\p{L})|videos?(?!\p{L})|likes?(?!\p{L})|views?(?!\p{L})|follower|applaus|stern(?:e|en)?(?!\p{L})|stars?(?!\p{L})|min|std|stund|sek|h(?!\p{L})|hours?|hrs?|days?|tage?n?(?!\p{L})|woche|grad(?!\p{L})|°|k?cal|kj|uhr|%|mal(?!\p{L})|personen|portion|persons?|people|serving|zutaten|ingredients|rezepte?(?!\p{L})|recipes?|kommentar|comments?(?!\p{L})|мин|час|ч\.? ?(?=\d)|град|порци|ккал|персон|комментар|(?:dk|dakika|saat|derece|or[ae]|heures?|horas?|gradi|godz)(?!\p{L})|kişi|person[ea]|racion|osób|porcj|januar|februar|märz|april|juni|juli|august|september|oktober|november|dezember|январ|феврал|марта|апрел|мая(?!\p{L})|июн|июл|сентябр|октябр|ноябр|декабр|€|\$|£|eur(?!\p{L})|euro(?!\p{L})|руб|\p{L}{3,}\.? (?:de )?(?:19|20)\d\d(?!\d| ?(?:g|gr|ml|г|мл)(?!\p{L})))/iu;
+const NO_FOOD = /^[ .]{0,2}(?:bild(?:er)?(?!\p{L})|fotos?(?!\p{L})|photos?(?!\p{L})|videos?(?!\p{L})|likes?(?!\p{L})|views?(?!\p{L})|follower|applaus|stern(?:e|en)?(?!\p{L})|stars?(?!\p{L})|min|std|stund|sek|h(?!\p{L})|hours?|hrs?|days?|tage?n?(?!\p{L})|woche|grad(?!\p{L})|°|k?cal|kj|uhr|%|mal(?!\p{L})|monate?n?(?!\p{L})|jahre?n?(?!\p{L})|zahlen|produkte|artikel|ausgaben|personen|portion|persons?|people|serving|zutaten|ingredients|rezepte?(?!\p{L})|recipes?|kommentar|comments?(?!\p{L})|мин|час|ч\.? ?(?=\d)|град|порци|ккал|персон|комментар|шаг|(?:dk|dakika|saat|derece|or[ae]|heures?|horas?|gradi|godz)(?!\p{L})|kişi|person[ea]|racion|osób|porcj|januar|februar|märz|april|juni|juli|august|september|oktober|november|dezember|январ|феврал|марта|апрел|мая(?!\p{L})|июн|июл|сентябр|октябр|ноябр|декабр|€|\$|£|eur(?!\p{L})|euro(?!\p{L})|руб|\p{L}{3,}\.? (?:de )?(?:19|20)\d\d(?!\d| ?(?:g|gr|ml|г|мл)(?!\p{L})))/iu;
 // „Salz nach Geschmack“, „Соль — по вкусу“, „Sale q.b.“
 const TASTE = /^(.*?\p{L}.*?)[\s,—–:-]+\(?(nach (?:geschmack|belieben|bedarf|wunsch|gusto)|to taste|as needed|по вкусу|по желанию|за смаком|за бажанням|на кончике ножа|q\. ?b\.?|quanto basta|a piacere|al gusto|à volonté|do smaku)\)?(?: ?\((.*)\))?$/iu;
 const LOOSE = /^(etwas(?: mehr)?|ein wenig|(?:ein )?bisschen(?: mehr)?|ein paar|evtl\.?|eventuell|optional|nach bedarf|some|a little|a few|немного|чуть-чуть|трохи|по желанию)(?: ?[:–-])?\s+(?=\p{L})/iu;
@@ -92,6 +93,7 @@ export function unitOf(word) {
   const hit = UNIT_TESTS.find(([, re]) => re.test(w));
   if (!hit) return { id: '', unit: String(word ?? '').trim() };
   if (hit[2]) return { id: hit[0], unit: hit[2] };
+  if (/^ст$/i.test(w)) return { id: hit[0], unit: 'стак.' };
   return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stk|st|шт|зубч|стак|ст|щепот|десерт\.л)$/i.test(w) ? `${w}.` : w };
 }
 
@@ -114,9 +116,13 @@ export const unitName = (id, lang) => unitLabel(id, lang) || (NAMES[lang] || NAM
 export const tidy = (s) => String(s ?? '').replace(/[\u00ad\u200b-\u200f\u2060\ufeff\ufe0f\u2800]/g, '').replace(/[\s\u00a0]+/g, ' ').trim();
 export const bare = (s) => tidy(s).replace(new RegExp(`^(?:(?!${FR})[^\\p{L}\\p{N}(„“"'~≈#])+`, 'u'), '').trim();
 
+// „Trockenhefe oder 8 g frische Hefe“
+const OR_ELSE = new RegExp(`^([^()]*\\p{L}{2}[^()]*?) ((?:oder|bzw\\.?|or|или|або) (?:${ABOUT} ?)?${NUM}(?![\\d.,]).*)$`, 'iu');
 // „Zwiebel, fein gehackt“ → Name und Zusatz. „gehackte, glatte Petersilie“ und „Salz, Pfeffer, Zimt“ bleiben ganz.
 function splitNote(text) {
   const s = text.trim().replace(/^(?:(?:[Oo]f(?: an?| the)?|[Vv]on|di|de|du|des|del|della|dello)\s+|d['’](?=\p{L}))/u, '').replace(/[\s,;]+$/, '');
+  const other = s.match(OR_ELSE);
+  if (other) return [other[1].replace(/[\s,;]+$/, ''), other[2]];
   let at = -1;
   for (let i = 1, open = 0; i < s.length && at < 0; i += 1) {
     if (s[i] === '(') open += 1;
@@ -147,7 +153,7 @@ const SMOOTH = [
 ];
 const smooth = (line) => SMOOTH.reduce((s, [re, to]) => s.replace(re, to), bare(line));
 // Der Zusatz steht oft schon in Klammern: „Eier, (Größe M)“
-const unwrap = (s) => s.replace(/^\(([^()]*)\)$/, '$1').trim();
+const unwrap = (s) => s.replace(/^\(((?:[^()]|\([^()]*\))*)\)$/, '$1').trim();
 
 // Eine Zutatenzeile: „2–3 EL Öl, kalt“, „500g Mehl“, „Mehl 500 g“, „Соль — ½ ч. л.“. Ohne erkennbare Menge ist amount 0.
 export function parseIngredient(line) {
@@ -167,7 +173,7 @@ export function parseIngredient(line) {
     if (item.amount) return { ...item, about: item.about || near, note: [near ? '' : m[1].toLowerCase().replace(/^по$/, 'каждого'), item.note].filter(Boolean).join(', ') };
   }
   m = s.match(LEAD);
-  if (m && !NO_FOOD.test(m[4]) && !(/^(?:19|20)\d\d$/.test(m[2]) && !UNIT_AT.test(m[4]))) { // „2012 …“ ist ein Jahr
+  if (m && !NO_FOOD.test(m[4]) && !(YEAR.test(m[3] || m[2]) && !UNIT_AT.test(m[4]))) { // „2012 …“ ist ein Jahr
     const [, about, a, b, tail] = m;
     let rest = tail;
     let max = b ? toNumber(b) : 0;
@@ -213,7 +219,7 @@ export function parseIngredient(line) {
   m = s.match(TAIL_WORD);
   if (m) return out(1, 0, false, unitOf(m[2].replace(/^small /i, '')), m[1]);
   m = s.length < 140 && s.match(TAIL);
-  if (m && (m[5] || /[—–:=-] ?\S*$/.test(s)) && !/\([^)]*$/.test(m[1])) {
+  if (m && (m[5] || (/[—–:=-] ?\S*$/.test(s) && !YEAR.test(m[4] || m[3]))) && !/\([^)]*$/.test(m[1])) {
     const u = m[5] ? unitOf(m[5]) : { id: '', unit: '' };
     const twice = m[7] && MEASURED.test(u.id) && new RegExp(`^(?:${ABOUT} ?)?${NUM} ?(?:${UNIT})$`, 'iu').test(m[7]); // „Mehl 250 g (2 cups)“
     const loose = m[1].match(LOOSE);
@@ -222,7 +228,7 @@ export function parseIngredient(line) {
   m = s.length < 90 && s.match(TAIL_INSIDE);
   if (m) return out(toNumber(m[3]), m[4] ? toNumber(m[4]) : 0, m[2], unitOf(m[5]), m[1], (m[6] || '').trim());
   m = s.length < 90 && s.match(TASTE);
-  if (m) return { ...out(0, 0, false, { id: '', unit: '' }, '', [m[2], m[3]].filter(Boolean).join(', ')), name: tidy(m[1]) }; // „Salz, Pfeffer nach Geschmack“ bleibt zusammen
+  if (m) return { ...out(0, 0, false, { id: '', unit: '' }, '', [m[2], m[3]].filter(Boolean).join(', ')), name: tidy(m[1].replace(/\s+\d+$/, '')) }; // „Salz, Pfeffer nach Geschmack“ bleibt zusammen, „Pfeffer 1 nach Geschmack“ verliert die Zahl
   m = s.match(FOR_WHAT);
   const meant = m && parseIngredient(m[2]);
   if (meant?.amount) return { ...meant, note: [m[1].charAt(0).toLowerCase() + m[1].slice(1), meant.note].filter(Boolean).join(', ') };
@@ -235,7 +241,7 @@ export function parseIngredient(line) {
 const AMOUNT_HERE = new RegExp(`^(?:${ABOUT} ?)?${NUM}(?:${TO}${NUM})?(?: ?[x×](?= ))? ?`, 'iu');
 const UNIT_HERE = new RegExp(`^(?:(?:${SIZE}) ?)?(?:${UNIT})${PLURAL}(?=$|[^\\p{L}\\p{N}])`, 'iu');
 // „Typ 630“, „für 9 Brötchen“ und „à 90 g“ sind keine neuen Zutaten
-const NO_START = /(?:^|[\s(])(?:type?|t|nr\.?|no\.?|für|for|на|à|á|je|ergibt|makes|schritt|step|tag|day)\s$|[/=] ?$/iu;
+const NO_START = /(?:^|[\s(])(?:type?|t|nr\.?|no\.?|für|for|на|à|á|je|ergibt|makes|schritt|step|tag|day|oder|or|или|або|bzw\.?|alternativ|entspricht)\s$|[/=] ?$/iu;
 const LENGTH = /^(?:cm|mm|zentimeter|millimeter|inch(?:es)?|″|")(?!\p{L})/iu; // „in 2 cm große Würfel“
 export function splitAmounts(text) {
   const at = [];
