@@ -63,6 +63,15 @@ test('Erkennt, wenn man nur einen Ausschnitt vom Teller sieht (zu nah), ein Kuch
   assert.equal(kuchen.open, true);
 });
 
+test('Foto einer Rezeptseite: weniger heranzoomen, Gläser in der Dekoration stören nicht', () => {
+  const bild = { w: 1440, h: 960 };
+  const teile = { food: [374, 244, 848, 606], dish: [374, 155, 878, 718], things: [{ label: 'packaging', box: [100, 650, 500, 760] }] };
+  const video = planCrop(bild, teile, { clean: true });
+  const seite = planCrop(bild, teile, { clean: true, site: true });
+  assert.ok(seite.side > video.side && seite.side >= 850, `${video.side} ${seite.side}`);
+  assert.ok(drin(teile.dish, seite.box) && !beruehrt(video.box, teile.things[0].box), `${video.box} ${seite.box}`);
+});
+
 test('Für die Bild-KI zählt das ganze Gericht, Störendes darf im Ausschnitt liegen', () => {
   const food = [420, 100, 800, 900];
   const p = planCrop(HANDY, { food, dish: food, things: [{ label: 'text', box: [560, 0, 660, 1000] }, { label: 'face', box: [0, 200, 250, 800] }] });
@@ -155,6 +164,23 @@ test('Rezeptseite: dasselbe Foto in mehreren Größen zählt einmal, die größt
   assert.equal(fotos.length, 2);
   assert.deepEqual(geladen, ['https://r.example/a.jpg', 'https://r.example/b.jpg?w=5']);
   assert.deepEqual(fotos[0].credit, { source: 'r.example', url: 'https://www.r.example/suppe' });
+});
+
+test('Chefkoch nennt nur ein kleines Querformat: Culina holt die größeren Fassungen, sonst das genannte', async (t) => {
+  const geladen = [];
+  let gross = true;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = decodeURIComponent(String(url)).replace(/.*url=/, '');
+    geladen.push(u.match(/crop-\w+/)[0]);
+    return !gross && !u.includes('960x540') ? new Response('', { status: 400 }) : new Response(new Blob([new Uint8Array(900)], { type: 'image/jpeg' }), { headers: { 'content-type': 'image/jpeg' } });
+  });
+  const seite = 'https://www.chefkoch.de/rezepte/1/Lasagne.html';
+  const bild = 'https://img.chefkoch-cdn.de/rezepte/1/bilder/2/crop-960x540/lasagne.jpg';
+  assert.equal((await sitePhotos([bild], seite)).length, 2);
+  assert.deepEqual(geladen, ['crop-960x960', 'crop-960x720']);
+  gross = false; geladen.length = 0;
+  assert.ok((await sitePhotos([bild], seite)).length >= 1);
+  assert.ok(geladen.includes('crop-960x540'));
 });
 
 test('Schlechtes Netz: ein fehlendes Bild stört nicht, kommt gar keins an, ist das ein Fehler statt „hat keine Bilder“', async (t) => {

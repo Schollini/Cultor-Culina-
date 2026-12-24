@@ -17,7 +17,7 @@ try {
     x.fillStyle = '#caa'; x.fillRect(0, 0, b, k); x.fillStyle = '#fff'; x.beginPath(); x.arc(b / 2, k * 0.55, b * 0.4, 0, 7); x.fill(); x.fillStyle = f; x.beginPath(); x.arc(b / 2, k * 0.55, b * 0.3, 0, 7); x.fill();
     return c.toDataURL('image/jpeg', 0.9).split(',')[1];
   }, [w, h, farbe]).then((s) => Buffer.from(s, 'base64'));
-  const bilder = { person: await malen(1080, 1920, '#c40'), anfang: await malen(540, 960, '#0a4'), gemalt: await malen(1024, 1024, '#06c'), gemalt2: await malen(1024, 1024, '#608') };
+  const bilder = { person: await malen(1080, 1920, '#c40'), anfang: await malen(540, 960, '#0a4'), gemalt: await malen(1024, 1024, '#06c'), gemalt2: await malen(1024, 1024, '#608'), klein: await malen(600, 450, '#c40'), gross: await malen(1600, 1200, '#c40') };
 
   // Was die nachgestellten Dienste antworten; jeder Abschnitt stellt das um
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
@@ -42,20 +42,22 @@ try {
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
     if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/page') return route.fulfill({ headers: cors, json: { ok: true, url: 'https://www.kochseite.example/suppe', title: 'Suppe', images: [], recipe: { name: 'Suppe', ingredients: ['200 g Käse', '4 Tortillas'], steps: ['Tortillas braten.'], images: ['https://kochseite.example/foto.jpg?fassung=klein', 'https://kochseite.example/foto.jpg?fassung=gross'] } } });
     if (u.pathname === '/img' && bilderWeg) return route.abort('internetdisconnected');
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
     return route.fulfill({ headers: cors, json: { ok: true, desc: 'Zutaten: 200 g Käse, 4 Tortillas. Zubereitung: Tortillas braten.', videoId: '1', canonicalUrl: 'https://www.tiktok.com/@koch/video/1234567890123456789', frames: [['https://p16.tiktokcdn.com/fehlt.jpg', 'https://p16.tiktokcdn.com/person.jpg'], ['https://p16.tiktokcdn.com/anfang.jpg']] } });
   });
+  await ctx.route((u) => u.hostname === 'kochseite.example', (route) => route.fulfill({ headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[new URL(route.request().url()).searchParams.get('fassung')] }));
   await p.evaluate(async () => { const AI = await import('/js/ai.js'); AI.setKey('AIzaTESTTESTTESTTESTTESTTESTTESTTEST123'); });
   const rezept = () => p.evaluate(async () => { const DB = await import('/js/db.js'); const r = (await DB.allRecipes()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]; const b = r.imageId && await DB.getPhoto(r.imageId); const px = b && await createImageBitmap(b); return { id: r.id, imageId: r.imageId, ai: r.imageAi, todo: r.coverTodo, credit: r.imageCredit, aspect: r.imageAspect, w: px?.width, h: px?.height }; });
-  const importiere = async () => {
+  const importiere = async (link = 'https://vm.tiktok.com/Demo/') => {
     rufe = [];
     await p.evaluate(() => { location.hash = '#/'; });
     await p.waitForTimeout(300);
     // Beim ersten Rezept steht der Knopf auf der leeren Startseite, danach hinter dem Plus
     if (await p.locator('[data-act="add-link"]').count()) await p.click('[data-act="add-link"]');
     else { await p.click('[data-act="add"]'); await p.click('[data-pick="link"]'); }
-    await p.fill('input[name="u"]', 'https://vm.tiktok.com/Demo/');
+    await p.fill('input[name="u"]', link);
     await p.click('.sheet-actions [type="submit"]');
     await p.waitForSelector('.r-title');
   };
@@ -143,6 +145,22 @@ try {
     await importiere(); await bildDa();
     r = await rezept();
     ok('sehr gutes Internetfoto kommt mit Quelle', !r.ai && r.credit?.source === 'Wikimedia Commons', JSON.stringify(r));
+
+    // Rezeptseite: Das Foto der Seite wird das Titelbild, in seiner größten Fassung und ohne Bild-KI
+    const seite = 'https://www.kochseite.example/suppe';
+    sehen = [teller]; pruefen = () => ({ ...gut, cropped: true });
+    await importiere(seite); await bildDa();
+    r = await rezept();
+    ok('Rezeptseite: Foto der Seite in der größten Fassung', !r.ai && r.credit?.source === 'kochseite.example' && Math.min(r.w, r.h) >= 900 && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    // Die KI hält beim Ansehen Stoff für Haut: Die Endkontrolle sieht die Stelle vergrößert und entscheidet
+    let stellen = 0;
+    sehen = [{ ...teller, things: [{ label: 'skin', box_2d: [520, 420, 640, 560] }] }]; pruefen = (i, n) => { stellen = n - 1; return gut; };
+    await importiere(seite); await bildDa();
+    r = await rezept();
+    ok('Rezeptseite: falscher Verdacht kostet das Foto nicht', !r.ai && stellen === 1 && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    pruefen = (i) => (i === 1 ? { ...gut, people: true } : gut);
+    await importiere(seite); await bildDa();
+    ok('Rezeptseite: ist wirklich eine Hand im Bild, entfernt sie die Bild-KI', (await rezept()).ai === 'clean' && rufe.includes('putzen1+Bild'), rufe.join(','));
 
     // 5. KI nicht erreichbar: Hinweis, Aufgabe bleibt gemerkt und wird beim nächsten Öffnen nachgeholt
     kiAus = true; sehen = [teller]; pruefen = () => gut;
