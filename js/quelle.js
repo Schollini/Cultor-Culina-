@@ -485,7 +485,7 @@ export function checkRecipe(data, src, { sameLang = true, lang = 'de', open = fa
   const { lines } = src;
   const list = (x) => (Array.isArray(x) ? x : []);
   const num = (v) => (Number(v) > 0 ? Number(v) : 0);
-  const str = (v) => String(v ?? '').trim();
+  const str = (v) => String(v ?? '').trim().replace(/^\d{1,3}\| ?/, ''); // manchmal schreibt die KI die Zeilennummer mit ab
 
   // Zutaten: Zeile zuordnen, Mengen abgleichen, Erfundenes und Doppeltes weglassen
   let ingredients = list(data?.ingredients).map((i) => ({ line: num(i?.line), amount: num(i?.amount), amountMax: num(i?.amountMax), about: !!i?.about, unit: str(i?.unit), name: str(i?.name), note: str(i?.note), group: str(i?.group) }))

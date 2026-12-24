@@ -929,7 +929,7 @@ async function runImportPackage(token, pkg) {
   } catch (ex) {
     if (!alive(token)) return;
     j.status = 'error';
-    j.error = ex.message || 'Unbekannter Fehler';
+    j.error = ex.message || t('err_unknown');
     jobFailed(j);
   }
 }
@@ -990,6 +990,12 @@ async function runJob(token) {
         // Erst Titel & Beschreibung lesen (schnell); das Video schaut die KI nur an, wenn dort kein Rezept steht
         meta = await AI.fetchYouTubeMeta(yt);
         if (!alive(token)) return;
+        if (meta?.gone) {
+          j.status = 'none';
+          j.error = t('yt_gone');
+          jobFailed(j);
+          return;
+        }
         loadEarly(Cover.youTubePhotos(yt));
         const ytMin = meta?.lengthSeconds ? Math.max(1, Math.round(meta.lengthSeconds / 60)) : 0;
         res = await AI.recipeFromLink(j.link, {
@@ -1012,7 +1018,7 @@ async function runJob(token) {
     const rec = res.recipe;
     if (!rec.isRecipe) {
       j.status = 'none';
-      j.error = rec.problem || 'Darin konnte die KI kein Rezept finden.';
+      j.error = rec.problem || t('ai_no_recipe');
       jobFailed(j);
       return;
     }
@@ -1050,7 +1056,7 @@ async function runJob(token) {
   } catch (ex) {
     if (!alive(token)) return;
     j.status = 'error';
-    j.error = ex.message || 'Unbekannter Fehler';
+    j.error = ex.message || t('err_unknown');
     jobFailed(j);
   }
 }
@@ -1150,6 +1156,8 @@ async function sourcePhotos(r, { must = false } = {}) {
 const coverTag = (c, r) => t(c.credit?.symbol ? 'cover_tag_web' : c.ai === 'new' ? 'cover_tag_new' : c.ai ? 'cover_tag_clean' : c.credit || !(AI.youTubeId(r.source?.url) || AI.isTikTokUrl(r.source?.url) || r.source?.kind === 'video') ? 'cover_tag_photo' : 'cover_tag_video');
 // Rezepte, für die gerade Vorschläge entstehen (der Knopf zeigt das auch nach einem Seitenwechsel)
 const coverBusy = new Set();
+// Rezepte, die die KI gerade fertigstellt, weil sie beim Einlesen nicht erreichbar war
+const finishing = new Set();
 const coverButton = (r, style, label) => (coverBusy.has(r.id)
   ? `<button class="btn ${style} block" type="button" disabled><span class="spinner sm" aria-hidden="true"></span>${esc(t('cover_busy'))}</button>`
   : `<button class="btn ${style} block" type="button" data-act="other-cover">${icon.sparkle}${esc(t(label))}</button>`);
@@ -1404,6 +1412,7 @@ function viewRecipe(id) {
       <div class="btn-col">${coverButton(r, 'confirm', 'btn_make_cover')}</div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
+      ${r.noAi ? `<div class="btn-col"><button class="btn confirm block" type="button" data-act="finish-ai" ${finishing.has(r.id) ? 'disabled' : ''}>${icon.sparkle}${esc(t(finishing.has(r.id) ? 'finish_busy' : 'btn_finish_ai'))}</button></div>` : ''}
 
       ${groups.length || steps.length ? `
       <details class="sec recipe-details" data-recipe-id="${esc(id)}"${detailsOpen ? ' open' : ''}>
@@ -3328,7 +3337,7 @@ document.addEventListener('submit', async (e) => {
     }
     const editedContent = ['ingredients', 'steps'].some(name => el[name].value.trim() !== el[name].defaultValue.trim());
     if (!keepColumns) { delete r.servingOptions; delete r.servingsGuess; }
-    if (editedContent) r.problem = ''; // Der Hinweis galt der eingelesenen Fassung
+    if (editedContent) { r.problem = ''; delete r.noAi; } // Der Hinweis galt der eingelesenen Fassung
     const lines = (name) => el[name].value.split('\n').map((l) => l.trim()).filter(Boolean);
     for (const [name, value] of [['yield', el.yield.value.trim()], ['tips', lines('tips')]]) if (value.length) r[name] = value; else delete r[name];
     Object.assign(r, {
@@ -3649,6 +3658,26 @@ document.addEventListener('click', async (e) => {
         toast(t('translate_done'));
       } catch (ex) { toast(ex.message || t('translate_err'), null, 6000); }
       render();
+      break;
+    }
+    case 'finish-ai': { // Beim Einlesen war die KI nicht erreichbar
+      if (!r || finishing.has(r.id)) break;
+      if (!AI.hasKey()) { openKeySheet(); break; }
+      finishing.add(r.id);
+      render();
+      try {
+        const { recipe } = await AI.finishRecipe(r);
+        const now = byId(r.id);
+        if (now) {
+          for (const k of ['noAi', 'i18n']) delete now[k];
+          Object.assign(now, recipe);
+          now.categories = Catalog.settleCategories(now);
+          await DB.putRecipe(now);
+          toast(t('finish_done'));
+        }
+      } catch (ex) { toast(ex.message, null, 6000); }
+      finishing.delete(r.id);
+      if (route().page === 'r' && route().arg === r.id) render();
       break;
     }
     case 'share-recipe': if (r) openShareRecipeSheet(r); break;

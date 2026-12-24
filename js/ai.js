@@ -1,6 +1,6 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
-import { getLang, t as tr_ } from './i18n.js';
+import { getLang, locale, t as tr_ } from './i18n.js';
 import { checkRecipe, fillIn, isWhole, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
@@ -14,6 +14,8 @@ export const MODELS = [
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (neuer, öfter überlastet)' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (schneller, einfacher)' },
 ];
+// Springen ein, wenn keins der drei antwortet: Jedes hat ein eigenes kostenloses Tageskontingent
+const SPARE_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
 export const modelName = (id) => (MODELS.find((m) => m.id === id)?.label || id).replace(/\s*\(.*\)$/, '');
 
 const store = {
@@ -44,15 +46,15 @@ function blobToBase64(blob) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(',')[1]);
-    r.onerror = () => reject(new AiError('Das Foto konnte nicht gelesen werden.'));
+    r.onerror = () => reject(new AiError(tr_('ai_photo_unreadable')));
     r.readAsDataURL(blob);
   });
 }
 
 async function call(body, signal, model = getModel(), key = getKey()) {
   const cleaned = cleanKey(key);
-  if (!cleaned) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du trägst ihn unter Einstellungen ein.');
-  if (!/^[\x21-\x7E]+$/.test(cleaned)) throw new AiError('Der Gemini-Schlüssel enthält ungültige Zeichen. Bitte kopiere ihn erneut aus Google AI Studio.');
+  if (!cleaned) throw new AiError(tr_('ai_no_key'));
+  if (!/^[\x21-\x7E]+$/.test(cleaned)) throw new AiError(tr_('ai_key_chars'));
   let res;
   try {
     res = await fetch(`${ENDPOINT}${encodeURIComponent(model)}:generateContent`, {
@@ -62,16 +64,17 @@ async function call(body, signal, model = getModel(), key = getKey()) {
       signal,
     });
   } catch (ex) {
-    if (ex.name === 'AbortError') throw new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.');
-    throw new AiError('Keine Verbindung zur KI. Prüf deine Internetverbindung.');
+    throw new AiError(tr_(ex.name === 'AbortError' ? 'ai_slow' : 'ai_offline'));
   }
   let data = null;
   try { data = await res.json(); } catch { /* leere Antwort */ }
   if (!res.ok) {
     const msg = data?.error?.message || '';
+    if (res.status === 429 && /PerDay/i.test(JSON.stringify(data?.error?.details || ''))) emptyUntil.set(model, nextQuota());
     const err = new AiError(explainError(res.status, msg, model));
     err.status = res.status;
     err.raw = msg;
+    err.badKey = res.status === 401 || /api.?key/i.test(msg) || (res.status === 403 && !/location/i.test(msg));
     // Google nennt bei „Kontingent aufgebraucht“ oft, wie lange man warten soll (z. B. "34s")
     const delay = (data?.error?.details || []).map((d) => d?.retryDelay).find(Boolean);
     const sec = parseFloat(String(delay || ''));
@@ -81,16 +84,27 @@ async function call(body, signal, model = getModel(), key = getKey()) {
   return data;
 }
 
+// Modelle, deren kostenloses Tageskontingent leer ist: Bis es neu beginnt, kommen sie zuletzt dran, statt jedes Mal erst zu scheitern
+const emptyUntil = new Map();
+const isEmpty = (model) => emptyUntil.get(model) > Date.now();
+// Google füllt die Tageskontingente um Mitternacht kalifornischer Zeit auf (in Deutschland meist 9 Uhr)
+function nextQuota() {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date());
+  const [hour, minute] = ['hour', 'minute'].map((type) => Number(parts.find((p) => p.type === type)?.value || 0));
+  return Date.now() + (1440 - (hour % 24) * 60 - minute) * 60000;
+}
+
 function explainError(status, msg, model) {
   const m = msg.toLowerCase();
-  if (m.includes('api key not valid') || m.includes('api_key_invalid') || status === 401) return 'Der Gemini-Schlüssel ist ungültig. Prüf ihn in den Einstellungen.';
-  if (status === 429 && /\blimit:\s*0\b/i.test(msg)) return 'Dieses Modell oder Werkzeug ist im kostenlosen Gemini-Tarif gerade nicht freigeschaltet. Wähl in den Einstellungen ein anderes Modell (z. B. Gemini 3.5 Flash-Lite).';
-  if (status === 429) return 'Das kostenlose Kontingent ist gerade kurz pausiert oder aufgebraucht. Versuch es in einer Minute nochmal oder wähl in den Einstellungen ein anderes Modell.';
-  if (status === 404) return `Das Modell „${model}“ ist nicht verfügbar. Wähl in den Einstellungen ein anderes Modell.`;
-  if (status === 403 && m.includes('location')) return 'Die KI ist von deinem Standort aus gerade nicht erreichbar.';
-  if (status === 403) return 'Der Gemini-Schlüssel hat keine Berechtigung. Erstell unter aistudio.google.com einen neuen Schlüssel.';
-  if (status >= 500) return 'Bei Google gibt es gerade eine Störung. Versuch es gleich noch einmal.';
-  return `Die KI-Anfrage ist fehlgeschlagen (${status}). ${msg.slice(0, 200)}`.trim();
+  if (status === 401 || (status === 400 && /api.?key/.test(m))) return tr_('ai_key_invalid');
+  if (status === 429 && /\blimit:\s*0\b/i.test(msg)) return tr_('ai_not_free');
+  if (status === 429 && isEmpty(model)) return tr_('ai_used_up', { time: new Date(emptyUntil.get(model)).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) });
+  if (status === 429) return tr_('ai_paused');
+  if (status === 404) return tr_('ai_no_model', { model });
+  if (status === 403 && m.includes('location')) return tr_('ai_location');
+  if (status === 403) return tr_('ai_key_rights');
+  if (status >= 500) return tr_('ai_down');
+  return `${tr_('ai_failed', { status })} ${msg.slice(0, 200)}`.trim();
 }
 
 function textOf(data) {
@@ -98,7 +112,7 @@ function textOf(data) {
   const text = (cand?.content?.parts || []).map((p) => (p.thought ? '' : p.text || '')).join('');
   if (!text) {
     const reason = cand?.finishReason || data?.promptFeedback?.blockReason;
-    const err = new AiError(reason === 'SAFETY' ? 'Die KI hat dieses Foto abgelehnt. Versuch ein anderes Foto.' : 'Die KI hat keine Antwort geliefert. Versuch es noch einmal.');
+    const err = new AiError(tr_(reason === 'SAFETY' ? 'ai_refused' : 'ai_empty'));
     // Leer oder verweigert (RECITATION bei bekannten Rezepten): Ein anderes Modell antwortet oft trotzdem
     err.askNext = reason !== 'SAFETY';
     throw err;
@@ -116,7 +130,7 @@ function parseJson(text) {
     if (start >= 0 && end > start) {
       try { return JSON.parse(clean.slice(start, end + 1)); } catch { /* unten */ }
     }
-    const err = new AiError('Die Antwort der KI war unvollständig. Versuch es noch einmal.');
+    const err = new AiError(tr_('ai_cut'));
     err.askNext = true;
     throw err;
   }
@@ -124,7 +138,7 @@ function parseJson(text) {
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => { clearTimeout(t); reject(new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.')); }, { once: true });
+  signal?.addEventListener('abort', () => { clearTimeout(t); reject(new AiError(tr_('ai_slow'))); }, { once: true });
 });
 
 const retryable = (ex) => ex instanceof AiError && (ex.askNext || ex.status >= 500 || ex.status === 429 || ex.status === 404);
@@ -135,7 +149,6 @@ export const LIMIT_VIDEO = 90000; // YouTube und eigene Videos
 export const LIMIT_PHOTO = 90000; // mehrere Kochbuchseiten auf einmal
 const HEDGE_PHOTO_MS = 20000; // viele Fotos: Ersatzmodell später, sonst zählt jedes Einlesen doppelt
 const HEDGE_MS = 8000; // so lange wartet die App, bevor sie zusätzlich ein zweites Modell fragt
-const TOO_SLOW = 'Die KI hat zu lange gebraucht. Versuch es noch einmal.';
 
 // Abbruch-Signal mit Zeitlimit, das auch mit einem übergeordneten Limit abbricht
 export function timeLimit(ms, parent = null) {
@@ -152,12 +165,10 @@ export function timeLimit(ms, parent = null) {
 
 // Erst das gewählte Modell. Antwortet es nach 8 s nicht, läuft zusätzlich ein zweites mit und die
 // erste brauchbare Antwort gewinnt. Bei Serverfehler oder Kontingent kommt sofort das nächste dran.
-// strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das schlechter liest.
 // only: genau diese Modelle, statt des gewählten und seiner Ersatzmodelle.
-const isLite = (id) => /lite/i.test(id);
-function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS, only = null } = {}) {
-  const first = getModel();
-  const queue = only ? [...only] : [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+function withFallback(run, signal, { hedgeMs = HEDGE_MS, only = null } = {}) {
+  const models = only || [...new Set([getModel(), ...MODELS.map((m) => m.id), ...SPARE_MODELS])];
+  const queue = [...models.filter((id) => !isEmpty(id)), ...models.filter(isEmpty)];
   return new Promise((resolve, reject) => {
     const open = new Set();
     const retried = new Set();
@@ -175,7 +186,7 @@ function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS, only = 
       open.forEach((c) => c.abort());
       fn(value);
     };
-    onAbort = () => finish(reject, new AiError(TOO_SLOW));
+    onAbort = () => finish(reject, new AiError(tr_('ai_slow')));
     const start = () => {
       const model = queue.shift();
       const controller = new AbortController();
@@ -194,7 +205,7 @@ function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS, only = 
           if (ex.status >= 500 && !retried.has(model)) { retried.add(model); queue.push(model); }
           if (open.size) return;
           if (!queue.length) {
-            if (lastErr instanceof AiError) lastErr.message = `Keines der KI-Modelle hat geantwortet. ${lastErr.message}`;
+            if (lastErr instanceof AiError) lastErr.message = `${tr_('ai_none')} ${lastErr.message}`;
             finish(reject, lastErr);
             return;
           }
@@ -516,15 +527,27 @@ export function thinkingConfigFor(model, level = 'MINIMAL') {
   return { thinkingLevel: lvl };
 }
 
+// Antwortformen, die Google nicht angenommen hat (manchmal sind sie ihm zu groß): Dort steht die Form im Text der Anfrage
+const refusedForms = new WeakSet();
 // Eine Anfrage mit fester Antwortform. Liefert die Rohdaten der KI und das Modell, das geantwortet hat.
 async function ask(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   const run = async (model, sig) => {
-    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0.2 };
+    const generationConfig = { responseMimeType: 'application/json', temperature: 0.2 };
     const tc = thinkingConfigFor(model, thinking);
     if (tc) generationConfig.thinkingConfig = tc;
     if (mediaResolution) generationConfig.mediaResolution = mediaResolution;
-    return parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
+    const send = (extra, form) => call({ contents: [{ role: 'user', parts: [...parts, ...extra] }], generationConfig: { ...generationConfig, ...form } }, sig, model);
+    if (!refusedForms.has(schema)) {
+      try {
+        return parseJson(textOf(await send([], { responseJsonSchema: schema })));
+      } catch (ex) {
+        if (ex.status !== 400 || ex.badKey || !/schema|constraint|invalid argument/i.test(ex.raw)) throw ex;
+      }
+    }
+    const answer = parseJson(textOf(await send([{ text: `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(schema)}` }])));
+    refusedForms.add(schema);
+    return answer;
   };
   try {
     return await withFallback(run, limit.signal, { hedgeMs });
@@ -627,6 +650,7 @@ const sourcePrompt = (src, rules) => [
   numberedText(src).slice(0, 20000),
 ].filter((l, i, all) => l || all[i - 1]).join('\n');
 
+const MISSING_SCHEMA = { type: 'object', properties: WITH_LINES, required: ['ingredients', 'steps'] };
 // Bei einer Übersetzung fehlende Zeilen kann die App nicht selbst ergänzen: gezielt nur nach ihnen fragen
 async function askForLines(missing, title, signal) {
   const { data } = await ask([{ text: [
@@ -634,7 +658,7 @@ async function askForLines(missing, title, signal) {
     ...rulesForLang().slice(0, 3),
     '',
     ...missing.map((l) => `${l.n}| ${l.text}`),
-  ].join('\n') }], { timeoutMs: 12000, signal, schema: { type: 'object', properties: WITH_LINES, required: ['ingredients', 'steps'] } });
+  ].join('\n') }], { timeoutMs: 12000, signal, schema: MISSING_SCHEMA });
   return data;
 }
 
@@ -678,18 +702,19 @@ function sourceHints(data, recipe) {
 }
 
 // Keine KI erreichbar: Zutaten und Schritte wörtlich aus der Vorlage, ohne Übersetzung. null, wenn das kein Rezept ergibt.
+// noAi: Die KI kann das später nachholen (finishRecipe).
 function recipeWithoutAi(src) {
   const own = recipeFromSource(src, getLang());
   if (!own) return null;
   const title = src.facts.title || src.lines.find((l) => l.kind === 'text')?.text || '';
   const recipe = normRecipe({ ...own, isRecipe: true, title: title.replace(/#\S+/g, '').trim().slice(0, 90) || tr_('recipe_fallback'), description: src.facts.description, servings: servingsIn(src)[0] || 0, prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
-  recipe.problem = tr_('source_no_ai');
-  return recipe;
+  return { ...recipe, problem: tr_('source_no_ai'), noAi: true };
 }
 
 // media: ein Video, das zur Vorlage gehört. Dann dürfen Zutaten und Schritte auch von dort kommen.
-async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, media = null, rules = SOURCE_RULES, ...options } = {}) {
+// alone: Antwortet die KI nicht, entsteht das Rezept ohne sie.
+async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, media = null, rules = SOURCE_RULES, alone = !media, ...options } = {}) {
   const lang = getLang();
   const limit = timeLimit(timeoutMs, signal);
   try {
@@ -698,15 +723,15 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
       answer = await ask([...(media ? [media] : []), { text: sourcePrompt(src, rules) }], { timeoutMs, signal: limit.signal, schema: SOURCE_SCHEMA, ...options });
     } catch (ex) {
       // Ungültiger Schlüssel und Abbruch melden, sonst nicht in einer Sackgasse enden
-      const own = [400, 401, 403].includes(ex.status) || signal?.aborted || media ? null : recipeWithoutAi(src);
+      const own = ex.badKey || signal?.aborted || !alone ? null : recipeWithoutAi(src);
       if (!own) throw ex;
       return { recipe: own, model: '' };
     }
     const { data, model } = answer;
     const opts = { lang, sameLang: String(data?.language || lang).toLowerCase().slice(0, 2) === lang, open: !!media };
     if (data?.isRecipe === false || !String(data?.title || '').trim()) {
-      const own = !media && isWhole(src) ? recipeWithoutAi(src) : null;
-      return { recipe: own || normRecipe({ ...data, isRecipe: false }), model };
+      const { noAi, ...own } = (alone && isWhole(src) && recipeWithoutAi(src)) || {};
+      return { recipe: noAi ? { ...own, problem: '' } : normRecipe({ ...data, isRecipe: false }), model };
     }
     let checked = checkRecipe(data, src, opts);
     let foreign = false;
@@ -734,6 +759,27 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
 // Rezept aus eingefügtem Text
 export async function recipeFromText(text, { timeoutMs = LIMIT_TEXT, signal = null } = {}) {
   return readSourceText(readSource(String(text || '').slice(0, 20000)), { timeoutMs, signal });
+}
+
+// Ein Rezept fertigstellen, das ohne KI entstanden ist: Seine gespeicherten Zeilen sind die Vorlage, so geht nichts verloren.
+// Liefert nur, was die KI neu geschrieben hat. Bild, Quelle und Datum behält die App.
+export async function finishRecipe(r) {
+  const minutes = (n) => (n ? `PT${n}M` : '');
+  let group = '';
+  const ingredients = (r.ingredients || []).flatMap((i) => {
+    const line = [i.about ? 'ca.' : '', [i.amount, i.amountMax].filter(Boolean).map((n) => String(Math.round(n * 1000) / 1000).replace('.', ',')).join('–'), i.unit, [i.name, i.note].filter(Boolean).join(', ')].filter(Boolean).join(' ');
+    const head = i.group && i.group !== group ? [`${i.group}:`] : [];
+    group = i.group || '';
+    return [...head, line];
+  });
+  const src = pageSource({ recipe: {
+    name: r.title, description: r.description, ingredients, yield: r.servings && !r.servingsGuess ? `${r.servings} Portionen` : '',
+    steps: [...(r.steps || []).map((s) => s.text), ...(r.tips || []).map((x) => `Tipp: ${x}`)], prepTime: minutes(r.prepMinutes), totalTime: minutes(r.totalMinutes),
+  } });
+  const { recipe, model } = await readSourceText(src, { alone: false });
+  if (!recipe.isRecipe) throw new AiError(tr_('ai_empty'));
+  const { isRecipe, dishPhoto, ...done } = recipe;
+  return { recipe: done, model };
 }
 
 // Koch-Videos sind oft Unterhaltung: Comedy, Werbung, Nachkochen eines fremden Rezepts
@@ -852,14 +898,15 @@ export function videoMime(file) {
 }
 
 // YouTube: Titel, Beschreibung und Länge über den Worker (unter 1 s). null, wenn nicht verfügbar.
+// { gone: true }, wenn es das Video nicht mehr gibt oder es privat ist.
 export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
   if (!id) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${TIKTOK_WORKER}/yt?id=${encodeURIComponent(id)}`, { signal: controller.signal });
-    if (!res.ok) return null;
     const d = await res.json();
+    if (d?.gone) return { gone: true };
     if (!d?.ok) return null;
     return { title: String(d.title || ''), desc: String(d.desc || ''), comment: String(d.comment || ''), lengthSeconds: Number(d.lengthSeconds || 0), authorName: String(d.author || '') };
   } catch {
@@ -981,14 +1028,13 @@ async function uploadVideoFile(file, mime, signal, key = getKey()) {
       signal,
     });
   } catch (ex) {
-    if (ex.name === 'AbortError') throw new AiError('Der Video-Upload hat zu lange gebraucht. Versuch ein kürzeres Video.');
-    throw new AiError('Video konnte nicht hochgeladen werden. Prüf deine Internetverbindung.');
+    throw new AiError(tr_(ex.name === 'AbortError' ? 'video_slow' : 'video_offline'));
   }
   let data = null;
   try { data = await res.json(); } catch { /* leer */ }
   if (!res.ok) throw new AiError(explainError(res.status, data?.error?.message || '', 'Video-Upload'));
   const f = data?.file || data;
-  if (!f?.uri || !f?.name) throw new AiError('Gemini hat das Video nicht angenommen. Versuch es noch einmal.');
+  if (!f?.uri || !f?.name) throw new AiError(tr_('video_failed'));
   return f;
 }
 
@@ -996,14 +1042,14 @@ async function waitFileActive(name, signal, key = getKey()) {
   const path = String(name).startsWith('files/') ? name : `files/${name}`;
   for (let i = 0; i < 45; i += 1) {
     const res = await fetch(`${FILES_BASE}${path}`, { headers: { 'x-goog-api-key': key }, signal });
-    if (!res.ok) throw new AiError('Das Video konnte bei Gemini nicht geprüft werden.');
+    if (!res.ok) throw new AiError(tr_('video_failed'));
     const d = await res.json();
     const state = d?.state || d?.file?.state;
     if (state === 'ACTIVE') return d?.file || d;
-    if (state === 'FAILED') throw new AiError('Gemini konnte dieses Videoformat nicht verarbeiten.');
+    if (state === 'FAILED') throw new AiError(tr_('video_failed'));
     await sleep(1000, signal);
   }
-  throw new AiError('Die Videoverarbeitung bei Gemini hat zu lange gedauert.');
+  throw new AiError(tr_('video_slow'));
 }
 
 async function deleteUploadedFile(name, key = getKey()) {
@@ -1015,9 +1061,9 @@ async function deleteUploadedFile(name, key = getKey()) {
 // Hochgeladenes Koch-Video (z. B. gespeichertes TikTok / Reel): Bild + Sprache + eingeblendeter Text
 export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000 } = {}) {
   // timeoutMs gilt für das Hochladen; für die KI selbst gilt LIMIT_VIDEO
-  if (!getKey()) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du trägst ihn unter Einstellungen ein.');
-  if (!file) throw new AiError('Keine Videodatei gewählt.');
-  if (file.size > MAX_VIDEO_BYTES) throw new AiError('Das Video ist größer als 120 MB. Bitte wähle ein kürzeres Video.');
+  if (!getKey()) throw new AiError(tr_('ai_no_key'));
+  if (!file) throw new AiError(tr_('video_none'));
+  if (file.size > MAX_VIDEO_BYTES) throw new AiError(tr_('video_big'));
   const mime = videoMime(file);
   const prompt = [
     'Das ist ein Koch-Video (z. B. TikTok oder Reel). Schau dir das gesamte Video aufmerksam an und hör zu.',
@@ -1028,7 +1074,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
   ].join('\n');
 
   if (file.size <= MAX_INLINE_VIDEO_BYTES) {
-    onStage?.('Die KI schaut sich das Koch-Video an …');
+    onStage?.(tr_('video_watch'));
     const data = await blobToBase64(file);
     return structured(
       [{ inline_data: { mime_type: mime, data }, videoMetadata: { fps: 0.5 } }, { text: prompt }],
@@ -1040,14 +1086,14 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let uploadedName = '';
   try {
-    onStage?.('Video wird an Gemini hochgeladen …');
+    onStage?.(tr_('video_upload'));
     const uploaded = await uploadVideoFile(file, mime, controller.signal);
     uploadedName = uploaded.name;
     if (uploaded.state !== 'ACTIVE') {
-      onStage?.('Video wird vorbereitet …');
+      onStage?.(tr_('video_prepare'));
       await waitFileActive(uploaded.name, controller.signal);
     }
-    onStage?.('Die KI schaut sich das Koch-Video an …');
+    onStage?.(tr_('video_watch'));
     return await structured([
       { file_data: { mime_type: uploaded.mimeType || mime, file_uri: uploaded.uri }, videoMetadata: { fps: 0.5 } },
       { text: prompt },
@@ -1162,7 +1208,7 @@ async function readYouTube(id, meta, extraText, { onStage, signal }) {
       if (res?.recipe?.isRecipe && (!partial || res.recipe.ingredients.length > partial.recipe.ingredients.length)) partial = res;
       return whole(res) ? res : null;
     } catch (ex) {
-      if (signal.aborted || [400, 401, 403].includes(ex.status)) throw ex; // Zeit um oder Schlüssel ungültig
+      if (signal.aborted || ex.badKey) throw ex; // Zeit um oder Schlüssel ungültig
       return null;
     }
   };
@@ -1184,8 +1230,10 @@ async function readYouTube(id, meta, extraText, { onStage, signal }) {
     if (!meta && !extraText && res.recipe.isRecipe) res.recipe.problem = [res.recipe.problem, tr_('yt_no_desc')].filter(Boolean).join(' ');
     return res.recipe.isRecipe || !partial ? res : partial;
   } catch (ex) {
-    if (!partial) throw ex;
-    return partial; // Das Video ging nicht: lieber das Teilrezept aus der Beschreibung
+    if (partial) return partial; // Das Video ging nicht: lieber das Teilrezept aus der Beschreibung
+    // Private, gesperrte und gelöschte Videos lehnt Google genauso ab wie einen Schlüssel ohne Rechte
+    if ([400, 403].includes(ex.status) && !/api.?key|location/i.test(ex.raw)) throw new AiError(tr_('yt_blocked'));
+    throw ex;
   }
 }
 
@@ -1257,7 +1305,7 @@ async function askAboutImages(blobs, prompt, fields, timeoutMs) {
     const tc = thinkingConfigFor(model, 'MINIMAL');
     if (tc) generationConfig.thinkingConfig = tc;
     const data = parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
-    if (!Array.isArray(data?.images)) throw new AiError('Die Antwort der KI war unvollständig. Versuch es noch einmal.');
+    if (!Array.isArray(data?.images)) throw new AiError(tr_('ai_cut'));
     return data.images;
   };
   try {
