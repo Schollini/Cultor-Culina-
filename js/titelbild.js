@@ -114,51 +114,71 @@ export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = 
 
 // ---------- Bilder sammeln
 // Ein Foto ist { blob, credit? }. Alles in der größten Auflösung, die sich laden lässt.
+// Kommt vom Original kein einziges Bild an, obwohl es welche hat, ist das ein Fehler, und die App versucht es später
+// noch einmal. Sonst würde sie bei schlechtem Netz ein Bild erfinden, obwohl das Video eins zeigt.
+const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+const twice = (fn) => fn().catch(() => wait(3000).then(fn));
+const unreachable = () => new Error('Bilder des Originals nicht erreichbar');
+// null: dort gibt es kein Bild. Ohne Verbindung kommt das als Ausnahme an
 async function fetchBlob(url) {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const b = await res.blob();
-    return b.type.startsWith('image/') && b.size > 500 ? b : null;
-  } catch {
-    return null;
-  }
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const b = await res.blob();
+  return b.type.startsWith('image/') && b.size > 500 ? b : null;
 }
+const tryBlob = (url) => fetchBlob(url).catch(() => null);
 const viaWorker = (url) => fetchBlob(AI.tiktokImageUrl(url));
 // Bild einer Rezeptseite: direkt, sonst über den Worker
-const fetchAny = async (url) => (await fetchBlob(url)) || viaWorker(url);
+const fetchAny = async (url) => (await tryBlob(url)) || viaWorker(url);
 async function firstOf(urls, load) {
+  let failed = null;
   for (const u of urls) {
-    const blob = await load(u);
-    if (blob) return blob;
+    try {
+      const blob = await load(u);
+      if (blob) return blob;
+    } catch (ex) { failed = ex; }
   }
+  if (failed) throw failed;
   return null;
 }
-const loaded = async (list) => (await Promise.all(list)).filter(Boolean).map((blob) => ({ blob }));
+// Alles, was ankommt. Nur wenn gar nichts ankam und etwas schiefging, ist das Ganze schiefgegangen
+export async function gather(list) {
+  const got = await Promise.allSettled(list);
+  const all = got.flatMap((x) => x.value || []);
+  const bad = got.find((x) => x.status === 'rejected');
+  if (!all.length && bad) throw bad.reason;
+  return all;
+}
+const loaded = async (list) => (await gather(list)).map((blob) => ({ blob }));
 
 // TikTok: gewähltes Titelbild und Videoanfang, bei Fotobeiträgen alle Bilder
-export function tikTokPhotos(meta) {
-  if (!meta) return Promise.resolve([]);
-  if (meta.isPhoto && meta.images?.length) return loaded(meta.images.slice(0, 8).map(viaWorker));
-  const frames = meta.frames?.length ? meta.frames : [[...(meta.covers || []), meta.cover].filter(Boolean)];
-  return loaded(frames.map((urls) => firstOf(urls, viaWorker)));
+export async function tikTokPhotos(meta) {
+  if (!meta) throw unreachable();
+  let frames = (meta.isPhoto ? meta.images || [] : []).slice(0, 8).map((u) => [u]);
+  if (!frames.length) frames = meta.frames?.length ? meta.frames : [[...(meta.covers || []), meta.cover].filter(Boolean)].filter((x) => x.length);
+  return loaded(frames.map((urls) => twice(async () => {
+    const blob = await firstOf(urls, viaWorker);
+    if (!blob) throw unreachable();
+    return blob;
+  })));
 }
 
 // YouTube: echte Bilder aus dem Video. Alle Varianten laden und an den Bildern selbst erkennen,
 // was passt: Gibt es Hochkant-Bilder (Short), nur diese nehmen; die Querformat-Bilder zeigen ein
 // Short nur klein mit unscharfen Rändern. Sonst die größten Querformat-Bilder (bis 1920×1080).
-export async function youTubePhotos(id) {
+export const youTubePhotos = (id) => twice(async () => {
   const got = await Promise.all(AI.youTubeFrameUrls(id).map(async (u) => {
-    const blob = await fetchBlob(u);
+    const blob = await tryBlob(u);
     const size = blob && await Img.info(blob).catch(() => null);
     return size ? { blob, w: size.w, h: size.h, px: Math.max(size.w, size.h) } : null;
   }));
   let good = got.filter((x) => x && x.px > 300);
+  if (!good.length) throw unreachable();
   const vertical = good.filter((x) => x.h > x.w);
   if (vertical.length) good = vertical;
-  const most = Math.max(0, ...good.map((x) => x.px));
+  const most = Math.max(...good.map((x) => x.px));
   return good.filter((x) => x.px >= most * 0.8).slice(0, 5).map(({ blob }) => ({ blob }));
-}
+});
 
 // Rezeptseite: Dasselbe Foto steht oft in mehreren Größen da. Je Foto die größte nehmen, höchstens drei Fotos.
 const bigger = (u) => u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|\?))/i, '');
@@ -170,7 +190,7 @@ export async function sitePhotos(urls, siteUrl) {
   }
   let host = '';
   try { host = new URL(siteUrl).hostname.replace(/^www\./, ''); } catch { /* leer */ }
-  const photos = await loaded([...groups.values()].slice(0, 3).map((g) => firstOf([...new Set(g)].slice(0, 4), fetchAny)));
+  const photos = await loaded([...groups.values()].slice(0, 3).map((g) => twice(() => firstOf([...new Set(g)].slice(0, 4), fetchAny))));
   return photos.map((p) => ({ ...p, credit: { source: host || 'Rezeptseite', url: siteUrl } }));
 }
 
@@ -179,8 +199,6 @@ const VIEW_PX = 1024; // so groß sieht die KI die Bilder
 const PAINT_PX = 504; // größer nimmt die Bild-KI Vorlagen nicht an
 export const COVER_PX = 2400; // lange Seite des gespeicherten Titelbilds
 export const COVER_Q = 0.93;
-const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
-const twice = (fn) => fn().catch(() => wait(3000).then(fn));
 
 async function look(photos, recipe, opts) {
   const all = (await Promise.all(photos.map(async (p) => {
@@ -270,11 +288,11 @@ async function finish(c) {
 // ---------- Freie Fotos aus dem Internet, die dem Gericht am nächsten kommen
 async function webPhotos(recipe, max) {
   const found = await AI.searchFreePhotos(recipe.imageQuery?.length ? recipe.imageQuery : [recipe.title]).catch(() => []);
-  const photos = (await Promise.all(found.map(async (x) => ({ credit: x.credit, full: x.full, blob: await fetchBlob(x.preview) })))).filter((x) => x.blob);
+  const photos = (await Promise.all(found.map(async (x) => ({ credit: x.credit, full: x.full, blob: await tryBlob(x.preview) })))).filter((x) => x.blob);
   const seen = photos.length ? await look(photos, recipe, { web: true }) : [];
   return Promise.all(seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.9 && v.appeal >= 6)
     .sort(byWorth((v) => v.appeal - v.real.cost * 0.1)).slice(0, max)
-    .map(async (v) => cut({ ...v, web: true, blob: (v.full && await fetchAny(v.full)) || v.blob })));
+    .map(async (v) => cut({ ...v, web: true, blob: (v.full && await fetchAny(v.full).catch(() => null)) || v.blob })));
 }
 
 // ---------- Titelbild von allein

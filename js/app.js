@@ -931,8 +931,9 @@ async function runJob(token) {
     let res;
     let pages = [];
     let meta = null;
-    // Bilder fürs Titelbild laden schon, während die KI noch liest
+    // Bilder fürs Titelbild laden schon, während die KI noch liest. Ob das klappt, zählt erst beim Titelbild
     let shots = [];
+    const loadEarly = (photos) => { photos.catch(() => {}); shots = photos; };
     if (j.kind === 'photo') {
       pages = await Promise.all(j.files.map((f) => Img.shrink(f, 2200)));
       res = await AI.recipeFromPhotos(pages);
@@ -951,12 +952,12 @@ async function runJob(token) {
         jobUpdate(j);
         meta = await AI.fetchTikTokMeta(j.link);
         if (!alive(token)) return;
-        shots = Cover.tikTokPhotos(meta);
+        loadEarly(Cover.tikTokPhotos(meta));
         // Fotobeiträge: immer die Bilder lesen, der Beschreibungstext kommt als Zusatz dazu
         if (meta?.isPhoto && meta.images?.length) {
           j.stage = t('new_busy_tiktok_slides');
           jobUpdate(j);
-          const slides = (await shots).slice(0, 4);
+          const slides = (await shots.catch(() => [])).slice(0, 4);
           if (slides.length) {
             pages = await Promise.all(slides.map((x) => Img.shrink(x.blob, 1600)));
             const context = [meta.title, meta.desc, j.extraText].filter(Boolean).join('\n\n');
@@ -984,7 +985,7 @@ async function runJob(token) {
         // Erst Titel & Beschreibung lesen (schnell); das Video schaut die KI nur an, wenn dort kein Rezept steht
         meta = await AI.fetchYouTubeMeta(yt);
         if (!alive(token)) return;
-        shots = Cover.youTubePhotos(yt);
+        loadEarly(Cover.youTubePhotos(yt));
         const ytMin = meta?.lengthSeconds ? Math.max(1, Math.round(meta.lengthSeconds / 60)) : 0;
         res = await AI.recipeFromLink(j.link, {
           meta,
@@ -1036,7 +1037,7 @@ async function runJob(token) {
     if (wantsImage) {
       if (j.kind === 'photo') shots = pages.map((blob) => ({ blob }));
       const siteUrl = res.viaLink || (AI.youTubeId(j.link) || AI.isTikTokUrl(j.link) ? '' : j.link || '');
-      addCover(r.id, Promise.all([shots, siteUrl ? siteShots(siteUrl, res.pageImages) : []]).then((x) => x.flat()));
+      addCover(r.id, Cover.gather([shots, siteUrl ? Cover.sitePhotos(res.pageImages, siteUrl) : []]));
     }
     jobDone(j, `#/r/${r.id}`, t(r.incomplete ? 'job_partial_title' : 'job_done_title', { title: r.title }));
   } catch (ex) {
@@ -1097,7 +1098,7 @@ async function resumeCovers() {
       if (!r?.coverTodo || r.imageId || imagePending.has(id) || Date.now() < next) continue;
       r.coverTodo = { n: n + 1, next: Date.now() + COVER_WAIT[0] };
       await DB.putRecipe(r);
-      await addCover(id, sourcePhotos(r, { must: n < COVER_WAIT.length }));
+      await addCover(id, sourcePhotos(r, { must: n < 3 })); // ab dem 4. Versuch geht es auch ohne das Original
     }
   } catch { /* beim nächsten Öffnen wieder */ } finally { coversRunning = false; }
 }
@@ -1116,22 +1117,26 @@ async function storeDishImage(r, blob, { credit = null, ai = '' } = {}) {
   if (credit) r.imageCredit = credit; else delete r.imageCredit;
   if (ai) r.imageAi = ai; else delete r.imageAi;
 }
-const siteShots = async (url, images) => {
-  try { return await Cover.sitePhotos(images || AI.pageImages(await AI.fetchRecipePage(url)), url); } catch { return []; }
+const siteShots = async (url) => {
+  const page = await AI.fetchRecipePage(url);
+  if (!page) throw new Error('Rezeptseite nicht erreichbar');
+  return Cover.sitePhotos(AI.pageImages(page), url);
 };
 // Alle Bilder aus dem Original eines Rezepts: Video, Beitrag, Rezeptseite, eingelesene Screenshots.
-// must: Lässt sich vom Original gerade nichts laden, ist das ein Fehler (dann später noch einmal)
+// must: Ist das Original gerade nicht erreichbar, kommt das als Ausnahme an (dann später noch einmal)
 async function sourcePhotos(r, { must = false } = {}) {
   const url = Exchange.webUrl(r.source?.url);
   const yt = AI.youTubeId(url);
   const tiktok = AI.isTikTokUrl(url);
   const site = Exchange.webUrl(r.source?.via) || (yt || tiktok ? '' : url);
-  const list = (await Promise.all([
-    tiktok ? AI.fetchTikTokMeta(url).then(Cover.tikTokPhotos) : yt ? Cover.youTubePhotos(yt) : [],
-    site ? siteShots(site) : [],
-  ])).flat();
+  let list = [];
+  try {
+    list = await Cover.gather([
+      tiktok ? AI.fetchTikTokMeta(url).then(Cover.tikTokPhotos) : yt ? Cover.youTubePhotos(yt) : [],
+      site ? siteShots(site) : [],
+    ]);
+  } catch (ex) { if (must) throw ex; }
   if (list.length) return list;
-  if (must && url) throw new Error('Original nicht erreichbar');
   const ids = r.source?.pageIds?.length ? r.source.pageIds : [r.imageId].filter(Boolean);
   return (await Promise.all(ids.slice(0, 6).map((id) => DB.getPhoto(id)))).filter(Boolean).map((blob) => ({ blob }));
 }

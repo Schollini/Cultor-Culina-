@@ -23,7 +23,7 @@ try {
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
   const mitHand = { ...teller, things: [{ label: 'text', box_2d: [500, 200, 560, 800] }, { label: 'face', box_2d: [0, 200, 300, 800] }] };
   const gut = { people: false, writing: false, icons: false, cropped: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
-  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = 0; let gemaltes = 'gemalt';
+  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = 0; let bilderWeg = false; let gemaltes = 'gemalt';
   let rufe = [];
   const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s) }; };
   const ctx = p.context();
@@ -42,6 +42,7 @@ try {
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
     if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/img' && bilderWeg) return route.abort('internetdisconnected');
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
     return route.fulfill({ headers: cors, json: { ok: true, desc: 'Zutaten: 200 g Käse, 4 Tortillas. Zubereitung: Tortillas braten.', videoId: '1', canonicalUrl: 'https://www.tiktok.com/@koch/video/1234567890123456789', frames: [['https://p16.tiktokcdn.com/fehlt.jpg', 'https://p16.tiktokcdn.com/person.jpg'], ['https://p16.tiktokcdn.com/anfang.jpg']] } });
   });
@@ -150,6 +151,18 @@ try {
     await p.reload(); await bildDa();
     r = await rezept();
     ok('nach dem Neustart holt Culina das Bild nach', !!r.imageId && !r.todo, JSON.stringify(r));
+
+    // Schlechtes Netz, die Bilder des Videos kommen nicht an: nichts erfinden, sondern gleich noch einmal versuchen
+    bilderWeg = true;
+    await importiere();
+    await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
+    r = await rezept();
+    ok('Bilder des Videos nicht ladbar: kein erfundenes Bild, Aufgabe bleibt', !r.imageId && r.todo?.n === 1 && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    bilderWeg = false;
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.next = 0; await DB.putRecipe(x); }, r.id);
+    await p.reload(); await bildDa();
+    r = await rezept();
+    ok('wieder Netz: Titelbild kommt aus dem Video', !!r.imageId && !r.ai && !r.todo, JSON.stringify(r));
 
     // Bild-KI kurz gestört: nicht zum Internetfoto greifen, sondern später noch einmal
     sehen = [mitHand]; malenAus = 502;

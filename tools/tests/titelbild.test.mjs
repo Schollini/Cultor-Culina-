@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage } from './helfer.mjs';
 import * as AI from '../../js/ai.js';
-import { planCrop, sitePhotos } from '../../js/titelbild.js';
+import { planCrop, sitePhotos, tikTokPhotos } from '../../js/titelbild.js';
 
 const HANDY = { w: 1080, h: 1920 };
 const mitte = ([y0, x0, y1, x1]) => [(y0 + y1) / 2, (x0 + x1) / 2];
@@ -148,4 +148,31 @@ test('Rezeptseite: dasselbe Foto in mehreren Größen zählt einmal, die größt
   assert.equal(fotos.length, 2);
   assert.deepEqual(geladen, ['https://r.example/a.jpg', 'https://r.example/b.jpg?w=5']);
   assert.deepEqual(fotos[0].credit, { source: 'r.example', url: 'https://www.r.example/suppe' });
+});
+
+test('Schlechtes Netz: ein fehlendes Bild stört nicht, kommt gar keins an, ist das ein Fehler statt „hat keine Bilder“', async (t) => {
+  t.mock.method(globalThis, 'setTimeout', (fn) => { queueMicrotask(fn); return 0; }); // Wartezeit vor dem zweiten Versuch
+  const bild = () => new Response(new Blob([new Uint8Array(900)], { type: 'image/jpeg' }), { headers: { 'content-type': 'image/jpeg' } });
+  let netz = () => bild();
+  const geladen = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { geladen.push(decodeURIComponent(String(url)).match(/(\w+)\.jpg/)[1]); return netz(geladen.length, geladen.at(-1)); });
+  const video = { frames: [['https://a.tiktokcdn.com/gross.jpg', 'https://a.tiktokcdn.com/klein.jpg'], ['https://a.tiktokcdn.com/anfang.jpg']] };
+  assert.equal((await tikTokPhotos(video)).length, 2);
+  assert.deepEqual(geladen, ['gross', 'anfang']);
+
+  // Kurzer Aussetzer: beim zweiten Versuch ist alles da
+  geladen.length = 0; netz = (n) => { if (n <= 3) throw new TypeError('Failed to fetch'); return bild(); };
+  assert.equal((await tikTokPhotos(video)).length, 2);
+
+  netz = (n, name) => { if (name !== 'anfang') throw new TypeError('Failed to fetch'); return bild(); };
+  assert.equal((await tikTokPhotos(video)).length, 1);
+  netz = () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(tikTokPhotos(video), /nicht erreichbar|Failed to fetch/);
+  await assert.rejects(sitePhotos(['https://r.example/a.jpg'], 'https://r.example/suppe'), /Failed to fetch/);
+  await assert.rejects(tikTokPhotos(null), /nicht erreichbar/);
+
+  // Die Seite gibt ihr Bild nicht heraus oder hat keins: kein Fehler, dann entsteht eins nach dem Rezept
+  netz = () => new Response('', { status: 403 });
+  assert.deepEqual(await sitePhotos(['https://r.example/a.jpg'], 'https://r.example/suppe'), []);
+  assert.deepEqual(await sitePhotos(undefined, 'https://r.example/suppe'), []);
 });
