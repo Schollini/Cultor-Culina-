@@ -189,9 +189,10 @@ export const youTubePhotos = (id) => twice(async () => {
 });
 
 // Rezeptseite: Dasselbe Foto steht oft in mehreren Größen und Zuschnitten da. Je Zuschnitt die größte Fassung nehmen,
-// höchstens vier. Chefkoch nennt nur ein kleines Querformat, hat dasselbe Foto aber auch größer.
+// höchstens vier. bigger: die beste Fassung, dahinter Ersatz. Chefkoch nennt nur ein kleines Querformat, hat dasselbe
+// Foto aber auch größer, manchmal ist eine Fassung beschädigt.
 const bigger = (u) => (/chefkoch-cdn\.de\/.*\/crop-\d+x\d+\//.test(u)
-  ? ['960x960', '960x720'].map((size) => u.replace(/crop-\d+x\d+/, `crop-${size}`))
+  ? ['960x720', '960x960'].map((size) => u.replace(/crop-\d+x\d+/, `crop-${size}`))
   : [u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|\?))/i, '')]);
 async function largest(urls) {
   const got = await Promise.allSettled([...new Set(urls)].slice(0, 4).map(async (u) => {
@@ -202,13 +203,12 @@ async function largest(urls) {
   return got.map((x) => x.value).filter(Boolean).sort((a, b) => b.short - a.short)[0]?.blob || null;
 }
 export async function sitePhotos(urls, siteUrl) {
-  const groups = new Map(); // Adresse ohne Anhängsel → [große Fassungen, Adressen wie auf der Seite]
+  const groups = new Map(); // Adresse ohne Anhängsel → [große Fassungen, Ersatz]
   for (const u of [].concat(urls || []).filter((x) => /^https?:\/\//i.test(x))) {
-    for (const big of bigger(u)) {
-      const key = big.replace(/[?#].*$/, '');
-      const [bigs, own] = groups.get(key) || [[], []];
-      groups.set(key, [[...bigs, big], [...own, u]]);
-    }
+    const [big, ...other] = bigger(u);
+    const key = big.replace(/[?#].*$/, '');
+    const [bigs, own] = groups.get(key) || [[], []];
+    groups.set(key, [[...bigs, big], [...own, ...other, u]]);
   }
   let host = '';
   try { host = new URL(siteUrl).hostname.replace(/^www\./, ''); } catch { /* leer */ }

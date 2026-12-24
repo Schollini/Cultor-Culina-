@@ -176,11 +176,11 @@ test('Chefkoch nennt nur ein kleines Querformat: Culina holt die größeren Fass
   });
   const seite = 'https://www.chefkoch.de/rezepte/1/Lasagne.html';
   const bild = 'https://img.chefkoch-cdn.de/rezepte/1/bilder/2/crop-960x540/lasagne.jpg';
-  assert.equal((await sitePhotos([bild], seite)).length, 2);
-  assert.deepEqual(geladen.slice(0, 2), ['crop-960x960', 'crop-960x720']);
+  assert.equal((await sitePhotos([bild], seite)).length, 1);
+  assert.equal(geladen[0], 'crop-960x720');
   gross = false; geladen.length = 0;
-  assert.ok((await sitePhotos([bild], seite)).length >= 1);
-  assert.ok(geladen.includes('crop-960x540'));
+  assert.equal((await sitePhotos([bild], seite)).length, 1);
+  assert.equal(geladen.at(-1), 'crop-960x540');
 });
 
 test('Schlechtes Netz: ein fehlendes Bild stört nicht, kommt gar keins an, ist das ein Fehler statt „hat keine Bilder“', async (t) => {
