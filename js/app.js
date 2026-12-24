@@ -2908,7 +2908,7 @@ function addCollected(input) {
 function openLinkSheet(prefill = '') {
   openSheet(`<h2 class="sheet-title">${esc(t('link_sheet_title'))}</h2>
     <p class="sheet-sub">${esc(t('link_sheet_sub'))}</p>
-    <label class="field"><span>${esc(t('link_field'))}</span><input name="u" type="text" inputmode="url" placeholder="https://…" autocomplete="off" required></label>
+    <label class="field"><span>${esc(t('link_field'))}</span><textarea name="u" rows="2" inputmode="url" enterkeyhint="go" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea></label>
     <button class="link-btn sm" type="button" data-link-paste style="margin:-6px 0 8px">${esc(t('key_paste_btn'))}</button>
     <p class="sheet-sub" data-link-desc-hint>${esc(t('link_desc_hint'))}</p>
     <p class="sheet-sub">${esc(t('link_privacy'))}</p>
@@ -2922,6 +2922,8 @@ function openLinkSheet(prefill = '') {
         if (AI.extractLinkInput(f.u.value).url) f.u.blur();
       } catch { f.u.focus(); }
     });
+    // Mehrzeilig, damit eingefügter Text seine Zeilen behält. Die Eingabetaste schickt trotzdem ab
+    f.u.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.querySelector('[type=submit]').click(); } });
     f.u.addEventListener('paste', () => {
       setTimeout(() => {
         if (AI.extractLinkInput(f.u.value).url) f.u.blur();

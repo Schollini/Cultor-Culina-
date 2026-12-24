@@ -849,6 +849,8 @@ export function cleanRecipeLink(raw) {
   return base.slice(0, q) + (kept.length ? '?' + kept.join('&') : '') + raw.slice(base.length);
 }
 
+// Zeilenumbrüche bleiben stehen: Daran erkennt js/quelle.js die einzelnen Zutaten
+const tidyLines = (s) => s.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 // Trennt Link und Begleittext (z. B. beim Teilen aus TikTok „Text + https://vm.tiktok.com/...“)
 export function extractLinkInput(raw) {
   const s = String(raw ?? '').trim();
@@ -856,7 +858,7 @@ export function extractLinkInput(raw) {
   if (!m) return { url: '', extraText: s };
   const rawUrl = m[0];
   const url = rawUrl.replace(/[.,;!?)}\]]+$/, '');
-  const extraText = `${s.slice(0, m.index)} ${s.slice(m.index + rawUrl.length)}`.replace(/\s+/g, ' ').trim();
+  const extraText = tidyLines(`${s.slice(0, m.index)} ${s.slice(m.index + rawUrl.length)}`);
   return { url: cleanRecipeLink(url), extraText };
 }
 
@@ -874,10 +876,10 @@ export function sharedInputFromQuery(search) {
     } catch { return ''; }
   };
   let url = valid((p.get('share-url') || '').trim());
-  const withoutLinks = value => value.replace(/https?:\/\/[^\s<>"']*/gi, match => {
+  const withoutLinks = value => tidyLines(value.replace(/https?:\/\/[^\s<>"']*/gi, match => {
     if (!url) url = valid(match.replace(/[.,;!?)}\]]+$/, ''));
     return ' ';
-  }).replace(/\s+/g, ' ').trim();
+  }));
   const text = withoutLinks(get('share-text'));
   const title = url ? '' : withoutLinks(get('share-title'));
   return [url, title, text].filter(Boolean).join(' ');
@@ -1146,10 +1148,20 @@ async function readPage(url, { signal, timeoutMs = 12000 }) {
   return { ...(await readSourceText(src, { signal })), pageImages: pictures, ...(link ? { viaLink: link } : {}) };
 }
 
+// Wer einen Beitrag teilt, schickt seine Beschreibung oft noch einmal mit: nichts doppelt lesen, der längere Text gewinnt
+const plain = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const joinTexts = (list) => list.filter(Boolean).reduce((out, x) => {
+  const a = plain(x);
+  const at = out.findIndex((y) => plain(y).includes(a.slice(0, 200)) || a.includes(plain(y).slice(0, 200)));
+  if (at < 0) return [...out, x];
+  if (plain(out[at]).length < a.length * 0.9) out[at] = x;
+  return out;
+}, []).join('\n\n');
+
 const RECIPE_WORD = /zutaten|zubereitung|ingredients|instructions|directions|ингредиенты|приготовление/i;
 // Beitrag mit Text, Fotos (loadSlides) und vielleicht einem Link zum Rezept. Reihenfolge: Text, Fotos, verlinkte Seite.
 async function readTikTok(meta, extraText, { loadSlides, onStage, signal }) {
-  const text = [meta?.desc || meta?.title, extraText].filter(Boolean).join('\n\n');
+  const text = joinTexts([meta?.desc || meta?.title, extraText]);
   const link = tikTokRecipeLink(text);
   const caption = text.replace(/https?:\/\/\S+/gi, '').trim();
   const src = readSource(caption);
@@ -1195,7 +1207,7 @@ const VIDEO_TASK = [
 ];
 // Erst die Beschreibung (und der Kommentar des Kanals), dann die verlinkte Rezeptseite, zuletzt das Video selbst
 async function readYouTube(id, meta, extraText, { onStage, signal }) {
-  const text = [meta?.desc, meta?.comment, extraText].filter(Boolean).join('\n\n');
+  const text = joinTexts([meta?.desc, meta?.comment, extraText]);
   const src = readSource(text);
   src.facts.title = meta?.title || '';
   const amounts = src.lines.filter((l) => l.kind === 'ingr' && l.item?.amount).length;

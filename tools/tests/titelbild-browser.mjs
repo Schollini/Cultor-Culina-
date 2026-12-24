@@ -61,7 +61,7 @@ try {
     // Beim ersten Rezept steht der Knopf auf der leeren Startseite, danach hinter dem Plus
     if (await p.locator('[data-act="add-link"]').count()) await p.click('[data-act="add-link"]');
     else { await p.click('[data-act="add"]'); await p.click('[data-pick="link"]'); }
-    await p.fill('input[name="u"]', link);
+    await p.fill('[name="u"]', link);
     await p.click('.sheet-actions [type="submit"]');
     await p.waitForSelector('.r-title');
   };

@@ -14,7 +14,7 @@ try {
     return route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(data) }] } }] } });
   });
   await p.click('[data-act="add-link"]');
-  await p.fill('input[name="u"]', 'https://vm.tiktok.com/OfflineDemo/');
+  await p.fill('[name="u"]', 'https://vm.tiktok.com/OfflineDemo/');
   await p.click('.sheet-actions [type="submit"]');
   const note = p.locator('.partial-note');
   await note.waitFor();

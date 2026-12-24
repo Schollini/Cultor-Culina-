@@ -10,8 +10,8 @@ try {
   p.setDefaultTimeout(7000);
   const basis = p.url().split('?')[0];
   await p.goto(`${basis}?share-title=Pasta&share-text=${encodeURIComponent('Schau mal https://youtu.be/abcdefghijk?si=geheim&t=5')}`);
-  await p.locator('input[name="u"]').waitFor();
-  const wert = await p.inputValue('input[name="u"]');
+  await p.locator('[name="u"]').waitFor();
+  const wert = await p.inputValue('[name="u"]');
   ok('Link-Fenster mit bereinigtem Link und Begleittext offen', wert === 'https://youtu.be/abcdefghijk?t=5 Schau mal', wert);
   ok('Adresszeile ohne geteilte Daten', !p.url().includes('share-'), p.url());
   const requests = [];
@@ -23,7 +23,7 @@ try {
     'share-url': 'https://rezept.invalid/1?utm_source=demo',
   });
   await p.goto(basis + '?' + params);
-  const field = p.locator('input[name="u"]');
+  const field = p.locator('[name="u"]');
   await field.waitFor();
   ok('Geteilte Adresse vor Shop-Link, Begleittext erhalten', await field.inputValue() === 'https://rezept.invalid/1 Siehe 200 g Mehl');
   await p.click('.sheet-actions [data-close]');
@@ -37,13 +37,13 @@ try {
   ok('Manifest hat share_target (GET, title/text/url)', m.share_target?.method === 'GET' && m.share_target.params.url === 'share-url');
   await p.goto(basis);
   await p.waitForTimeout(500);
-  ok('Normaler Start ohne Link-Fenster', (await p.locator('input[name="u"]').count()) === 0);
+  ok('Normaler Start ohne Link-Fenster', (await p.locator('[name="u"]').count()) === 0);
   const marker = 'synthetischerTeilenTest';
   const share = basis + '?keep=ja&share-title=Titel&share-text=' + marker + '&share-url=https%3A%2F%2Frezept.invalid%2F1#/';
   async function checkShare(page, label) {
     hits.length = 0;
     await page.goto(share);
-    const value = await page.locator('input[name="u"]').inputValue();
+    const value = await page.locator('[name="u"]').inputValue();
     ok(label + ': Link und Begleittext erhalten', value === 'https://rezept.invalid/1 ' + marker);
     ok(label + ': sonstige Parameter und Hash erhalten', page.url() === basis + '?keep=ja#/');
     ok(label + ': kein Share-Referer', !hits.some(h => /share-|synthetischerTeilenTest/.test(h.ref)));

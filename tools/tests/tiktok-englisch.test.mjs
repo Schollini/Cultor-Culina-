@@ -21,7 +21,7 @@ const de = [
 const schritte = (v, welche = [0, 1, 2, 3, 4, 5], zeilen = (i) => v.zeilen(quellen[i])) => welche.map((i) => ({ text: de[i], lines: zeilen(i), minutes: 0 }));
 const rezept = (v, steps) => ({
   isRecipe: true, title: 'Heiße Honig-Mozzarella-Käsestangen', language: 'en', complete: true, recipes: 1,
-  ingredients: [['Mozzarella', 3, 'Stück'], ['Eier', 3, 'Stück']].map(([name, amount, unit]) => ({ line: v.zeile('mozzarella'), name, amount, unit })),
+  ingredients: v.lines.filter((l) => l.n > v.zeile('INGREDIENTS') && l.n < v.zeile('INSTRUCTIONS')).map((l) => ({ line: l.n, name: `Zutat ${l.n}`, amount: 0, unit: '' })),
   steps,
 });
 // ki(vorlage, nummer der Anfrage) → Antwort, oder null für einen Ausfall

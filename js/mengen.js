@@ -142,3 +142,24 @@ export function parseIngredient(line) {
   if (m) return out(0, 0, false, { id: '', unit: '' }, s.slice(m[0].length), m[1].replace(/:$/, ''));
   return out(0, 0, false, { id: '', unit: '' }, s);
 }
+
+// „300g Nudeln 1 Zwiebel 2-3 EL Öl“ ohne Trennung: vor jeder Menge mit Zutat teilen. Das erste Stück ist der Text davor.
+const AMOUNT_HERE = new RegExp(`^(?:${ABOUT} ?)?${NUM}(?:${TO}${NUM})?(?: ?[x×](?= ))? ?`, 'iu');
+const UNIT_HERE = new RegExp(`^(?:(?:${SIZE}) ?)?(?:${UNIT})${PLURAL}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+// „Typ 630“, „für 9 Brötchen“ und „à 90 g“ sind keine neuen Zutaten
+const NO_START = /(?:^|[\s(])(?:type?|t|nr\.?|no\.?|für|for|на|à|á|je|ergibt|makes|schritt|step|tag|day)\s$/iu;
+export function splitAmounts(text) {
+  const at = [];
+  let open = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') open += 1;
+    else if (text[i] === ')') open = Math.max(0, open - 1);
+    if (open || (i && !/[\s),.;:*•]/.test(text[i - 1]))) continue;
+    const m = text.slice(i, i + 40).match(AMOUNT_HERE);
+    if (!m || NO_START.test(text.slice(Math.max(0, i - 12), i))) continue;
+    const rest = text.slice(i + m[0].length, i + m[0].length + 40).replace(/^\([^)]{1,30}\) ?/, ''); // „3 (8 oz) blocks“
+    if (!NO_FOOD.test(rest) && (UNIT_HERE.test(rest) || GLUED.test(rest) || /^(?:\p{L}{3}|Ei(?!\p{L}))/u.test(rest))) at.push(i);
+    i += m[0].length - 1;
+  }
+  return [text.slice(0, at[0]), ...at.map((a, k) => text.slice(a, at[k + 1]))].map((x) => x.trim());
+}
