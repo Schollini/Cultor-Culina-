@@ -22,6 +22,7 @@ const PAD = { face: 0.015, clothes: 0.01, packaging: 0.005, cutlery: 0 };
 export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = false } = {}) {
   const px = (b) => [(b[0] / 1000) * H, (b[1] / 1000) * W, (b[2] / 1000) * H, (b[3] / 1000) * W];
   const F = px(food || dish);
+  const D = px(dish || food);
   const long = Math.max(W, H);
   const T = things.map(({ label, box }) => {
     const p = px(box);
@@ -107,6 +108,7 @@ export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = 
   return {
     box: [y0 / H, x0 / W, y1 / H, x1 / W].map((v) => Math.round(v * 10000) / 10),
     cost: best.cost, seen: best.seen, share: best.share, tight: tight(best.R), side: Math.round(Math.min(y1 - y0, x1 - x0)),
+    whole: overlap(best.R, D) / (area(D) || 1), // so viel vom ganzen Gericht samt Teller ist zu sehen
   };
 }
 
@@ -198,10 +200,10 @@ async function look(photos, recipe, opts) {
   }));
 }
 
-// Taugt der saubere Ausschnitt als echtes Foto? 2 = ja, 1 = ordentlich, aber eng oder klein, 0 = nein
+// Taugt der saubere Ausschnitt als echtes Foto? 2 = ja, 1 = ordentlich, aber zu nah dran oder klein, 0 = nein
 function realRank({ real: p, appeal }) {
   if (!p || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
-  return p.cost <= 5.5 && p.tight <= 2.1 && p.share <= 0.9 && p.side >= 640 && appeal >= 8 ? 2 : 1;
+  return p.cost <= 5.5 && p.tight <= 2.1 && p.share <= 0.9 && p.whole >= 0.72 && p.side >= 640 && appeal >= 8 ? 2 : 1;
 }
 const byWorth = (worth) => (a, b) => worth(b) - worth(a);
 const finished = (v) => v.stage === 'finished' && v.sameDish;
@@ -236,8 +238,8 @@ async function check(covers, recipe) {
   return list.map((c, i) => ({ ...c, ...answer[i] }));
 }
 const passed = (c) => c.clean && !c.cut && !c.odd && c.match >= 6 && c.appeal >= 6;
-// Echte Fotos, die schon gut sind, gewinnen; bei engen oder kleinen die aufbereitete Fassung
-const worth = (c) => c.appeal + Math.min(0, c.match - 8) * 0.5 + (c.ai ? 0 : c.rank === 2 ? 4 : -0.5);
+// Echte Fotos, die schon gut sind, gewinnen; bei zu nahen oder kleinen meist die aufbereitete Fassung
+const worth = (c) => c.appeal + Math.min(0, c.match - 8) * 0.5 + (c.ai ? 0 : c.rank === 2 ? 4 : -1.5);
 const bestOf = (covers) => covers.filter(passed).sort(byWorth(worth))[0] || null;
 
 // Gemalte Bilder: Sitzt das Gericht klein oder schief im Bild, etwas näher heran

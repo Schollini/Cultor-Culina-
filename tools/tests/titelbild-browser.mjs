@@ -127,7 +127,7 @@ try {
   ok('Screenshot wird bereinigt', rufe.includes('putzen1+Bild'), rufe.join(','));
   await p.waitForTimeout(400); await foto(p, 'screenshot-vorschau');
   await p.click('[data-shot="again"]');
-  await p.waitForFunction(() => !document.querySelector('.shot-preview'), null, { timeout: 10000 }).catch(() => {});
+  for (let n = 0; n < 100 && !rufe.includes('putzen3+Bild'); n += 1) await p.waitForTimeout(100);
   await p.waitForSelector('.shot-preview', { timeout: 30000 });
   ok('andere Fassung auf Wunsch', rufe.includes('putzen3+Bild'), rufe.join(','));
   await p.click('[data-shot="use"]'); await p.waitForTimeout(600);

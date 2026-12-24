@@ -445,16 +445,20 @@ const PAINT_SIDES = [1024, 768, 512]; // Kantenlänge des fertigen Bilds, immer 
 const MAX_PAINT_BYTES = 900 * 1024; // alle Vorlagen zusammen; sie sind höchstens 512 px groß
 const foodWords = (s, max) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
-const WHOLE = 'The whole dish is completely visible in the middle of the picture, with free space on all four sides.';
-const WALL = ['Behind the table there is only an empty, softly blurred kitchen wall in calm colors.', 'The background is a plain, softly blurred bright kitchen without any people.'];
+const WHOLE = 'The whole dish is completely visible in the center of the picture, the empty table surrounds it on all sides.';
+// Schräg von oben: Man sieht das Essen gut, das Gericht sitzt mittig und dahinter bleibt kaum Platz für Störendes
+const VIEW = [
+  'The camera looks down at the food from above at an angle, so that the table fills most of the picture. Only at the very top there may be a narrow strip of empty, softly blurred kitchen background in calm colors.',
+  'The camera looks down at the food from above at an angle. The empty table fills the whole picture around the dish, nothing else and nobody is visible.',
+];
 const LOOK = 'Realistic food photography, natural light, sharp focus on the food.';
 // putzen: das Foto bleibt, nur Störendes verschwindet · anrichten: Essen, das jemand hochhält, liegt danach
 // auf einem Teller · neu: Bild nur nach dem Rezept, wenn es gar keine brauchbare Vorlage gibt
 function paintPrompt(task, dish, extra, second) {
-  const wall = WALL[second ? 1 : 0];
-  if (task === 'neu') return `Professional food photo of ${dish}.${extra ? ` Main ingredients: ${extra}.` : ''} The finished dish is served in a simple bowl, plate or baking dish that stands on a wooden table. ${WHOLE} ${wall} ${LOOK}`;
-  if (task === 'anrichten') return `Professional food photo of ${dish}. Use the food from the reference photo: same ingredients, same colors, same crust and sauce. It is now served on a simple plate or in a bowl that stands on a wooden table. ${WHOLE} Nothing is held up and nothing floats. ${wall} ${LOOK}`;
-  return `Edit this photo into a professional food photo of ${dish}. Remove every person completely: no face, no body, no clothing, no arms, no hands, no fingers. Remove all captions, subtitles, numbers, stickers, logos, icons and app buttons. Keep the food exactly as it is: same dish, same shape, same ingredients, same colors, same plate or pan, same camera angle. Move the camera back a little. ${WHOLE} Keep the original table and the original light. ${wall} ${LOOK}`;
+  const view = VIEW[second ? 1 : 0];
+  if (task === 'neu') return `Professional food photo of ${dish}.${extra ? ` Main ingredients: ${extra}.` : ''} The finished dish is served in a simple bowl, plate or baking dish that stands on a wooden table. ${view} ${WHOLE} ${LOOK}`;
+  if (task === 'anrichten') return `Professional food photo of ${dish}. Use the food from the reference photo: same ingredients, same colors, same crust and sauce. It is now a full, generous serving on a simple plate or in a bowl that stands on a wooden table; if the reference photo shows only one piece, there are several of them. Nothing is held up and nothing floats. ${view} ${WHOLE} ${LOOK}`;
+  return `Edit this photo into a professional food photo of ${dish}. Remove every person completely: no face, no body, no clothing, no arms, no hands, no fingers. Remove all captions, subtitles, numbers, stickers, logos, icons and app buttons. Keep the food exactly as it is: same dish, same shape, same ingredients, same colors, same plate or pan. Zoom out: the dish takes up only about 60 percent of the picture width. ${view} ${WHOLE} Keep the original table and the original light. ${LOOK}`;
 }
 
 // Tageskontingent aufgebraucht (die App nimmt dann ein anderes Bild)
