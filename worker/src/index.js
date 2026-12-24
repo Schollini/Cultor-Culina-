@@ -15,7 +15,7 @@ function corsHeaders(request) {
   const allow = ALLOWED_ORIGINS.some((re) => re.test(origin)) ? origin : 'https://schollini.github.io';
   return {
     'Access-Control-Allow-Origin': allow,
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     Vary: 'Origin',
   };
@@ -147,6 +147,12 @@ function extractPost(html, canonicalUrl) {
     .filter((u, i, all) => /^https:\/\//i.test(u) && all.indexOf(u) === i)
     .slice(0, 5);
   const cover = covers[0] || '';
+  // Verschiedene Bilder eines Videos, je Bild die Adressen von groß nach klein: das gewählte Titelbild
+  // (bis 2160 px) und das Bild vom Videoanfang (540 px, oft ohne die Schrift des Titelbilds)
+  const web = (list) => [...new Set(list.map((u) => String(u || '').trim()))].filter((u) => /^https:\/\//i.test(u));
+  const frames = item.imagePost
+    ? []
+    : [web([item.video?.cover, ...zoom.slice(0, 2)]), web([item.video?.originCover])].filter((x) => x.length);
   return {
     ok: true,
     desc,
@@ -158,6 +164,7 @@ function extractPost(html, canonicalUrl) {
     images,
     cover,
     covers,
+    frames,
     canonicalUrl,
   };
 }
@@ -291,6 +298,21 @@ function findLdRecipe(html) {
   };
 }
 
+// Vorschaubild der Seite (og:image, twitter:image), als vollständige Adresse
+function previewImages(html, base) {
+  const out = [];
+  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (!/(?:property|name)\s*=\s*["'](?:og:image(?::secure_url|:url)?|twitter:image(?::src)?)["']/i.test(tag)) continue;
+    const raw = decodeEntities((tag.match(/\bcontent\s*=\s*"([^"]*)"/i) || tag.match(/\bcontent\s*=\s*'([^']*)'/i) || [])[1] || '').trim();
+    try {
+      const u = new URL(raw, base).toString();
+      if (/^https?:\/\//i.test(u) && !out.includes(u)) out.push(u);
+    } catch { /* keine Adresse */ }
+  }
+  return out.slice(0, 3);
+}
+
 function mainText(html) {
   let s = html
     .replace(/<(script|style|noscript|svg|nav|header|footer|form|iframe|aside)\b[\s\S]*?<\/\1>/gi, ' ')
@@ -334,7 +356,7 @@ async function handlePage(request, rawUrl) {
     const recipe = findLdRecipe(html);
     const title = plain((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').slice(0, 200);
     const text = recipe?.ingredients?.length ? '' : mainText(html);
-    return json({ ok: true, url: res.url || u.toString(), title, recipe, text }, request);
+    return json({ ok: true, url: res.url || u.toString(), title, recipe, text, images: previewImages(html, res.url || u.toString()) }, request);
   } catch {
     return json({ ok: false, error: 'Die Seite konnte nicht geladen werden.' }, request, 502);
   } finally {
@@ -415,6 +437,61 @@ async function handleYouTube(request, id, env) {
   }
 }
 
+// ---------- Titelbild aufbereiten: Bild-KI bei Cloudflare (Workers AI, 10.000 „Neuronen“ am Tag kostenlos,
+// ein Bild braucht gut 100). Der Dienst nimmt nur feste Aufgaben an, keine freien Anweisungen, sonst nutzen
+// Fremde ihn als Gratis-KI. Gespeichert wird hier nichts.
+const PAINT_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
+const PAINT_SIDE = 1024; // fertiges Bild, quadratisch
+const MAX_PAINT_BYTES = 900 * 1024; // alle Vorlagen zusammen; sie sind höchstens 512 px groß
+const foodWords = (s, max) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+const WHOLE = 'The whole dish is completely visible in the middle of the picture, with free space on all four sides.';
+const WALL = ['Behind the table there is only an empty, softly blurred kitchen wall in calm colors.', 'The background is a plain, softly blurred bright kitchen without any people.'];
+const LOOK = 'Realistic food photography, natural light, sharp focus on the food.';
+// putzen: das Foto bleibt, nur Störendes verschwindet · anrichten: Essen, das jemand hochhält, liegt danach
+// auf einem Teller · neu: Bild nur nach dem Rezept, wenn es gar keine brauchbare Vorlage gibt
+function paintPrompt(task, dish, extra, second) {
+  const wall = WALL[second ? 1 : 0];
+  if (task === 'neu') return `Professional food photo of ${dish}.${extra ? ` Main ingredients: ${extra}.` : ''} The finished dish is served in a simple bowl, plate or baking dish that stands on a wooden table. ${WHOLE} ${wall} ${LOOK}`;
+  if (task === 'anrichten') return `Professional food photo of ${dish}. Use the food from the reference photo: same ingredients, same colors, same crust and sauce. It is now served on a simple plate or in a bowl that stands on a wooden table. ${WHOLE} Nothing is held up and nothing floats. ${wall} ${LOOK}`;
+  return `Edit this photo into a professional food photo of ${dish}. Remove every person completely: no face, no body, no clothing, no arms, no hands, no fingers. Remove all captions, subtitles, numbers, stickers, logos, icons and app buttons. Keep the food exactly as it is: same dish, same shape, same ingredients, same colors, same plate or pan, same camera angle. Move the camera back a little. ${WHOLE} Keep the original table and the original light. ${wall} ${LOOK}`;
+}
+
+async function paint(env, prompt, images, seed) {
+  const form = new FormData();
+  form.append('prompt', prompt);
+  form.append('width', String(PAINT_SIDE));
+  form.append('height', String(PAINT_SIDE));
+  form.append('seed', String(seed));
+  images.forEach((b, i) => form.append(`input_image_${i}`, b, `bild${i}.jpg`));
+  const packed = new Response(form);
+  const out = await env.AI.run(PAINT_MODEL, { multipart: { body: packed.body, contentType: packed.headers.get('content-type') } });
+  if (!out?.image) throw new Error('kein Bild');
+  return Uint8Array.from(atob(out.image), (c) => c.charCodeAt(0));
+}
+
+async function handlePaint(request, env) {
+  if (!ALLOWED_ORIGINS.some((re) => re.test(request.headers.get('Origin') || ''))) return json({ ok: false, error: 'Nicht erlaubt.' }, request, 403);
+  if (!env?.AI) return json({ ok: false, error: 'Die Bild-KI ist nicht eingerichtet.' }, request, 503);
+  if (Number(request.headers.get('Content-Length') || 0) > MAX_PAINT_BYTES) return json({ ok: false, error: 'Das Bild ist zu groß.' }, request, 413);
+  let form;
+  try { form = await request.formData(); } catch { return json({ ok: false, error: 'Ungültige Anfrage.' }, request, 400); }
+  const task = ['anrichten', 'neu'].includes(form.get('aufgabe')) ? form.get('aufgabe') : 'putzen';
+  const dish = foodWords(form.get('gericht'), 120);
+  const images = task === 'neu' ? [] : form.getAll('bild').filter((b) => b && typeof b !== 'string' && b.size).slice(0, 1);
+  if (!dish || (task !== 'neu' && !images.length)) return json({ ok: false, error: 'Es fehlen Angaben zum Gericht.' }, request, 400);
+  if (images.reduce((n, b) => n + b.size, 0) > MAX_PAINT_BYTES) return json({ ok: false, error: 'Das Bild ist zu groß.' }, request, 413);
+  const attempt = Math.min(9, Math.max(1, Math.round(Number(form.get('versuch')) || 1)));
+  try {
+    const bytes = await paint(env, paintPrompt(task, dish, foodWords(form.get('zutaten'), 200), attempt % 2 === 0), images, attempt * 7);
+    return new Response(bytes, { status: 200, headers: { ...corsHeaders(request), 'Content-Type': bytes[0] === 0x89 ? 'image/png' : 'image/jpeg', 'Cache-Control': 'no-store' } });
+  } catch (ex) {
+    // Tageskontingent aufgebraucht: die App nimmt dann ein anderes Bild
+    const used = /neurons|allocation|\b4006\b|\b3036\b|\b429\b/i.test(String(ex?.message || ex));
+    return json({ ok: false, error: used ? 'Das kostenlose Tageskontingent der Bild-KI ist aufgebraucht.' : 'Die Bild-KI hat nicht geantwortet.', used }, request, used ? 429 : 502);
+  }
+}
+
 // Mengenbegrenzung je Internet-Adresse und Minute, damit fremde Programme die kostenlosen Kontingente
 // nicht leeren. Ein Import braucht nur eine Handvoll Abrufe. Ohne die Bindung (Tests) gibt es keine Grenze.
 async function tooMany(request, limiter) {
@@ -430,10 +507,14 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
     }
+    const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/bild') {
+      if (await tooMany(request, env?.LIMIT_KI)) return json({ ok: false, error: 'Zu viele Anfragen. Bitte in einer Minute noch einmal versuchen.' }, request, 429);
+      return handlePaint(request, env);
+    }
     if (request.method !== 'GET') {
       return json({ ok: false, error: 'Nur GET erlaubt.' }, request, 405);
     }
-    const url = new URL(request.url);
     const target = url.searchParams.get('url') || '';
     // Bilder dürfen öfter (ein Import lädt mehrere), Nachschlagen (YouTube, TikTok, Seiten) seltener
     const limiter = url.pathname === '/img' ? env?.LIMIT_BILDER : (target || url.pathname === '/yt') ? env?.LIMIT_IMPORT : null;

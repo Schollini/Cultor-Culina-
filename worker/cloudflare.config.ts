@@ -10,6 +10,9 @@ export default defineConfig({
     env: {
       LIMIT_IMPORT: bindings.rateLimit({ namespace: '1001', simple: { limit: 30, period: 60 } }),
       LIMIT_BILDER: bindings.rateLimit({ namespace: '1002', simple: { limit: 120, period: 60 } }),
+      LIMIT_KI: bindings.rateLimit({ namespace: '1003', simple: { limit: 8, period: 60 } }),
+      // Bild-KI für Titelbilder (kostenlos bis 10.000 Neuronen am Tag, danach Fehler statt Kosten)
+      AI: bindings.ai(),
     },
     logpush: false,
     observability: {
