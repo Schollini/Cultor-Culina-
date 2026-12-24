@@ -86,7 +86,15 @@ test('Ansehen: eine Anfrage für alle Bilder, das günstige Modell zuerst, kaput
 test('Ansehen: ist das günstige Modell überlastet, springt ein anderes ein', async (t) => {
   const log = gemini(t, (n) => (n === 1 ? new Response('{"error":{"message":"high demand"}}', { status: 503 }) : { images: [{ index: 0, stage: 'none' }] }));
   await AI.viewPhotos([foto()], REZEPT);
-  assert.deepEqual(log.map((x) => x.modell), ['gemini-3.5-flash-lite', 'gemini-3.6-flash']);
+  assert.deepEqual(log.map((x) => x.modell), ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+});
+
+test('Ansehen: die wenigen Anfragen der großen Modelle bleiben für die Rezepte, auch wenn alles überlastet ist', async (t) => {
+  const log = gemini(t, () => new Response('{"error":{"message":"high demand"}}', { status: 503 }));
+  await assert.rejects(AI.viewPhotos([foto()], REZEPT), AI.AiError);
+  const modelle = log.map((x) => x.modell);
+  assert.ok(!modelle.includes('gemini-3.6-flash') && !modelle.includes('gemini-3.8-flash'), modelle.join(', '));
+  assert.equal(modelle.length, 6); // jedes der drei Modelle zweimal
 });
 
 test('Prüfen: nur ein klares Nein zu Personen und Schrift zählt', async (t) => {

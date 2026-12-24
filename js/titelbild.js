@@ -200,9 +200,10 @@ async function look(photos, recipe, opts) {
   }));
 }
 
-// Taugt der saubere Ausschnitt als echtes Foto? 2 = ja, 1 = ordentlich, aber zu nah dran oder klein, 0 = nein
-function realRank({ real: p, appeal }) {
-  if (!p || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
+// Taugt der saubere Ausschnitt als echtes Foto? 2 = ja, 1 = ordentlich, aber zu nah dran oder klein, 0 = nein.
+// Hochgehaltenes Essen (Löffel, Gabel) wird immer zur Nahaufnahme und taugt deshalb nicht
+function realRank({ real: p, appeal, held }) {
+  if (!p || held || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
   return p.cost <= 5.5 && p.tight <= 2.1 && p.share <= 0.9 && p.whole >= 0.72 && p.side >= 640 && appeal >= 8 ? 2 : 1;
 }
 const byWorth = (worth) => (a, b) => worth(b) - worth(a);

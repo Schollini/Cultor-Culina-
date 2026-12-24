@@ -147,11 +147,11 @@ export function timeLimit(ms, parent = null) {
 // Erst das gewählte Modell. Antwortet es nach 8 s nicht, läuft zusätzlich ein zweites mit und die
 // erste brauchbare Antwort gewinnt. Bei Serverfehler oder Kontingent kommt sofort das nächste dran.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das schlechter liest.
-// prefer: dieses Modell zuerst statt des gewählten.
+// only: genau diese Modelle, statt des gewählten und seiner Ersatzmodelle.
 const isLite = (id) => /lite/i.test(id);
-function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS, prefer = '' } = {}) {
-  const first = prefer || getModel();
-  const queue = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS, only = null } = {}) {
+  const first = getModel();
+  const queue = only ? [...only] : [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
   return new Promise((resolve, reject) => {
     const open = new Set();
     const retried = new Set();
@@ -1172,9 +1172,10 @@ async function readLink(url, { meta, extraText, onStage, signal }) {
 }
 
 // ---------- Titelbild: Bilder ansehen und fertige Bilder prüfen (Ablauf in js/titelbild.js)
-// Flash-Lite zuerst: sieht hier genauso gut, ist schneller und hat das größte kostenlose Kontingent
-const EYE_MODEL = 'gemini-3.5-flash-lite';
-const HEDGE_EYE_MS = 12000;
+// Eigene Modelle: Die beiden Flash-Lite sehen hier genauso gut, sind schneller und haben das größte kostenlose
+// Kontingent (je 500 am Tag). So bleiben die wenigen Anfragen der großen Modelle für die Rezepte übrig.
+const EYE_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'];
+const HEDGE_EYE_MS = 7000;
 const BOX = { type: 'array', items: { type: 'integer' }, minItems: 4, maxItems: 4 };
 const clampBox = (b) => {
   if (!Array.isArray(b) || b.length !== 4 || !b.every((v) => Number.isFinite(Number(v)))) return null;
@@ -1202,7 +1203,7 @@ async function askAboutImages(blobs, prompt, fields, timeoutMs) {
     return data.images;
   };
   try {
-    const { data } = await withFallback(run, limit.signal, { prefer: EYE_MODEL, hedgeMs: HEDGE_EYE_MS });
+    const { data } = await withFallback(run, limit.signal, { only: EYE_MODELS, hedgeMs: HEDGE_EYE_MS });
     return blobs.map((_, i) => data.find((x) => x?.index === i) || null);
   } finally {
     limit.done();
