@@ -80,7 +80,7 @@ try {
     r = await rezept();
     ok('Störendes entfernt die Bild-KI', r.ai === 'clean' && rufe.includes('putzen1+Bild'), `${r.ai} ${rufe.join(',')}`);
     ok('gezeigt wird die bereinigte Fassung', (await farbeMitte())[2] > 150, String(await farbeMitte()));
-    ok('Kennzeichnung bei der Quelle', (await p.textContent('.recipe')).includes('mit KI bereinigt'));
+    ok('Kennzeichnung bei der Quelle', (await p.textContent('.recipe')).includes('mit KI bearbeitet'));
     await foto(p, 'rezept-bereinigt');
 
     // 3. Erste Fassung fällt durch: zweiter Versuch, das durchgefallene Bild kommt nie in die App
@@ -145,7 +145,7 @@ try {
     await auswahlOffen();
     const schilder = await p.locator('.frame-tag').allTextContents();
     const gemacht = 1 + rufe.filter((x) => /putzen|neu/.test(x)).length;
-    ok('Auswahl zeigt Foto, bereinigte Fassung und KI-Bild', schilder.includes('aus dem Video') && schilder.includes('mit KI bereinigt') && schilder.includes('KI-Bild'), schilder.join(' | '));
+    ok('Auswahl zeigt Foto, bereinigte Fassung und KI-Bild', schilder.includes('aus dem Video') && schilder.includes('mit KI bearbeitet') && schilder.includes('KI-Bild'), schilder.join(' | '));
     ok('durchgefallene Bilder fehlen in der Auswahl', schilder.length === gemacht - 1, `${schilder.length} von ${gemacht}`);
     ok('Auswahl ohne Überbreite', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await foto(p, 'auswahl');
