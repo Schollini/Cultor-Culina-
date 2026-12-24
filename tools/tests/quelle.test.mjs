@@ -321,3 +321,40 @@ test('Tipps ohne KI: das Wort „Tipp:“ steht nicht noch einmal davor', () => 
   const r = recipeFromSource(readSource('Zutaten:\n300 g Nudeln\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln in Salzwasser kochen.\n2. Zwiebel anbraten und Sahne dazugeben.\n\nTipp: etwas Nudelwasser macht die Soße cremiger.'));
   assert.deepEqual(r.tips, ['Etwas Nudelwasser macht die Soße cremiger.']);
 });
+
+test('Ausgeschriebene Mengen in der Zutatenliste, in drei Sprachen', () => {
+  const liste = (text, lang) => recipeFromSource(readSource(text), lang).ingredients.map((i) => [i.amount, i.unit, i.name].filter(Boolean).join(' '));
+  assert.deepEqual(liste('Ein Traum für alle!\nZutaten:\neine Zwiebel\nein EL Öl\neine halbe Paprika\nein halber Liter Milch\nzwei Eier\nein paar Blätter Basilikum\n300 g Nudeln\n\nZubereitung:\nAlles vermengen und 20 Minuten backen.', 'de'),
+    ['1 Zwiebel', '1 EL Öl', '0.5 Paprika', '0.5 l Milch', '2 Eier', 'Blätter Basilikum', '300 g Nudeln']);
+  assert.deepEqual(liste('Ingredients:\none onion\nhalf a cup of sugar\na cup of flour\ntwo eggs\n\nMethod:\nMix everything and bake for 20 minutes.', 'en'), ['1 Onion', '0.5 cup Sugar', '1 cup Flour', '2 Eggs']);
+  assert.deepEqual(liste('Ингредиенты:\nполстакана воды\nпол чайной ложки соли\nдва яйца\n200 г муки\n\nПриготовление:\nСмешайте всё и выпекайте 20 минут.', 'ru'), ['0.5 стакана Воды', '0.5 ч. л. Соли', '2 Яйца', '200 г Муки']);
+});
+
+test('Russische Zeilen: Was hinter dem Doppelpunkt steht, geht nicht verloren', () => {
+  const { lines } = readSource('Ингредиенты:\n500 г творога\nСпеции: паприка, карри\n2 ст.л. с горкой какао\n2 яйца\n\nДля соуса:\n200 г сметаны\n\nПриготовление:\nСмешайте творог и яйца.');
+  assert.deepEqual(lines.filter((l) => l.kind === 'ingr').map((l) => [l.group, l.text]), [['', '500 г творога'], ['', 'Специи: паприка, карри'], ['', '2 ст.л. с горкой какао'], ['', '2 яйца'], ['Для соуса', '200 г сметаны']]);
+});
+
+test('Ohne Überschrift: Die letzte Zeile „Salz, Pfeffer“ und das Ende einer Aufzählung gehören zur Liste', () => {
+  const namen = (text, lang) => recipeFromSource(readSource(text), lang).ingredients.map((i) => i.name);
+  assert.deepEqual(namen('Kartoffelsalat\n1kg Kartoffeln\n250ml Brühe\n4 EL Öl\nSalz, Pfeffer, Schnittlauch\n\nKartoffeln kochen und in Scheiben schneiden. Mit heißer Brühe und Öl verrühren.', 'de'), ['Kartoffeln', 'Brühe', 'Öl', 'Salz, Pfeffer, Schnittlauch']);
+  assert.deepEqual(namen('Creamy Garlic Pasta (serves 2)\n200g spaghetti, 4 cloves garlic, 200ml cream, 1 tbsp butter, parsley\nCook the pasta. Fry the garlic in butter for 1 minute, add cream and toss with the pasta.', 'en'), ['Spaghetti', 'Garlic', 'Cream', 'Butter', 'Parsley']);
+  assert.equal(titleIn(readSource('Creamy Garlic Pasta (serves 2)\n200g spaghetti, 4 cloves garlic, 200ml cream')), 'Creamy Garlic Pasta');
+});
+
+test('„Saft einer halben Zitrone“ hat eine Menge', () => {
+  const r = recipeFromSource(readSource('Zutaten:\nSaft einer halben Zitrone\nAbrieb von einer Orange\n300 g Nudeln\n2 EL Öl\n\nZubereitung:\nAlles vermengen und 20 Minuten backen.'), 'de');
+  assert.deepEqual(r.ingredients.map((i) => [i.amount, i.name, i.note]), [[0.5, 'Zitrone', 'Saft'], [1, 'Orange', 'Abrieb'], [300, 'Nudeln', ''], [2, 'Öl', '']]);
+});
+
+test('Nach einer Leerzeile endet die Gruppe, die direkt über ihren Mengen stand', () => {
+  const { lines } = readSource('Reisbowl\nZutaten für 2 Personen\n\n350g Reis\n250g Lachsfilet\n\nSauce\n200g Skyr\n2 EL Mayonnaise\nSalz & Pfeffer\n\n1 Avocado\n1/2 Gurke\nSesamkörner');
+  assert.deepEqual(lines.filter((l) => l.kind === 'ingr').map((l) => `${l.group}|${l.text}`), ['|350g Reis', '|250g Lachsfilet', 'Sauce|200g Skyr', 'Sauce|2 EL Mayonnaise', 'Sauce|Salz & Pfeffer', '|1 Avocado', '|1/2 Gurke', '|Sesamkörner']);
+  // Leerzeilen zwischen allen Zeilen sagen nichts aus
+  assert.deepEqual(readSource('Zutaten:\n\nTeig:\n\n200 g Mehl\n\n2 Eier\n\n100 g Zucker').lines.filter((l) => l.kind === 'ingr').map((l) => l.group), ['Teig', 'Teig', 'Teig']);
+});
+
+test('Links, Gruß und Name nach der Zutatenliste sind keine Zutaten', () => {
+  const { lines } = readSource('Zutaten:\n1 Ei, 500g Mehl, 100g Butter, Hefe\n\nZum Drucken:\nhttps://example.org/rezept\n\n*****Bratapfelkuchen*****\nhttps://youtu.be/abc\n*****Apfeltaschen*****\nhttps://youtu.be/def\n\nLiebe Grüße,\n\nGaston');
+  assert.deepEqual(lines.filter((l) => l.kind === 'ingr').map((l) => l.text), ['1 Ei', '500g Mehl', '100g Butter', 'Hefe']);
+});

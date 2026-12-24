@@ -103,3 +103,66 @@ test('Mehrere Zutaten ohne Trennung in einer Zeile', () => {
 test('Einheiten übersetzen', () => {
   assert.deepEqual([unitName('clove', 'de'), unitName('clove', 'ru'), unitName('g', 'ru'), unitName('nix', 'de')], ['Zehe', 'зубчик', 'г', '']);
 });
+
+test('Russische Löffel, Gläser und Zehen in allen Schreibweisen', () => pruefe([
+  ['2 ст. ложки сахара', 2, 0, 'ст. л.', 'сахара', ''],
+  ['1 чайная ложка соли', 1, 0, 'ч. л.', 'соли', ''],
+  ['Соль - 3 стол.л.', 3, 0, 'ст. л.', 'Соль', ''],
+  ['Соль - 0,5-1 ст. ложка (по вкусу)', 0.5, 1, 'ст. л.', 'Соль', 'по вкусу'],
+  ['Мука - 2 стак.', 2, 0, 'стак.', 'Мука', ''],
+  ['Чеснок - 4 зубч.', 4, 0, 'зубч.', 'Чеснок', ''],
+  ['1 головка чеснока', 1, 0, 'головка', 'чеснока', ''],
+  ['2 ст.л. с горкой какао', 2, 0, 'ст. л.', 'какао', 'с горкой'],
+  ['Перец - на кончике ножа', 0, 0, '', 'Перец', 'на кончике ножа'],
+  ['Соль, перец по вкусу', 0, 0, '', 'Соль, перец', 'по вкусу'],
+]));
+
+test('„1 und ½ TL“ ist eine Zahl', () => pruefe([
+  ['1 und 1/2 TL Salz', 1.5, 0, 'TL', 'Salz', ''],
+  ['1 and ½ cups milk', 1.5, 0, 'cups', 'milk', ''],
+]));
+
+test('„Salz eine Prise“ und „Соль щепотка“ ohne Trennzeichen', () => pruefe([
+  ['Соль щепотка', 1, 0, 'щепотка', 'Соль', ''],
+  ['Salz eine Prise', 1, 0, 'Prise', 'Salz', ''],
+  ['Eine gute Prise Salz', 1, 0, 'Prise', 'Salz', 'reichlich'],
+]));
+
+test('Ein Eigenschaftswort vor der Einheit wird zum Zusatz', () => pruefe([
+  ['1 kleine Dose Mais', 1, 0, 'Dose', 'Mais', 'klein'],
+  ['2 gehäufte EL Mehl', 2, 0, 'EL', 'Mehl', 'gehäuft'],
+  ['1 EL (gehäuft) Mehl', 1, 0, 'EL', 'Mehl', 'gehäuft'],
+  ['1 großer Bund Petersilie', 1, 0, 'Bund', 'Petersilie', 'groß'],
+  ['3 dicke Scheiben Brot', 3, 0, 'Scheiben', 'Brot', 'dick'],
+  ['1 large handful spinach', 1, 0, 'handful', 'spinach', 'large'],
+  ['1 большая щепотка соли', 1, 0, 'щепотка', 'соли', 'большая'],
+  ['1 große Tasse Mehl', 1, 0, 'große Tasse', 'Mehl', ''], // eigene Einheit
+  ['2 große Zwiebeln', 2, 0, '', 'große Zwiebeln', ''], // keine Einheit
+]));
+
+test('Menge hinter dem Namen mit Größe: „Eier - 3 große“', () => pruefe([
+  ['Eier - 3 große', 3, 0, '', 'Eier', 'groß'],
+  ['Eggs: 2 large', 2, 0, '', 'Eggs', 'large'],
+  ['Лук - 1 средняя', 1, 0, '', 'Лук', 'средняя'],
+  ['Portionen: 4 große', 0, 0, '', 'Portionen: 4 große', ''],
+]));
+
+test('„Saft 1/2 Zitrone“: Die Menge gehört zur Frucht', () => pruefe([
+  ['Saft 1/2 Zitrone', 0.5, 0, '', 'Zitrone', 'Saft'],
+  ['• Juice of 1/2 Lime', 0.5, 0, '', 'Lime', 'juice'],
+  ['Saft und Abrieb von 1 Bio-Zitrone', 1, 0, '', 'Bio-Zitrone', 'Saft und Abrieb'],
+  ['сок 1/2 лимона', 0.5, 0, '', 'лимона', 'сок'],
+  ['Saft 100 ml', 100, 0, 'ml', 'Saft', ''],
+]));
+
+test('Wörter vor der Menge: „je 1 TL“, „max. 3 EL“, „knapp 200 ml“', () => {
+  pruefe([
+    ['je 1 TL Salz und Pfeffer', 1, 0, 'TL', 'Salz und Pfeffer', 'je'],
+    ['max. 3 EL Milch', 3, 0, 'EL', 'Milch', 'max.'],
+    ['evtl. 1-2 EL Wasser', 1, 2, 'EL', 'Wasser', 'evtl.'],
+    ['Optional: 1 TL Chili', 1, 0, 'TL', 'Chili', 'optional'],
+    ['knapp 200 ml Milch', 200, 0, 'ml', 'Milch', ''],
+    ['bis zu 3 Tage haltbar', 0, 0, '', 'bis zu 3 Tage haltbar', ''],
+  ]);
+  assert.equal(parseIngredient('knapp 200 ml Milch').about, true);
+});
