@@ -61,6 +61,55 @@ export async function info(blob) {
 // Mittlerer Helligkeitsunterschied zweier Fingerabdrücke: unter 6 ist es dasselbe Bild
 export const unlike = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
 
+// Einfarbige Balken und Zierstreifen am Bildrand (Kinobalken, Senderleiste), je als Box in 0–1000.
+// Ein Balken ist völlig gleichfarbig und endet an einer geraden Kante über die ganze Breite. Ein heller Tisch
+// oder Hintergrund, der bis zum Rand reicht, hat keine solche Kante und zählt deshalb nicht.
+export async function bars(blob) {
+  const { img, url } = await load(blob);
+  try {
+    const k = Math.min(1, 640 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * k));
+    const h = Math.max(1, Math.round(img.naturalHeight * k));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    // Eine Reihe quer zum Balken: n Punkte ab start, je step weiter
+    const plain = (start, step, n) => {
+      const mid = [0, 1, 2].map((ch) => Array.from({ length: n }, (_, i) => d[(start + i * step) * 4 + ch]).sort((p, q) => p - q)[n >> 1]);
+      let same = 0;
+      for (let i = 0; i < n; i += 1) { const o = (start + i * step) * 4; if (Math.max(Math.abs(d[o] - mid[0]), Math.abs(d[o + 1] - mid[1]), Math.abs(d[o + 2] - mid[2])) <= 6) same += 1; }
+      return same >= n * 0.86;
+    };
+    const jump = (from, to, step, n) => {
+      let far = 0;
+      for (let i = 0; i < n; i += 1) { const o = (from + i * step) * 4; const q = (to + i * step) * 4; if (Math.max(Math.abs(d[o] - d[q]), Math.abs(d[o + 1] - d[q + 1]), Math.abs(d[o + 2] - d[q + 2])) > 20) far += 1; }
+      return far >= n * 0.5;
+    };
+    // Vom Rand nach innen, solange die Reihen einfarbig sind: Die letzte Kante über die ganze Breite ist das
+    // Ende des Balkens. line(i) ist die i-te Reihe, size ihre Anzahl
+    const depth = (line, step, n, size) => {
+      let end = 0;
+      for (let i = 1; i < size * 0.4 && (plain(line(i), step, n) || plain(line(i - 1), step, n)); i += 1) {
+        if (jump(line(i - 1), line(i + 2), step, n)) end = i + 2;
+      }
+      return end / size;
+    };
+    const top = depth((i) => i * w, 1, w, h);
+    const bottom = depth((i) => (h - 1 - i) * w, 1, w, h);
+    const left = depth((i) => i, w, h, w);
+    const right = depth((i) => w - 1 - i, w, h, w);
+    return [
+      top && [0, 0, top, 1], bottom && [1 - bottom, 0, 1, 1], left && [0, 0, 1, left], right && [0, 1 - right, 1, 1],
+    ].filter(Boolean).map((b) => b.map((v) => Math.round(v * 1000)));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 // Ausschnitt eines Videobilds wie ein Foto entwickeln: flaue Bilder bekommen Schwarz und Weiß zurück,
 // dunkle werden heller, die Farben etwas kräftiger. Gute Bilder bleiben fast unverändert.
 export async function develop(blob, max, crop = null, q = 0.93) {

@@ -46,6 +46,16 @@ test('Sauberer Ausschnitt enthält nichts Störendes, notfalls gibt es keinen', 
   assert.ok(planCrop(HANDY, { food, dish: food, things: [{ label: 'cutlery', box: [500, 500, 700, 900] }] }, { clean: true }).seen > 0.97);
 });
 
+test('Balken am Bildrand kommt nicht mit ins Titelbild, auch nicht in die Vorlage für die Bild-KI', () => {
+  const bild = { w: 1920, h: 1080 }; // Lasagne aus einem YouTube-Video mit weißer Senderleiste unten
+  const teile = { food: [336, 238, 700, 690], dish: [293, 192, 838, 805], things: [{ label: 'bar', box: [908, 0, 1000, 1000] }] };
+  for (const clean of [true, false]) {
+    const p = planCrop(bild, teile, { clean });
+    assert.ok(p.box[2] <= 908, `${clean} ${p.box}`);
+    assert.ok(p.seen === 1 && p.whole > 0.85, `${p.seen} ${p.whole}`);
+  }
+});
+
 test('Für die Bild-KI zählt das ganze Gericht, Störendes darf im Ausschnitt liegen', () => {
   const food = [420, 100, 800, 900];
   const p = planCrop(HANDY, { food, dish: food, things: [{ label: 'text', box: [560, 0, 660, 1000] }, { label: 'face', box: [0, 200, 250, 800] }] });

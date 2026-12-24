@@ -1260,7 +1260,7 @@ export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
     'seen: in höchstens 15 Wörtern, was zu sehen ist.',
     'people: true, sobald irgendwo auch nur teilweise ein Mensch zu sehen ist: Finger, Hand, Arm, Haut, Kleidung an einem Körper, Haare, Gesicht, auch unscharf, klein, am Rand oder gespiegelt.',
     'writing: true, sobald Schrift, Buchstaben, Zahlen, ein Logo oder ein Wasserzeichen zu sehen sind.',
-    'icons: true, sobald etwas Aufgesetztes zu sehen ist: Herz, Sprechblase, Emoji, Pfeil, Sticker, Knöpfe oder Leisten einer App, auch klein am Rand.',
+    'icons: true, sobald etwas Aufgesetztes zu sehen ist: Herz, Sprechblase, Emoji, Pfeil, Sticker, Knöpfe oder Leisten einer App, einfarbiger Balken, Streifen oder Rahmen am Bildrand, auch wenn es klein ist.',
     'cropped: true, wenn der Bildrand so viel vom Gericht wegnimmt, dass man nicht erkennt, was es ist oder wie es angerichtet ist. In Stücke geschnittenes Essen ist damit nicht gemeint.',
     'odd: true, wenn etwas unnatürlich aussieht: schwebendes Essen, verformtes Geschirr oder Besteck, verschmolzene Teile, unmögliche Schatten, Reste von entfernten Dingen.',
     'match: 0–10, wie gut das Gericht zum Rezept passt.',

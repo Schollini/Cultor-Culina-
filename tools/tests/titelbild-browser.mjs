@@ -64,6 +64,20 @@ try {
   let r;
   const auswahlOffen = async () => { await p.waitForFunction(() => document.querySelector('.sheet-title')?.textContent === 'Titelbild wählen', null, { timeout: 60000 }); await p.waitForTimeout(400); return p.textContent('.sheet-sub'); };
   if (teil !== 'auswahl') {
+    // Senderleiste mit farbigem Strich am unteren Rand ist ein Balken, ein heller Tisch bis zum Rand nicht
+    const balken = await p.evaluate(async () => {
+      const Img = await import('/js/images.js');
+      const bild = async (leiste) => {
+        const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const x = c.getContext('2d');
+        x.fillStyle = '#f4f2ee'; x.fillRect(0, 0, 1280, 720);
+        for (let i = 0; i < 400; i += 1) { x.fillStyle = `hsl(${20 + (i % 30)} 60% ${35 + (i % 40)}%)`; x.beginPath(); x.arc(640 + Math.cos(i) * (i * 0.6), 360 + Math.sin(i) * (i * 0.6), 30, 0, 7); x.fill(); }
+        if (leiste) { x.fillStyle = '#c00'; x.fillRect(0, 640, 1280, 12); x.fillStyle = '#fff'; x.fillRect(0, 652, 1280, 68); x.fillStyle = '#222'; x.font = '26px Arial'; x.fillText('sender.de', 1100, 695); }
+        return Img.bars(await new Promise((fertig) => { c.toBlob(fertig, 'image/jpeg', 0.9); }));
+      };
+      return [await bild(true), await bild(false)];
+    });
+    ok('Balken am Bildrand', balken[0].length === 1 && Math.abs(balken[0][0][0] - 888) < 8 && balken[0][0][2] === 1000 && !balken[1].length, JSON.stringify(balken));
+
     // 1. Gutes Foto: bleibt echt, keine Bild-KI
     await importiere();
     ok('Hinweis, solange das Bild entsteht', (await p.textContent('.recipe')).includes('Titelbild entsteht') || await p.locator('[data-hero-img]').count() === 1);

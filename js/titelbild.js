@@ -15,10 +15,10 @@ const FORMATS = [0.8, 0.88, 1, 1.12, 1.25, 1.4, 1.55];
 // Wie sehr ein Teil stört, wenn die Bild-KI es danach noch entfernt
 const WEIGHT = { face: 5, skin: 2.5, clothes: 2.5, app: 3, logo: 1.5, text: 1.5, sticker: 1.5, packaging: 2, cutlery: 0.2 };
 // Sicherheitsabstand um Störendes, bezogen auf die lange Bildseite
-const PAD = { face: 0.015, clothes: 0.01, packaging: 0.005, cutlery: 0 };
+const PAD = { face: 0.015, clothes: 0.01, packaging: 0.005, bar: 0.004, cutlery: 0 };
 
 // Bester Ausschnitt: das ganze Gericht mittig, mit Rand auf allen Seiten, nicht zu nah und nicht zu weit weg.
-// clean: es darf nichts Störendes darin sein (nur Besteck), sonst null.
+// clean: es darf nichts Störendes darin sein (nur Besteck), sonst null. Balken am Bildrand gehören nie dazu.
 export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = false } = {}) {
   const px = (b) => [(b[0] / 1000) * H, (b[1] / 1000) * W, (b[2] / 1000) * H, (b[3] / 1000) * W];
   const F = px(food || dish);
@@ -45,19 +45,20 @@ export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = 
     for (const t of T) {
       const o = overlap(R, t.box);
       if (!o) continue;
-      if (clean && t.label !== 'cutlery') return null;
+      if (t.label === 'bar' || (clean && t.label !== 'cutlery')) return null;
       bad += (WEIGHT[t.label] || 2) * (0.35 + (3 * o) / (cw * ch));
     }
     const share = (seen * size) / (cw * ch);
+    const whole = overlap(R, D) / (area(D) || 1); // so viel vom ganzen Gericht samt Teller ist zu sehen
     // Fehlender Rand ums Essen; endet dort schon das Foto, zählt es weniger
     const gap = (d, side, edge) => Math.min(1.6, Math.max(0, 0.07 - d / side) / 0.07) * (edge ? 0.35 : 1);
     const margin = gap(F[0] - R[0], ch, R[0] < 2) + gap(R[2] - F[2], ch, R[2] > H - 2) + gap(F[1] - R[1], cw, R[1] < 2) + gap(R[3] - F[3], cw, R[3] > W - 2);
-    const cost = (1 - seen) * 55 + margin * 2.6
+    const cost = (1 - seen) * 55 + (1 - whole) * 10 + margin * 2.6
       + Math.hypot((cx - (left + cw / 2)) / cw, (cy - (top + ch / 2)) / ch) * 9
       + Math.max(0, 0.34 - share) * 60 + Math.max(0, share - 0.8) * 12
       + (Math.max(0, 640 - Math.min(cw, ch)) / 640) * 14
       + Math.abs(Math.log(a / 1.05)) * 3 + bad;
-    return { a, k, x: left, y: top, cost, R, seen, share };
+    return { a, k, x: left, y: top, cost, R, seen, share, whole };
   };
   // Wie viel Rand ums Essen am Ende fehlt (0 = rundherum Platz, 4 = auf allen Seiten angeschnitten)
   const tight = ([y0, x0, y1, x1]) => [[F[0] - y0, y1 - y0], [y1 - F[2], y1 - y0], [F[1] - x0, x1 - x0], [x1 - F[3], x1 - x0]]
@@ -107,8 +108,7 @@ export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = 
   const [y0, x0, y1, x1] = best.R;
   return {
     box: [y0 / H, x0 / W, y1 / H, x1 / W].map((v) => Math.round(v * 10000) / 10),
-    cost: best.cost, seen: best.seen, share: best.share, tight: tight(best.R), side: Math.round(Math.min(y1 - y0, x1 - x0)),
-    whole: overlap(best.R, D) / (area(D) || 1), // so viel vom ganzen Gericht samt Teller ist zu sehen
+    cost: best.cost, seen: best.seen, share: best.share, whole: best.whole, tight: tight(best.R), side: Math.round(Math.min(y1 - y0, x1 - x0)),
   };
 }
 
@@ -184,8 +184,8 @@ const twice = (fn) => fn().catch(() => wait(3000).then(fn));
 
 async function look(photos, recipe, opts) {
   const all = (await Promise.all(photos.map(async (p) => {
-    const size = await Img.info(p.blob).catch(() => null);
-    return size && Math.min(size.w, size.h) >= 200 ? { ...p, size } : null;
+    const [size, bars] = await Promise.all([Img.info(p.blob), Img.bars(p.blob)]).catch(() => []);
+    return size && Math.min(size.w, size.h) >= 200 ? { ...p, size, bars } : null;
   }))).filter(Boolean).sort((a, b) => (b.size.w * b.size.h) - (a.size.w * a.size.h));
   // Dasselbe Bild in kleiner nicht noch einmal ansehen
   const list = all.filter((p, i) => !all.slice(0, i).some((o) => Img.unlike(o.size.print, p.size.print) < 6)).slice(0, 12);
@@ -196,6 +196,7 @@ async function look(photos, recipe, opts) {
   return packs.flatMap(([part], k) => part.map((p, i) => {
     const v = { ...p, ...seen[k][i] };
     if (v.stage === 'none') return v;
+    v.things = [...v.things, ...p.bars.map((box) => ({ label: 'bar', box }))];
     return { ...v, real: planCrop(v.size, v, { clean: true }), wide: planCrop(v.size, v) };
   }));
 }
@@ -320,7 +321,7 @@ export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
     ...(fromVideo && from.length ? [] : [paint(job, recipe, null, nr), webPhotos(recipe, 2).catch(() => [])]),
     ...(from.length ? [] : [paint(job, recipe, null, nr + 1)]),
   ]);
-  const good = (await check(made.flat(), recipe)).filter((c) => c.clean && c.match >= 5);
+  const good = (await check(made.flat(), recipe)).filter((c) => c.clean && c.match >= 5 && (!c.web || c.appeal >= 7));
   if (!good.length && (job.trouble || usedUntil())) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
   return Promise.all(good.sort(byWorth(worth)).slice(0, 8).map(finish));
 }
