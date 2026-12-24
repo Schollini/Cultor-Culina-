@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { checkRecipe, fillIn, isWhole, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn } from './quelle.js';
+import { checkRecipe, fillIn, isWhole, languageOf, numberedText, numbersIn, pageSource, readSource, recipeFromSource, servingsIn, tinIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -707,9 +707,9 @@ function recipeWithoutAi(src) {
   const own = recipeFromSource(src, getLang());
   if (!own) return null;
   const title = src.facts.title || src.lines.find((l) => l.kind === 'text')?.text || '';
-  const recipe = normRecipe({ ...own, isRecipe: true, title: title.replace(/#\S+/g, '').trim().slice(0, 90) || tr_('recipe_fallback'), description: src.facts.description, servings: servingsIn(src)[0] || 0, prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
+  const recipe = normRecipe({ ...own, isRecipe: true, title: title.replace(/#\S+/g, '').trim().slice(0, 90) || tr_('recipe_fallback'), description: src.facts.description, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
-  return { ...recipe, problem: tr_('source_no_ai'), noAi: true };
+  return { ...recipe, incomplete: !recipe.steps.length, problem: tr_('source_no_ai'), noAi: true };
 }
 
 // media: ein Video, das zur Vorlage gehört. Dann dürfen Zutaten und Schritte auch von dort kommen.
@@ -728,7 +728,7 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
       return { recipe: own, model: '' };
     }
     const { data, model } = answer;
-    const opts = { lang, sameLang: String(data?.language || lang).toLowerCase().slice(0, 2) === lang, open: !!media };
+    const opts = { lang, language: languageOf(src, data, lang), open: !!media };
     if (data?.isRecipe === false || !String(data?.title || '').trim()) {
       const { noAi, ...own } = (alone && isWhole(src) && recipeWithoutAi(src)) || {};
       return { recipe: noAi ? { ...own, problem: '' } : normRecipe({ ...data, isRecipe: false }), model };
@@ -744,7 +744,7 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
       foreign = !more;
     }
     const { servings, servingsGuess } = servingsOf(data, src);
-    const form = String(data.yield || '');
+    const form = String(data.yield || '') || (opts.language === lang ? tinIn(src) : '');
     const inSource = numbersIn(numberedText(src).replace(/^\d+\| /gm, '') + ' ' + (src.facts.yield || ''));
     const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
     recipe.problem = [sourceHints(data, recipe), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');

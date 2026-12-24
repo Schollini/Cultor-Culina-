@@ -45,11 +45,13 @@ test('Alles in einer Zeile: Überschriften, Aufzählungen und Sätze werden getr
   assert.deepEqual(arten(readSource('Für die Fladen 200 g Mehl. Ganzes Rezept: https://kochbuch.invalid/fladen')), ['text: Für die Fladen 200 g Mehl.', 'noise: Ganzes Rezept: https://kochbuch.invalid/fladen']);
 });
 
-test('Gruppen aus Zwischenüberschriften, zweites Rezept bekommt eine eigene Nummer', () => {
-  const src = readSource('ZUTATEN\nFür den Teig:\n300 g Mehl\n1 Ei\nFür den Belag:\n500 g Äpfel\n\nZutaten für die Soße:\n200 ml Milch');
+test('Gruppen aus Zwischenüberschriften, erst nach den Schritten oder in einer anderen Sprache beginnt ein neues Rezept', () => {
+  const src = readSource('ZUTATEN\nFür den Teig:\n300 g Mehl\n1 Ei\nFür den Belag:\n500 g Äpfel\n\nZutaten für die Soße:\n200 ml Milch\n\nZubereitung:\nAlles verrühren und backen.\n\nZutaten für das Eis:\n100 g Sahne');
   const zutaten = src.lines.filter((l) => l.kind === 'ingr');
-  assert.deepEqual(zutaten.map((l) => l.group), ['Für den Teig', 'Für den Teig', 'Für den Belag', 'Für die Soße']);
-  assert.deepEqual(zutaten.map((l) => l.block), [1, 1, 1, 2]);
+  assert.deepEqual(zutaten.map((l) => l.group), ['Für den Teig', 'Für den Teig', 'Für den Belag', 'Für die Soße', 'Für das Eis']);
+  assert.deepEqual(zutaten.map((l) => l.block), [1, 1, 1, 1, 2]);
+  const zwei = readSource('Zutaten:\n300 g Mehl\n1 Ei\n\nIngredients:\n300 g flour\n1 egg');
+  assert.deepEqual(zwei.lines.filter((l) => l.kind === 'ingr').map((l) => l.block), [1, 1, 2, 2]);
 });
 
 test('Eine gute Antwort bleibt, wie sie ist', () => {
