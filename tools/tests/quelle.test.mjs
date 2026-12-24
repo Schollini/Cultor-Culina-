@@ -251,8 +251,8 @@ test('Dieselbe Zutat in zwei Gruppen: jede behält ihre Zeile, auch wenn die KI 
 const CURRY = readSource('INGREDIENTS\n600 g chicken thighs\n1 tsp each salt, cumin and paprika\n2 (14 ounce) cans tomatoes\n1-2 tbsp oil\n1 onion\nBasmati rice\n\nINSTRUCTIONS\nCut the chicken into cubes and mix it with the spices.\nHeat the oil and fry the onion for 5-7 minutes.\nAdd the tomatoes and simmer for 15 minutes.\nServe with rice.');
 const curry = () => ({
   language: 'en',
-  ingredients: [[2, 'Hähnchenschenkel', 600, 'g'], [3, 'Salz', 1, 'TL'], [3, 'Kreuzkümmel', 1, 'TL'], [3, 'Paprikapulver', 1, 'TL'], [4, 'Tomaten', 2, 'Dosen'], [5, 'Öl', 1.5, 'EL'], [6, 'Zwiebel', 1, ''], [7, 'Basmatireis', 0, '']].map(([line, name, amount, unit]) => ({ line, name, amount, unit })),
-  steps: [[[9], 'Hähnchen würfeln und mit den Gewürzen mischen.'], [[10], 'Öl erhitzen und die Zwiebel 6 Minuten braten.'], [[11], 'Tomaten zugeben und 15 Minuten köcheln lassen.'], [[12], 'Mit Reis servieren.']].map(([lines, text]) => ({ lines, text, minutes: 0 })),
+  ingredients: [[2, 'Hähnchenschenkel', 600, 'g'], [3, 'Salz', 1, 'TL'], [4, 'Kreuzkümmel', 1, 'TL'], [5, 'Paprikapulver', 1, 'TL'], [6, 'Tomaten', 2, 'Dosen'], [7, 'Öl', 1.5, 'EL'], [8, 'Zwiebel', 1, ''], [9, 'Basmatireis', 0, '']].map(([line, name, amount, unit]) => ({ line, name, amount, unit })),
+  steps: [[[11], 'Hähnchen würfeln und mit den Gewürzen mischen.'], [[12], 'Öl erhitzen und die Zwiebel 6 Minuten braten.'], [[13], 'Tomaten zugeben und 15 Minuten köcheln lassen.'], [[14], 'Mit Reis servieren.']].map(([lines, text]) => ({ lines, text, minutes: 0 })),
 });
 const alsDeutsch = (x) => checkRecipe(x, CURRY, { lang: 'de', language: languageOf(CURRY, x, 'de') });
 
@@ -337,7 +337,7 @@ test('Russische Zeilen: Was hinter dem Doppelpunkt steht, geht nicht verloren', 
 
 test('Ohne Überschrift: Die letzte Zeile „Salz, Pfeffer“ und das Ende einer Aufzählung gehören zur Liste', () => {
   const namen = (text, lang) => recipeFromSource(readSource(text), lang).ingredients.map((i) => i.name);
-  assert.deepEqual(namen('Kartoffelsalat\n1kg Kartoffeln\n250ml Brühe\n4 EL Öl\nSalz, Pfeffer, Schnittlauch\n\nKartoffeln kochen und in Scheiben schneiden. Mit heißer Brühe und Öl verrühren.', 'de'), ['Kartoffeln', 'Brühe', 'Öl', 'Salz, Pfeffer, Schnittlauch']);
+  assert.deepEqual(namen('Kartoffelsalat\n1kg Kartoffeln\n250ml Brühe\n4 EL Öl\nSalz, Pfeffer, Schnittlauch\n\nKartoffeln kochen und in Scheiben schneiden. Mit heißer Brühe und Öl verrühren.', 'de'), ['Kartoffeln', 'Brühe', 'Öl', 'Salz', 'Pfeffer', 'Schnittlauch']);
   assert.deepEqual(namen('Creamy Garlic Pasta (serves 2)\n200g spaghetti, 4 cloves garlic, 200ml cream, 1 tbsp butter, parsley\nCook the pasta. Fry the garlic in butter for 1 minute, add cream and toss with the pasta.', 'en'), ['Spaghetti', 'Garlic', 'Cream', 'Butter', 'Parsley']);
   assert.equal(titleIn(readSource('Creamy Garlic Pasta (serves 2)\n200g spaghetti, 4 cloves garlic, 200ml cream')), 'Creamy Garlic Pasta');
 });
