@@ -106,9 +106,11 @@ export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = 
     if (cur.cost < best.cost) best = cur;
   }
   const [y0, x0, y1, x1] = best.R;
+  // Mindestens an einer Seite sieht man den Rand des Geschirrs. Sonst ist es nur ein Ausschnitt vom Teller: zu nah
+  const open = D[0] > y0 + (y1 - y0) * 0.005 || D[2] < y1 - (y1 - y0) * 0.005 || D[1] > x0 + (x1 - x0) * 0.005 || D[3] < x1 - (x1 - x0) * 0.005;
   return {
     box: [y0 / H, x0 / W, y1 / H, x1 / W].map((v) => Math.round(v * 10000) / 10),
-    cost: best.cost, seen: best.seen, share: best.share, whole: best.whole, tight: tight(best.R), side: Math.round(Math.min(y1 - y0, x1 - x0)),
+    cost: best.cost, seen: best.seen, share: best.share, whole: best.whole, open, tight: tight(best.R), side: Math.round(Math.min(y1 - y0, x1 - x0)),
   };
 }
 
@@ -223,15 +225,22 @@ async function look(photos, recipe, opts) {
 // hochgehalten (auf Löffel oder Gabel): Dann tritt es gegen die aufbereitete Fassung an
 function realRank({ real: p, appeal, held }) {
   if (!p || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
-  return !held && p.cost <= 5.5 && p.tight <= 2.4 && p.share <= 0.9 && p.whole >= 0.72 && p.side >= 640 && appeal >= 8 ? 2 : 1;
+  return !held && p.open && p.cost <= 5.5 && p.tight <= 2.4 && p.share <= 0.9 && p.whole >= 0.72 && p.side >= 640 && appeal >= 8 ? 2 : 1;
 }
 const byWorth = (worth) => (a, b) => worth(b) - worth(a);
 const finished = (v) => v.stage === 'finished' && v.sameDish;
-// Vorlagen für die Bild-KI, beste zuerst. Noch nicht fertiges Essen nur, wenn es schon gut aussieht
-const templates = (seen) => [
-  ...seen.filter((v) => finished(v) && v.wide && v.appeal >= 4).sort(byWorth((v) => v.appeal * 1.5 - v.wide.cost * 0.15 - (v.held ? 2 : 0))),
-  ...seen.filter((v) => v.stage === 'cooking' && v.sameDish && v.wide && v.appeal >= 7).sort(byWorth((v) => v.appeal)),
-];
+// Vorlagen für die Bild-KI, beste zuerst. Noch nicht fertiges Essen nur, wenn es schon gut aussieht.
+// Ein Gericht, von dem nur ein Streifen am Bildrand zu sehen ist, taugt nicht als Vorlage
+const fit = (v) => v.appeal * 1.5 - v.wide.cost * 0.15 - (v.held ? 2 : 0);
+const templates = (seen) => {
+  const good = seen.filter((v) => v.sameDish && v.wide && v.wide.share >= 0.25);
+  return [
+    ...good.filter((v) => v.stage === 'finished' && v.appeal >= 4).sort(byWorth(fit)),
+    ...good.filter((v) => v.stage === 'cooking' && v.appeal >= 7).sort(byWorth((v) => v.appeal)),
+  ];
+};
+// Vorlage für die zweite Fassung: ein anderes Bild nur, wenn es das fertige Gericht fast genauso gut zeigt
+const nextTemplate = ([a, b]) => (b && finished(b) && fit(b) >= fit(a) - 1.5 ? b : a);
 
 // ---------- Aufbereiten
 let paintPause = 0; // Tageskontingent leer: erst nach dem Zurücksetzen (0 Uhr UTC) wieder versuchen
@@ -306,11 +315,12 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
   try { seen = photos.length ? await look(photos, recipe) : []; } catch { return failed(); }
   const real = seen.filter((v) => finished(v) && realRank(v)).sort(byWorth((v) => realRank(v) * 10 + v.appeal - v.real.cost * 0.5))[0];
   const from = templates(seen);
+  const shown = !!real || from.some(finished); // das fertige Gericht ist brauchbar zu sehen
   const rounds = [
     // Ein gutes echtes Foto allein; ein mäßiges zusammen mit der aufbereiteten Fassung; ohne fertiges
     // Gericht auch gleich das Bild nach dem Rezept
-    () => [real && cut(real), !(real && realRank(real) === 2) && from[0] && paint(job, recipe, from[0], 1), !seen.some(finished) && paint(job, recipe, null, 1)],
-    () => [from.length && paint(job, recipe, from[1] || from[0], 2), paint(job, recipe, null, seen.some(finished) ? 1 : 2)],
+    () => [real && cut(real), !(real && realRank(real) === 2) && from[0] && paint(job, recipe, from[0], 1), !shown && paint(job, recipe, null, 1)],
+    () => [from.length && paint(job, recipe, nextTemplate(from), 2), paint(job, recipe, null, shown ? 1 : 2)],
     () => (job.trouble ? [] : [paint(job, recipe, null, 3)]),
     () => ((job.trouble || usedUntil()) && !last ? [] : webPhotos(recipe, 3)),
   ];
@@ -338,7 +348,7 @@ export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
   const from = templates(seen);
   const made = await Promise.all([
     ...seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.8 && v.real.side >= 360).sort(byWorth((v) => v.appeal - v.real.cost * 0.3)).slice(0, 3).map(cut),
-    ...(from.length ? [paint(job, recipe, from[0], nr), paint(job, recipe, from[1] || from[0], nr + 1)] : []),
+    ...(from.length ? [paint(job, recipe, from[0], nr), paint(job, recipe, nextTemplate(from), nr + 1)] : []),
     // Beim eigenen Video zählen dessen Bilder; der Rest nur, wenn darin nichts Brauchbares ist
     ...(fromVideo && from.length ? [] : [paint(job, recipe, null, nr), webPhotos(recipe, 2).catch(() => [])]),
     ...(from.length ? [] : [paint(job, recipe, null, nr + 1)]),

@@ -106,9 +106,10 @@ try {
     await foto(p, 'rezept-bereinigt');
 
     // 3. Erste Fassung fällt durch: zweiter Versuch, das durchgefallene Bild kommt nie in die App
-    pruefen = (i, n, mal) => (mal === 1 ? { ...gut, people: true } : gut);
+    // Der zweite Versuch nimmt wieder das fertige Gericht und nicht das rohe Fleisch vom Videoanfang
+    pruefen = (i, n, mal) => (mal === 1 ? { ...gut, people: true } : gut); sehen = [mitHand, { ...teller, stage: 'cooking' }];
     await importiere(); await bildDa();
-    ok('zweiter Versuch nach strenger Prüfung', rufe.includes('putzen1+Bild') && rufe.includes('putzen2+Bild'), rufe.join(','));
+    ok('zweiter Versuch nach strenger Prüfung', rufe.includes('putzen1+Bild') && rufe.includes('putzen2+Bild') && !rufe.some((x) => x.startsWith('anrichten')), rufe.join(','));
 
     // 4. Kein fertiges Gericht im Video: KI-Bild nach dem Rezept
     pruefen = () => gut; sehen = [{ ...teller, stage: 'raw' }]; gemaltes = 'gemalt2';
@@ -116,6 +117,10 @@ try {
     r = await rezept();
     ok('KI-Bild nach dem Rezept', r.ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), `${r.ai} ${rufe.join(',')}`);
     ok('KI-Bild ist gekennzeichnet', (await p.textContent('.hero')).includes('KI-Bild') && (await p.textContent('.recipe')).includes('KI-Bild nach dem Rezept'));
+    // Vom Gericht ist nur ein Streifen am Rand zu sehen: keine Vorlage, gleich nach dem Rezept malen
+    sehen = [{ ...teller, dish: [0, 0, 1000, 210], food: [38, 0, 902, 155] }];
+    await importiere(); await bildDa();
+    ok('nur ein Streifen vom Gericht zu sehen: KI-Bild', (await rezept()).ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), rufe.join(','));
     // Das Video zeigt nur den rohen Auflauf: auch daraus wird ein KI-Bild, kein „Bild aus dem Original“
     sehen = [{ ...teller, stage: 'cooking' }]; pruefen = (i, n) => (n === 2 && i === 1 ? { ...gut, people: true } : gut);
     await importiere(); await bildDa();

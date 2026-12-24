@@ -56,6 +56,13 @@ test('Balken am Bildrand kommt nicht mit ins Titelbild, auch nicht in die Vorlag
   }
 });
 
+test('Erkennt, wenn man nur einen Ausschnitt vom Teller sieht (zu nah), ein Kuchen über die volle Breite ist es nicht', () => {
+  const suppe = planCrop({ w: 1233, h: 1764 }, { dish: [0, 0, 877, 1000], food: [138, 0, 756, 924] }, { clean: true });
+  assert.equal(suppe.open, false);
+  const kuchen = planCrop(HANDY, { dish: [338, 0, 848, 1000], food: [338, 0, 848, 1000] }, { clean: true });
+  assert.equal(kuchen.open, true);
+});
+
 test('Für die Bild-KI zählt das ganze Gericht, Störendes darf im Ausschnitt liegen', () => {
   const food = [420, 100, 800, 900];
   const p = planCrop(HANDY, { food, dish: food, things: [{ label: 'text', box: [560, 0, 660, 1000] }, { label: 'face', box: [0, 200, 250, 800] }] });
