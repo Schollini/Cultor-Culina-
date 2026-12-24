@@ -205,7 +205,7 @@ async function look(photos, recipe, opts) {
 // hochgehalten (auf Löffel oder Gabel): Dann tritt es gegen die aufbereitete Fassung an
 function realRank({ real: p, appeal, held }) {
   if (!p || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
-  return !held && p.cost <= 5.5 && p.tight <= 2.1 && p.share <= 0.9 && p.whole >= 0.72 && p.side >= 640 && appeal >= 8 ? 2 : 1;
+  return !held && p.cost <= 5.5 && p.tight <= 2.4 && p.share <= 0.9 && p.whole >= 0.72 && p.side >= 640 && appeal >= 8 ? 2 : 1;
 }
 const byWorth = (worth) => (a, b) => worth(b) - worth(a);
 const finished = (v) => v.stage === 'finished' && v.sameDish;
