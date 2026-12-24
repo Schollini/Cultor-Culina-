@@ -1260,19 +1260,19 @@ export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
     'seen: in höchstens 15 Wörtern, was zu sehen ist.',
     'people: true, sobald irgendwo auch nur teilweise ein Mensch zu sehen ist: Finger, Hand, Arm, Haut, Kleidung an einem Körper, Haare, Gesicht, auch unscharf, klein, am Rand oder gespiegelt.',
     'writing: true, sobald Schrift, Buchstaben, Zahlen, Logo, Wasserzeichen, Emoji, Pfeil oder Knöpfe und Leisten einer App zu sehen sind.',
-    'cut: true, wenn das Gericht so angeschnitten ist, dass man nicht erkennt, was es ist oder wie es angerichtet ist.',
+    'cropped: true, wenn der Bildrand so viel vom Gericht wegnimmt, dass man nicht erkennt, was es ist oder wie es angerichtet ist. In Stücke geschnittenes Essen ist damit nicht gemeint.',
     'odd: true, wenn etwas unnatürlich aussieht: schwebendes Essen, verformtes Geschirr oder Besteck, verschmolzene Teile, unmögliche Schatten, Reste von entfernten Dingen.',
     'match: 0–10, wie gut das Gericht zum Rezept passt.',
     'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt.',
     'dish: Box [ymin, xmin, ymax, xmax], 0–1000, um das Gericht samt Teller, Schüssel, Form oder Brett.',
   ].join('\n'), {
-    seen: { type: 'string' }, people: { type: 'boolean' }, writing: { type: 'boolean' }, cut: { type: 'boolean' }, odd: { type: 'boolean' },
+    seen: { type: 'string' }, people: { type: 'boolean' }, writing: { type: 'boolean' }, cropped: { type: 'boolean' }, odd: { type: 'boolean' },
     match: { type: 'integer' }, appeal: { type: 'integer' }, dish: BOX,
   }, timeoutMs);
   return answer.map((x) => ({
     seen: String(x?.seen || ''),
     clean: x?.people === false && x?.writing === false,
-    cut: x?.cut !== false,
+    cut: x?.cropped !== false,
     odd: x?.odd !== false,
     match: num10(x?.match),
     appeal: num10(x?.appeal),

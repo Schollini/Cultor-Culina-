@@ -98,7 +98,7 @@ test('Ansehen: die wenigen Anfragen der großen Modelle bleiben für die Rezepte
 });
 
 test('Prüfen: nur ein klares Nein zu Personen und Schrift zählt', async (t) => {
-  const gut = { people: false, writing: false, cut: false, odd: false, match: 9, appeal: 8, dish: [100, 100, 900, 900] };
+  const gut = { people: false, writing: false, cropped: false, odd: false, match: 9, appeal: 8, dish: [100, 100, 900, 900] };
   gemini(t, () => ({ images: [{ index: 0, ...gut }, { index: 1, ...gut, people: true }, { index: 2, ...gut, writing: true }, { index: 3, ...gut, people: undefined }] }));
   const r = await AI.checkCovers([foto(), foto(), foto(), foto(), foto()], REZEPT);
   assert.deepEqual(r.map((x) => x.clean), [true, false, false, false, false]);
