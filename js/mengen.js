@@ -23,44 +23,59 @@ const UNITS = [
   ['kg', 'kg|kilo|kilogramm|kilograms?', 'kg'], ['kg', 'кг', 'кг'], ['mg', 'mg', 'mg'],
   ['ml', 'ml|milliliter|millilit(?:er|re)s?', 'ml'], ['ml', 'мл', 'мл'], ['cl', 'cl', 'cl'], ['dl', 'dl', 'dl'],
   ['l', 'l|liter|lit(?:er|re)s?|litri|litros?|lt', 'l'], ['l', 'л|литр(?:а|ов)?', 'л'],
-  ['tbsp', 'el|essl|e[sß]{1,2}löffel', 'EL'], ['tbsp', 'tbsps?|tbs|tablespoons?', 'tbsp'], ['tbsp', 'ст\\.? ?л|стол(?:ов\\p{L}*|\\.) ?лож\\p{L}*', 'ст. л.'],
+  ['tbsp', 'el|essl|e[sß]{1,2}löffel', 'EL'], ['tbsp', 'tbsps?|tbs|tablespoons?', 'tbsp'], ['tbsp', 'ст(?:ол(?:ов\\p{L}*)?)?\\.? ?(?:лож\\p{L}*|л)', 'ст. л.'],
   ['tbsp', 'yemek kaşığı|kaşık|yk|cucchiai(?:o)?|cuill[eè]res? à soupe|c\\. ?à ?s|cucharadas?|łyż(?:ka|ki|ek)', 'EL'],
-  ['tsp', 'tl|teel|teelöffel', 'TL'], ['tsp', 'tsps?|teaspoons?', 'tsp'], ['tsp', 'ч\\.? ?л|чайн\\p{L}* лож\\p{L}*', 'ч. л.'],
+  ['tsp', 'tl|teel|teelöffel', 'TL'], ['tsp', 'tsps?|teaspoons?', 'tsp'], ['tsp', 'ч(?:айн\\p{L}*)?\\.? ?(?:лож\\p{L}*|л)', 'ч. л.'],
   ['tsp', 'çay kaşığı|tatlı kaşığı|cucchiain[oi]|cuill[eè]res? à café|c\\. ?à ?c|cucharaditas?|łyżecz(?:ka|ki|ek)', 'TL'],
-  ['cup', 'cups?'], ['cup', 'große tassen?|kleine tassen?|tassen?'], ['cup', 'стакан(?:а|ов)?'], ['cup', 'su bardağı|çay bardağı|bardak|bicchier[ei]|tazas?|szklan(?:ka|ki|ek)'],
+  ['cup', 'cups?'], ['cup', 'große tassen?|kleine tassen?|tassen?'], ['cup', 'стакан(?:а|ов|чик\\p{L}*)?|стак|ст'], ['cup', 'su bardağı|çay bardağı|bardak|bicchier[ei]|tazas?|szklan(?:ka|ki|ek)'],
   ['floz', 'fl\\.? ?oz'], ['oz', 'oz|ounces?|unzen?'], ['lb', 'lbs?|pounds?'], ['pfund', 'pfund|pfd'],
-  ['pinch', 'prisen?|pinch(?:es)?|щепот\\p{L}+|tutam|pizzic[oh]i?|pincées?|pizcas?|szczypt[ay]'],
-  ['piece', 'stücke?|stk|st|pcs?|pieces?|шт|штук[аи]?|adet|sztuk[ai]?'],
-  ['clove', 'zehen?|cloves?|зубч\\p{L}+|зубк\\p{L}+|зуб|diş|spicch(?:io|i)|gousses?|dientes?|ząb(?:ek|ki|ków)'],
+  ['pinch', 'prisen?|pinch(?:es)?|щепот\\p{L}*|tutam|pizzic[oh]i?|pincées?|pizcas?|szczypt[ay]'],
+  ['piece', 'stücke?|stk|st|pcs?|pieces?|шт|штук[аи]?|кус(?:ок|к[аиу]|ков|оч\\p{L}+)|adet|sztuk[ai]?'],
+  ['clove', 'zehen?|cloves?|зубч\\p{L}*|зубк\\p{L}+|зуб|diş|spicch(?:io|i)|gousses?|dientes?|ząb(?:ek|ki|ków)'],
   ['tip', 'msp|messerspitzen?'], ['bunch', 'bunde?|haufen|bunch(?:es)?|пуч\\p{L}+|demet|mazzett[oi]|bouquets?|manojos?|pęcz\\p{L}+'],
   ['handful', 'handvoll|hände voll|handfuls?|горст\\p{L}+|avuç|manciat[ae]|poignées?|puñados?|garść'],
   ['dash', 'schuss|spritzer|dash(?:es)?|splash'], ['drop', 'tropfen|drops?|капл\\p{L}+'],
   ['can', 'dosen?|cans?|tins?|банк\\p{L}*|банок|lattin[ae]'], ['jar', 'gläser|glas|jars?|kavanoz'], ['tub', 'bechers?'],
-  ['bag', 'tüten?|beutel'], ['bottle', 'flaschen?|bottles?'],
+  ['bag', 'tüten?|beutel'], ['bottle', 'flaschen?|bottles?|бутыл\\p{L}+'],
   ['pack', 'p[aä]ckchen|p(?:c|)kg|pckg|pck|packungen?|pakete?|packs?|packages?|packets?|пач\\p{L}+|пакет\\p{L}*|упаков\\p{L}+|bustin[ae]|sachets?|sobres?|opakowani[ea]'],
-  ['slice', 'scheiben?|slices?|ломти\\p{L}+|dilim|tranches?|rebanadas?|plast(?:er|ry|rów)'], ['sprig', 'zweige?|sprigs?|веточ\\p{L}+|rametti?|gałązk\\p{L}+'],
-  ['stalk', 'stangen?|stängel|stiele?|stalks?|cost[ae]'], ['stick', 'sticks?|stiks?'], ['leaf', 'blätter|blatt|leaves|leaf|лист(?:а|ов|ьев|ика|иков)?|yaprak|fogl(?:i[aeo]?)'],
-  ['ball', 'kugeln?|balls?'], ['cube', 'würfel'], ['head', 'köpfe|kopf|heads?|кочан\\p{L}*'], ['bulb', 'knollen?'], ['ladle', 'kellen?|ladles?'],
-  ['other', 'blöcke|block|blocks|rollen?|riegel|tafeln?|portionen?|filets?|streifen|strips?|cm|zentimeter'],
+  ['slice', 'scheiben?|slices?|ломти\\p{L}+|дол(?:ек|ьк\\p{L}+)|dilim|tranches?|rebanadas?|plast(?:er|ry|rów)'], ['sprig', 'zweige?|sprigs?|веточ\\p{L}+|вет(?:ок|к[аи])|rametti?|gałązk\\p{L}+'],
+  ['stalk', 'stangen?|stängel|stiele?|stalks?|cost[ae]|стеб(?:ель|л\\p{L}+)'], ['stick', 'sticks?|stiks?'], ['leaf', 'blätter|blatt|leaves|leaf|лист(?:а|ов|ьев|ика|иков)?|yaprak|fogl(?:i[aeo]?)'],
+  ['ball', 'kugeln?|balls?'], ['cube', 'würfel'], ['head', 'köpfe|kopf|heads?|кочан\\p{L}*'], ['bulb', 'knollen?|голов(?:ок|к[аиу])'], ['ladle', 'kellen?|ladles?'],
+  ['other', 'blöcke|block|blocks|rollen?|riegel|tafeln?|portionen?|filets?|streifen|strips?|cm|zentimeter|дес(?:ерт\\p{L}*)?\\.? ?(?:лож\\p{L}*|л)'],
 ];
 // Wörter, die auch ohne Zahl eine Menge sind („Prise Salz“ = 1 Prise)
 export const ALONE = 'prise|handvoll|bund|schuss|spritzer|messerspitze|pinch|handful|dash|splash|small bunch|bunch|щепотка|горсть|пучок';
-const SIZE = 'gestr\\.?|gestrichen\\p{L}*|geh\\.?|gehäuft\\p{L}*|leicht geh\\.?|level|heaped|heaping|rounded|scant';
+// „1 kleine Dose Mais“, „2 gehäufte EL Mehl“: Das Wort vor der Einheit wird zum Zusatz. „große Tasse“ ist selbst eine Einheit
+const SIZE = 'с горкой|без горки|gestr\\.?|geh\\.?|leicht geh\\.?|level|heaped|heaping|rounded|scant'
+  + '|(?:gut |leicht |schwach |sehr )?(?:gehäuft|gestrichen|klein|mittelgroß|groß|gross|gut|voll|dick|dünn|knapp|ordentlich|großzügig)(?:e[nmrs]?)?(?! tasse)'
+  + '|small|medium|large|big|good|generous|thick|thin|full|(?:маленьк|небольш|больш|средн|крупн|полн|хорош|тонк|толст)\\p{L}+';
 const PLURAL = '(?:\\.|\\((?:n|en|e|r|er|s|es)\\)|/n|/e)?';
 export const UNIT = UNITS.map(([, words]) => words).join('|');
-const UNIT_AT = new RegExp(`^ ?(?:(${SIZE}) ?)?(${UNIT})${PLURAL}(?=$|[^\\p{L}\\p{N}])(?:, ?(${SIZE})(?= ))?`, 'iu');
+const UNIT_AT = new RegExp(`^ ?(?:(${SIZE}) ?)?(${UNIT})${PLURAL}(?=$|[^\\p{L}\\p{N}])(?:,? ?\\(?(${SIZE})\\)?(?= ))?`, 'iu');
 const GLUED = /^ ?(EL|TL|ML)(?=\p{Lu})/u; // „2 ELTomatenmark“
 const UNIT_TESTS = UNITS.map(([id, words, label]) => [id, new RegExp(`^(?:${words})$`, 'iu'), label]);
 const LEAD = new RegExp(`^(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))?(?: ?[x×](?= |\\p{L}))?(?![\\d°%]|:\\d)(.*)$`, 'iu');
-const TAIL = new RegExp(`^(.*?\\p{L}.*?)(?: ?[—–:=-]+ ?| )(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))? ?(${UNIT})?${PLURAL}(?: ?[(=].*)?$`, 'iu');
-const TAIL_WORD = new RegExp(`^(.*?\\p{L}[\\p{L}).%]*) ?[—–:-] ?(${ALONE})$`, 'iu');
+const TAIL = new RegExp(`^(.*?\\p{L}.*?)(?: ?[—–:=-]+ ?| )(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))? ?(${UNIT})?${PLURAL}(?: ?(?:\\(([^()\\d]{3,40})\\)|[(=].*))?$`, 'iu');
+const TAIL_WORD = new RegExp(`^(?!(?:eine?[nmrs]?|an?|gute?|good|большая) )(.*?\\p{L}[\\p{L}).%]*)(?: ?[—–:-] ?| )(?:1 |eine? )?(${ALONE})$`, 'iu'); // „Соль — щепотка“, „Salz eine Prise“
 const OTHER_UNIT = new RegExp(`^ ?(?:/|=|(?=\\()) ?\\(?(?:${ABOUT} ?)?(${NUM}) ?(${UNIT})(?!\\p{L})(?:[^()]{0,40}\\))?`, 'iu');
 const EACH = new RegExp(`^ ?(?:à|á|je|zu je) ?(?:ca\\.? ?)?${NUM} ?(?:${UNIT})(?!\\p{L})`, 'iu');
 const SECOND = new RegExp(`^${TO}(${NUM}) ?(?:${UNIT})(?=$|[^\\p{L}])`, 'iu');
-const HEAD_WORD = new RegExp(`^(?:(?:eine?n?|an?|gute|good|большая) )?(${ALONE}) (?:of )?(?=\\p{L})(.+)$`, 'iu');
+const HEAD_WORD = new RegExp(`^(?:(?:eine?[nmrs]?|an?) )?(?:(${SIZE}) )?(${ALONE}) (?:of )?(?=\\p{L})(.+)$`, 'iu');
+// „Zwiebeln - 2 große“, „Eggs: 2 large“
+const TAIL_SIZE = new RegExp(`^(?!portion|person|serv|порци)(.*?\\p{L}.*?) ?[—–:-] ?(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))? ((?:${SIZE}|(?:mittler|reif|ganz)(?:e[nmrs]?)?|mittel|ripe|whole))$`, 'iu');
+// „Saft 1/2 Zitrone“, „Juice of 1/2 lime“, „сок 1/2 лимона“
+const PEEL = '(?:saft|abrieb|schale|zesten?|juice|zest|сок|цедра)';
+const PART_OF = new RegExp(`^((?:(?:frisch|abgerieben|fein|grated|fresh)\\p{L}* )?${PEEL}(?: (?:und|u\\.|and|и|&|\\+) ${PEEL})?(?= ${NUM}| (?:von|of|from) )|\\p{L}+${PEEL}(?= von )|\\p{L}+ ${PEEL}(?= (?:of|from) )) (?:(?:von|of|from) )?(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))? (?!(?:${UNIT})${PLURAL}(?:$|[^\\p{L}]))(\\p{L}.*)$`, 'iu');
+// „je 1 TL Salz und Pfeffer“, „max. 3 EL Milch“, „evtl. 1 EL Wasser“, „knapp 200 ml Milch“
+const AHEAD = new RegExp(`^(je(?:weils)?|zusätzlich|mindestens|mind\\.?|maximal|max\\.?|höchstens|bis zu|knapp|evtl\\.?|eventuell|ggf\\.?|optional|up to|at least|just under|по|до|ещё|еще)(?::| ) ?(?=${NUM})`, 'iu');
+// „kleine Dose“ → „klein“, „gute Prise“ → „reichlich“
+const plain = (word) => {
+  const w = word.toLowerCase().replace(/^((?:.* )?(?:gehäuft|gestrichen|klein|groß|gross|gut|voll|dick|dünn|knapp|ordentlich|zügig|reif|ganz|mittler|mittelgroß|großzügig))e[nmrs]?$/u, '$1');
+  return { gut: 'reichlich', ordentlich: 'reichlich', good: 'generous', mittler: 'mittelgroß', mittel: 'mittelgroß' }[w] || w;
+};
 const NO_FOOD = /^[ .]{0,2}(?:min|std|stund|sek|h(?!\p{L})|hours?|hrs?|days?|tage?n?(?!\p{L})|woche|grad(?!\p{L})|°|k?cal|kj|uhr|%|mal(?!\p{L})|personen|portion|persons?|people|serving|zutaten|ingredients|rezepte?(?!\p{L})|recipes?|kommentar|comments?(?!\p{L})|мин|час|ч\.? ?(?=\d)|град|порци|ккал|персон|комментар|(?:dk|dakika|saat|derece|or[ae]|heures?|horas?|gradi|godz)(?!\p{L})|kişi|person[ea]|racion|osób|porcj|januar|februar|märz|april|juni|juli|august|september|oktober|november|dezember|январ|феврал|марта|апрел|мая(?!\p{L})|июн|июл|сентябр|октябр|ноябр|декабр|€|\$|£|eur(?!\p{L})|euro(?!\p{L})|руб|\p{L}{3,}\.? (?:de )?(?:19|20)\d\d(?!\d| ?(?:g|gr|ml|г|мл)(?!\p{L})))/iu;
 // „Salz nach Geschmack“, „Соль — по вкусу“, „Sale q.b.“
-const TASTE = /^(.*?\p{L}.*?)[\s,—–:-]+\(?(nach (?:geschmack|belieben|bedarf|wunsch|gusto)|to taste|as needed|по вкусу|по желанию|q\. ?b\.?|quanto basta|a piacere|al gusto|à volonté|do smaku)\)?$/iu;
+const TASTE = /^(.*?\p{L}.*?)[\s,—–:-]+\(?(nach (?:geschmack|belieben|bedarf|wunsch|gusto)|to taste|as needed|по вкусу|по желанию|на кончике ножа|q\. ?b\.?|quanto basta|a piacere|al gusto|à volonté|do smaku)\)?$/iu;
 const LOOSE = /^(etwas|ein wenig|ein bisschen|bisschen|ein paar|evtl\.?|eventuell|optional:?|nach bedarf|some|a little|a few|немного|по желанию:?)\s+(?=\p{L})/iu;
 
 // „Esslöffel“ → { id: 'tbsp', unit: 'EL' }. Unbekannte Einheiten behalten ihre Schreibweise und haben keine id.
@@ -69,7 +84,7 @@ export function unitOf(word) {
   const hit = UNIT_TESTS.find(([, re]) => re.test(w));
   if (!hit) return { id: '', unit: String(word ?? '').trim() };
   if (hit[2]) return { id: hit[0], unit: hit[2] };
-  return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stk|st|шт)$/i.test(w) ? `${w}.` : w };
+  return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stk|st|шт|зубч|стак|ст|щепот|десерт\.л)$/i.test(w) ? `${w}.` : w };
 }
 
 // Schreibweise der Grundeinheiten in der Sprache der App
@@ -110,7 +125,7 @@ function splitNote(text) {
 
 // Eine Zutatenzeile: „2–3 EL Öl, kalt“, „500g Mehl“, „Mehl 500 g“, „Соль — ½ ч. л.“. Ohne erkennbare Menge ist amount 0.
 export function parseIngredient(line) {
-  const s = bare(line);
+  const s = bare(line).replace(new RegExp(`^(\\d+) (?:und|and|и) (?=${FR}|\\d ?[/⁄] ?\\d)`, 'iu'), '$1 '); // „1 und ½ TL“
   const out = (amount, amountMax, about, u, rest, extra = '') => {
     const [name, note] = splitNote(rest);
     return {
@@ -119,7 +134,13 @@ export function parseIngredient(line) {
       about: !!about, unit: u.unit, id: u.id, name, note: [extra, note].filter(Boolean).join(', '),
     };
   };
-  let m = s.match(LEAD);
+  let m = s.match(AHEAD);
+  if (m) {
+    const item = parseIngredient(s.slice(m[0].length));
+    const near = /^(?:knapp|just under)$/iu.test(m[1]);
+    if (item.amount) return { ...item, about: item.about || near, note: [near ? '' : m[1].toLowerCase().replace(/^по$/, 'каждого'), item.note].filter(Boolean).join(', ') };
+  }
+  m = s.match(LEAD);
   if (m && !NO_FOOD.test(m[4]) && !(/^(?:19|20)\d\d$/.test(m[2]) && !UNIT_AT.test(m[4]))) { // „2012 …“ ist ein Jahr
     const [, about, a, b, tail] = m;
     let rest = tail;
@@ -133,7 +154,7 @@ export function parseIngredient(line) {
     const glued = !hit && rest.match(GLUED);
     if (hit) {
       u = unitOf(hit[2]);
-      extra = [hit[1] || hit[3] || '', inner ? inner[1].slice(1, -1) : ''].filter(Boolean).join(', ');
+      extra = [plain(hit[1] || hit[3] || ''), inner ? inner[1].slice(1, -1) : ''].filter(Boolean).join(', ');
       rest = at.slice(hit[0].length);
       // „200 g - 300 g“ und die zweite Angabe in anderer Einheit („1½ lbs. (700 g)“, „600g/ 1.2lb“)
       const second = rest.match(SECOND);
@@ -155,13 +176,17 @@ export function parseIngredient(line) {
     if (/\p{L}/u.test(rest) || u.id) return out(n(toNumber(a)), max ? n(max) : 0, about, u, rest.replace(/^[\s.,:)–-]+/, ''), extra);
   }
   m = s.match(HEAD_WORD);
-  if (m) return out(1, 0, false, unitOf(m[1]), m[2]);
+  if (m) return out(1, 0, false, unitOf(m[2]), m[3], plain(m[1] || ''));
+  m = s.match(PART_OF);
+  if (m) return out(toNumber(m[3]), m[4] ? toNumber(m[4]) : 0, m[2], { id: '', unit: '' }, m[5], /juice|zest/i.test(m[1]) ? m[1].toLowerCase() : m[1]);
+  m = s.length < 90 && s.match(TAIL_SIZE);
+  if (m) return out(toNumber(m[3]), m[4] ? toNumber(m[4]) : 0, m[2], { id: '', unit: '' }, m[1], plain(m[5]));
   m = s.match(TAIL_WORD);
   if (m) return out(1, 0, false, unitOf(m[2].replace(/^small /i, '')), m[1]);
   m = s.length < 90 && s.match(TAIL);
-  if (m && (m[5] || /[—–:=-] ?\S*$/.test(s))) return out(toNumber(m[3]), m[4] ? toNumber(m[4]) : 0, m[2], m[5] ? unitOf(m[5]) : { id: '', unit: '' }, m[1]);
+  if (m && (m[5] || /[—–:=-] ?\S*$/.test(s))) return out(toNumber(m[3]), m[4] ? toNumber(m[4]) : 0, m[2], m[5] ? unitOf(m[5]) : { id: '', unit: '' }, m[1], m[6]);
   m = s.length < 90 && s.match(TASTE);
-  if (m) return out(0, 0, false, { id: '', unit: '' }, m[1], m[2]);
+  if (m) return { ...out(0, 0, false, { id: '', unit: '' }, '', m[2]), name: tidy(m[1]) }; // „Salz, Pfeffer nach Geschmack“ bleibt zusammen
   m = s.match(LOOSE);
   if (m) return out(0, 0, false, { id: '', unit: '' }, s.slice(m[0].length), m[1].replace(/:$/, ''));
   return out(0, 0, false, { id: '', unit: '' }, s);
