@@ -1116,6 +1116,16 @@ export function servingsIn(src) {
   return [...new Set(out)].filter((n) => n >= 1 && n <= 100);
 }
 
+// ---------- Beschreibung ohne KI: höchstens zwei ganze Sätze aus der Beschreibung der Seite, ohne Werbung für die Seite und ohne Zutatenliste
+const SITE_TALK = /bewertung|portionsrechner|jetzt (?:entdecken|ausprobieren)|nachrichten|cookidoo|klick|leggi su|(?:^|\s)hier (?:erfährst|erfahrt|erfahren|findest|findet|finden|kommt|haben wir)|erfahr(?:t|e|en sie) (?:hier|mehr)|(?:recipe|video)s? (?:video )?above|newsletter|verabschiedet|vielen dank|с фото|[cс]остав|кулинарный рецепт/iu;
+const SHORT_WORD = /(?:^|[\s(])(?:\p{L}|ca|bzw|inkl|nr|dr|st|evtl|min|std|approx)$/iu;
+export function introOf(text) {
+  const all = tidy(text);
+  const parts = all.replace(/([.!?…]+["“”»)]?)\s*(?=["„“(]?\p{Lu})/gu, (m, end, at) => (SHORT_WORD.test(all.slice(Math.max(0, at - 7), at)) ? m : `${end}\n`)).split('\n').map((x) => x.trim());
+  const good = parts.filter((x) => x && x.length <= 260 && !SITE_TALK.test(x) && measuresIn(x).length < 2 && !/(?:\.{3}|…)$/.test(x));
+  return good.slice(0, 2).join(' ').replace(/\s*»$/, '');
+}
+
 // ---------- Name des Gerichts ohne KI: aus dem Titel des Videos oder der Seite, sonst aus den Zeilen über den Zutaten
 const TITLE_SPLIT = new RegExp(`[|•·↓]+|${EMOJI}+|\\s[–—-]+\\s|//|[!?…:]+(?=\\s|$)|\\.+(?=\\s|$)`, 'u');
 // „Was sind eure Lieblingsgerichte“ und „Eins meiner Favoriten“ sind keine Namen
