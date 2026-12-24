@@ -16,7 +16,7 @@ import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.19.24';
+export const APP_VERSION = '0.20.0';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1036,7 +1036,7 @@ async function runJob(token) {
     if (wantsImage) {
       if (j.kind === 'photo') shots = pages.map((blob) => ({ blob }));
       const siteUrl = res.viaLink || (AI.youTubeId(j.link) || AI.isTikTokUrl(j.link) ? '' : j.link || '');
-      addCover(r.id, Promise.all([shots, siteUrl ? Cover.sitePhotos(res.pageImages, siteUrl) : []]).then((x) => x.flat()));
+      addCover(r.id, Promise.all([shots, siteUrl ? siteShots(siteUrl, res.pageImages) : []]).then((x) => x.flat()));
     }
     jobDone(j, `#/r/${r.id}`, t(r.incomplete ? 'job_partial_title' : 'job_done_title', { title: r.title }));
   } catch (ex) {
@@ -1110,6 +1110,7 @@ async function storeDishImage(r, blob, { credit = null, ai = '' } = {}) {
   if (credit) r.imageCredit = credit; else delete r.imageCredit;
   if (ai) r.imageAi = ai; else delete r.imageAi;
 }
+const siteShots = async (url, images) => Cover.sitePhotos(images || AI.pageImages(await AI.fetchRecipePage(url)), url);
 // Alle Bilder aus dem Original eines Rezepts: Video, Beitrag, Rezeptseite, eingelesene Screenshots
 async function sourcePhotos(r) {
   const url = Exchange.webUrl(r.source?.url);
@@ -1118,7 +1119,7 @@ async function sourcePhotos(r) {
   const site = Exchange.webUrl(r.source?.via) || (yt || tiktok ? '' : url);
   const list = (await Promise.all([
     tiktok ? AI.fetchTikTokMeta(url).then(Cover.tikTokPhotos) : yt ? Cover.youTubePhotos(yt) : [],
-    site ? AI.fetchRecipePage(site).then((p) => Cover.sitePhotos([...(p?.recipe?.images || []), ...(p?.images || [])], site)) : [],
+    site ? siteShots(site) : [],
   ])).flat();
   if (list.length) return list;
   const ids = r.source?.pageIds?.length ? r.source.pageIds : [r.imageId].filter(Boolean);
@@ -1164,7 +1165,6 @@ function chooseFile(accept, use) {
   input.addEventListener('change', () => { if (input.files?.[0]) use(input.files[0]); }, { once: true });
   input.click();
 }
-const hideToast = () => document.querySelector('.toast')?.classList.remove('show');
 // Gespeichertes Video wählen: Standbilder in voller Auflösung, daraus entstehen die Vorschläge
 function pickVideoForImage(r, earlier = []) {
   chooseFile('video/*', async (file) => {

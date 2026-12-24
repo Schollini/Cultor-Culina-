@@ -724,6 +724,8 @@ export async function fetchRecipePage(url, { timeoutMs = 15000, signal = null } 
     limit.done();
   }
 }
+// Fotos einer gelesenen Seite: die des Rezepts, danach ihr Vorschaubild
+export const pageImages = (page) => [...new Set([...(page?.recipe?.images || []), ...(page?.images || [])])];
 const isoMin = (iso) => {
   const m = String(iso || '').match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/i);
   if (!m) return 0;
@@ -1080,7 +1082,7 @@ async function readTikTok(text, onStage, signal) {
         return partial;
       }
       if (result.recipe.isRecipe && (!partial || !result.recipe.incomplete || result.recipe.ingredients.length > partial.recipe.ingredients.length)) {
-        return { ...result, viaLink: link, pageImage: r?.image || '', pageImages: r?.images || [] };
+        return { ...result, viaLink: link, pageImages: pageImages(page) };
       }
     }
   }
@@ -1143,7 +1145,7 @@ async function readLink(url, { meta, extraText, onStage, signal }) {
   const pageText = pageRecipeText(page);
   if (pageText) {
     const fromPage = await recipeFromText(pageText, page.url || url, { signal });
-    if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImage: page.recipe?.image || '', pageImages: page.recipe?.images || [] };
+    if (fromPage.recipe?.isRecipe) return { ...fromPage, pageImages: pageImages(page) };
   }
   const prompt = [
     `Öffne diesen Link: ${url}`,
@@ -1166,7 +1168,7 @@ async function readLink(url, { meta, extraText, onStage, signal }) {
     }, sig, model)));
   };
   const { data, model } = await withFallback(run, signal);
-  return { recipe: normRecipe(data), model };
+  return { recipe: normRecipe(data), model, pageImages: pageImages(page) };
 }
 
 // ---------- Titelbild: Bilder ansehen und fertige Bilder prüfen (Ablauf in js/titelbild.js)

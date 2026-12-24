@@ -1,95 +1,147 @@
-// Titelbild: knapper zweiter Versuch, Screenshot bereinigen, Meldung bei KI-Ausfall.
-// Die KI wird nachgestellt. BILDER=<Ordner> speichert Bilder, SCREENSHOT=<Datei> nimmt ein echtes Bildschirmfoto.
-import fs from 'node:fs';
+// Titelbild im Browser: vom TikTok-Link bis zum fertigen Bild, Auswahl, Screenshot, KI-Ausfall und Nachholen.
+// Gemini, die Bild-KI und TikTok sind nachgestellt. BILDER=<Ordner> speichert Bildschirmfotos.
 import { starte } from './browser.mjs';
 
 const { handy, ok, fehler, ende } = await starte();
-const bild = (p, n) => (process.env.BILDER ? p.screenshot({ path: `${process.env.BILDER}/${n}.png` }) : null);
+const foto = (p, n) => (process.env.BILDER ? p.screenshot({ path: `${process.env.BILDER}/${n}.png` }) : null);
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 
 try {
   const p = await handy();
-  const echt = process.env.SCREENSHOT ? fs.readFileSync(process.env.SCREENSHOT).toString('base64') : '';
-  // Ersatz-Screenshot: Essen als Farbfläche, darauf weiße Schrift „10“
-  const shot = echt || (await p.evaluate(() => {
-    const c = document.createElement('canvas'); c.width = 923; c.height = 2000;
-    const x = c.getContext('2d');
-    for (let i = 0; i < 6000; i += 1) { x.fillStyle = `hsl(${25 + (i % 20)},80%,${35 + (i % 25)}%)`; x.fillRect((i * 97) % 923, (i * 53) % 2000, 40, 14); }
-    x.font = 'bold 90px sans-serif'; x.lineWidth = 8; x.strokeStyle = '#000'; x.strokeText('10', 410, 1400); x.fillStyle = '#fff'; x.fillText('10', 410, 1400);
-    return c.toDataURL('image/png').split(',')[1];
-  }));
-  const rufe = [];
-  let aus = false;
-  await p.context().route(/generativelanguage\.googleapis\.com/, async (route) => {
+  p.setDefaultTimeout(20000);
+  // Testbilder: farbiger Teller, je Bild eine andere Farbe
+  const malen = (w, h, farbe) => p.evaluate(([b, k, f]) => {
+    const c = document.createElement('canvas'); c.width = b; c.height = k; const x = c.getContext('2d');
+    x.fillStyle = '#caa'; x.fillRect(0, 0, b, k); x.fillStyle = '#fff'; x.beginPath(); x.arc(b / 2, k * 0.55, b * 0.4, 0, 7); x.fill(); x.fillStyle = f; x.beginPath(); x.arc(b / 2, k * 0.55, b * 0.3, 0, 7); x.fill();
+    return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+  }, [w, h, farbe]).then((s) => Buffer.from(s, 'base64'));
+  const bilder = { person: await malen(1080, 1920, '#c40'), anfang: await malen(540, 960, '#0a4'), gemalt: await malen(1024, 1024, '#06c'), gemalt2: await malen(1024, 1024, '#608') };
+
+  // Was die nachgestellten Dienste antworten; jeder Abschnitt stellt das um
+  const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
+  const mitHand = { ...teller, things: [{ label: 'text', box_2d: [500, 200, 560, 800] }, { label: 'face', box_2d: [0, 200, 300, 800] }] };
+  const gut = { people: false, writing: false, cut: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
+  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let gemaltes = 'gemalt';
+  let rufe = [];
+  const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s) }; };
+  const ctx = p.context();
+  await ctx.route(/generativelanguage\.googleapis\.com/, async (route) => {
     const req = route.request();
-    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    if (aus) return route.fulfill({ status: 429, headers: cors, contentType: 'application/json', body: '{"error":{"code":429,"message":"quota"}}' });
-    const text = (req.postDataJSON()?.contents?.[0]?.parts || []).map((x) => x.text || '').join('\n');
-    let images;
-    if (text.includes('Bildschirmfoto eines Koch-Videos')) {
-      rufe.push('screenshot');
-      images = [{ index: 0, found: true, box: [280, 0, 765, 875], texts: [[665, 440, 700, 548]] }];
-    } else if (text.includes('Bewerte JEDES Bild einzeln.')) {
-      const knapp = text.includes('AUSNAHME');
-      rufe.push(knapp ? 'knapp' : 'streng');
-      // streng: Koch steht über dem Essen, also „Person im Ausschnitt“
-      images = [{ index: 0, finishedDish: true, box: [250, 0, 850, 1000], dishComplete: true, textInBox: false, personInBox: !knapp, eating: false, score: 8 }];
-    } else {
-      rufe.push(text.includes('schmaler Rest') ? 'prüfen-knapp' : 'prüfen');
-      images = [{ index: 0, people: false }];
-    }
-    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ images }) }] }, finishReason: 'STOP' }] }) });
+    const parts = req.postDataJSON()?.contents?.[0]?.parts || [];
+    const text = parts.map((x) => x.text || '').join('\n');
+    const n = parts.filter((x) => x.inline_data).length;
+    let data;
+    if (text.includes('Beschreibe JEDES Bild')) { rufe.push('ansehen'); if (kiAus) return route.fulfill({ status: 429, headers: cors, json: { error: { message: 'quota' } } }); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...(sehen[i] || sehen[0]) })) }; }
+    else if (text.includes('mögliche Titelbilder')) { rufe.push('prüfen'); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...pruefen(i, n, rufe.filter((x) => x === 'prüfen').length) })) }; }
+    else data = { isRecipe: true, title: 'Quesadillas', servings: 2, ingredients: [{ amount: 200, unit: 'g', name: 'Käse' }, { amount: 4, unit: '', name: 'Tortillas' }], steps: [{ text: 'Tortillas braten.', minutes: 0, quote: 'Tortillas braten' }], imageQuery: ['quesadillas'], nutrition: null };
+    return route.fulfill({ status: 200, headers: cors, json: { candidates: [{ content: { parts: [{ text: JSON.stringify(data) }] } }] } });
   });
-  await p.evaluate(async () => {
-    localStorage.setItem('culina.geminiKey', 'AIzaTESTTESTTESTTESTTESTTESTTESTTEST123');
-    const DB = await import('/js/db.js');
-    const c = document.createElement('canvas'); c.width = 900; c.height = 1200; c.getContext('2d').fillRect(0, 0, 900, 1200);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg'));
-    await DB.putPhoto('t1-img', blob);
-    await DB.putRecipe({ id: 't1', title: 'Quesadillas', createdAt: new Date().toISOString(), servings: 4, ingredients: [{ name: 'Tortillas', amount: 10, unit: '' }], steps: [{ text: 'Braten.' }], imageId: 't1-img', source: { kind: 'link', url: 'https://example.org/x', pageIds: [] } });
-    location.hash = '#/r/t1';
+  await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
+    const req = route.request(); const u = new URL(req.url());
+    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
+    return route.fulfill({ headers: cors, json: { ok: true, desc: 'Zutaten: 200 g Käse, 4 Tortillas. Zubereitung: Tortillas braten.', videoId: '1', canonicalUrl: 'https://www.tiktok.com/@koch/video/1234567890123456789', frames: [['https://p16.tiktokcdn.com/fehlt.jpg', 'https://p16.tiktokcdn.com/person.jpg'], ['https://p16.tiktokcdn.com/anfang.jpg']] } });
   });
-  await p.reload(); await p.waitForTimeout(900);
+  await p.evaluate(async () => { const AI = await import('/js/ai.js'); AI.setKey('AIzaTESTTESTTESTTESTTESTTESTTESTTEST123'); });
+  const rezept = () => p.evaluate(async () => { const DB = await import('/js/db.js'); const r = (await DB.allRecipes()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]; const b = r.imageId && await DB.getPhoto(r.imageId); const px = b && await createImageBitmap(b); return { id: r.id, imageId: r.imageId, ai: r.imageAi, todo: r.coverTodo, credit: r.imageCredit, aspect: r.imageAspect, w: px?.width, h: px?.height }; });
+  const importiere = async () => {
+    rufe = [];
+    await p.evaluate(() => { location.hash = '#/'; });
+    await p.waitForTimeout(300);
+    // Beim ersten Rezept steht der Knopf auf der leeren Startseite, danach hinter dem Plus
+    if (await p.locator('[data-act="add-link"]').count()) await p.click('[data-act="add-link"]');
+    else { await p.click('[data-act="add"]'); await p.click('[data-pick="link"]'); }
+    await p.fill('input[name="u"]', 'https://vm.tiktok.com/Demo/');
+    await p.click('.sheet-actions [type="submit"]');
+    await p.waitForSelector('.r-title');
+  };
+  const bildDa = () => p.waitForSelector('[data-hero-img]', { timeout: 30000 });
+  const farbeMitte = () => p.evaluate(async () => { const im = document.querySelector('[data-hero-img]'); await im.decode(); const c = document.createElement('canvas'); c.width = 1; c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.naturalWidth / 2, im.naturalHeight / 2, 1, 1, 0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); });
 
-  // zweiter, knapper Versuch beim „Anderes Bild“
-  await p.click('[data-act="safe-image"]');
+  // 1. Gutes Foto: bleibt echt, keine Bild-KI
+  await importiere();
+  ok('Hinweis, solange das Bild entsteht', (await p.textContent('.recipe')).includes('Titelbild entsteht') || await p.locator('[data-hero-img]').count() === 1);
+  await bildDa();
+  let r = await rezept();
+  ok('gutes Foto bleibt das echte Foto', !r.ai && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), rufe.join(','));
+  ok('nur zwei KI-Anfragen für das Bild', rufe.filter((x) => /sehen|prüfen/.test(x)).length === 2, rufe.join(','));
+  ok('Ausschnitt in guter Größe', Math.min(r.w, r.h) >= 640 && r.aspect >= 0.79 && r.aspect <= 1.56, `${r.w}x${r.h}`);
+  ok('keine offene Aufgabe mehr', !r.todo);
+
+  // 2. Schrift und Person im Bild: Die Bild-KI bereinigt, das Ergebnis wird geprüft und gekennzeichnet
+  sehen = [mitHand];
+  await importiere(); await bildDa();
+  r = await rezept();
+  ok('Störendes entfernt die Bild-KI', r.ai === 'clean' && rufe.includes('putzen1+Bild'), `${r.ai} ${rufe.join(',')}`);
+  ok('gezeigt wird die bereinigte Fassung', (await farbeMitte())[2] > 150, String(await farbeMitte()));
+  ok('Kennzeichnung bei der Quelle', (await p.textContent('.recipe')).includes('mit KI bereinigt'));
+  await foto(p, 'rezept-bereinigt');
+
+  // 3. Erste Fassung fällt durch: zweiter Versuch, das durchgefallene Bild kommt nie in die App
+  pruefen = (i, n, mal) => (mal === 1 ? { ...gut, people: true } : gut);
+  await importiere(); await bildDa();
+  ok('zweiter Versuch nach strenger Prüfung', rufe.includes('putzen1+Bild') && rufe.includes('putzen2+Bild'), rufe.join(','));
+
+  // 4. Kein fertiges Gericht im Video: KI-Bild nach dem Rezept
+  pruefen = () => gut; sehen = [{ ...teller, stage: 'raw' }]; gemaltes = 'gemalt2';
+  await importiere(); await bildDa();
+  r = await rezept();
+  ok('KI-Bild nach dem Rezept', r.ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), `${r.ai} ${rufe.join(',')}`);
+  ok('KI-Bild ist gekennzeichnet', (await p.textContent('.recipe')).includes('KI-Bild nach dem Rezept'));
+
+  // 5. KI nicht erreichbar: Hinweis, Aufgabe bleibt gemerkt und wird beim nächsten Öffnen nachgeholt
+  kiAus = true; sehen = [teller];
+  await importiere();
+  await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
+  r = await rezept();
+  ok('ohne KI: ehrlicher Hinweis und gemerkte Aufgabe', !r.imageId && r.todo?.n === 1, JSON.stringify(r));
+  await foto(p, 'rezept-spaeter');
+  kiAus = false;
+  await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.at -= 3600000; await DB.putRecipe(x); }, r.id);
+  await p.reload(); await bildDa();
+  r = await rezept();
+  ok('nach dem Neustart holt Culina das Bild nach', !!r.imageId && !r.todo, JSON.stringify(r));
+
+  // 6. Auswahl „Anderes Titelbild“: nur geprüfte Bilder, jedes beschriftet
+  sehen = [teller, mitHand]; gemaltes = 'gemalt'; rufe = [];
+  pruefen = (i) => (i === 1 ? { ...gut, writing: true } : gut);
+  await p.click('[data-act="other-cover"]');
   await p.waitForSelector('.frame-grid', { timeout: 30000 });
-  ok('erst streng, dann knapp', rufe.indexOf('streng') >= 0 && rufe.indexOf('knapp') > rufe.indexOf('streng') && rufe.includes('prüfen-knapp'), rufe.join(','));
-  ok('Auswahl bietet auch Screenshot an', await p.locator('[data-more="shot"]').count() === 1);
-  await bild(p, 'auswahl');
-
-  // Screenshot als Titelbild
-  const wahl = p.waitForEvent('filechooser');
-  await p.click('[data-more="shot"]');
-  await (await wahl).setFiles({ name: 's.png', mimeType: 'image/png', buffer: Buffer.from(shot, 'base64') });
-  const start = Date.now();
-  await p.waitForSelector('.shot-preview', { timeout: 60000 });
-  console.log(`     Zuschneiden und Schrift entfernen: ${((Date.now() - start) / 1000).toFixed(1)} s`);
+  await p.waitForTimeout(400);
+  const schilder = await p.locator('.frame-tag').allTextContents();
+  const gemacht = 1 + rufe.filter((x) => /putzen|neu/.test(x)).length;
+  ok('Auswahl zeigt Foto, bereinigte Fassung und KI-Bild', schilder.includes('aus dem Video') && schilder.includes('mit KI bereinigt') && schilder.includes('KI-Bild'), schilder.join(' | '));
+  ok('durchgefallene Bilder fehlen in der Auswahl', schilder.length === gemacht - 1, `${schilder.length} von ${gemacht}`);
+  ok('Auswahl ohne Überbreite', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await foto(p, 'auswahl');
+  await p.locator('.frame-opt', { hasText: 'KI-Bild' }).first().click();
   await p.waitForTimeout(500);
-  await bild(p, 'screenshot-vorschau');
-  const mass = await p.evaluate(async () => {
-    const img = document.querySelector('.shot-preview'); await img.decode();
-    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-    const x = c.getContext('2d'); x.drawImage(img, 0, 0);
-    // Stelle der „10“ im Ausschnitt: wie viele Pixel sind noch reinweiß?
-    const W = c.width; const H = c.height;
-    const d = x.getImageData(Math.round(W * 0.505), Math.round(H * 0.79), Math.round(W * 0.12), Math.round(H * 0.07)).data;
-    let weiss = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) weiss += 1;
-    return { w: W, h: H, weiss: weiss / (d.length / 4), daten: c.toDataURL('image/jpeg', 0.92).split(',')[1] };
-  });
-  if (process.env.BILDER) fs.writeFileSync(`${process.env.BILDER}/bereinigt.jpg`, Buffer.from(mass.daten, 'base64'));
-  ok('Ausschnitt ohne die Leisten', mass.h / mass.w < 1.3 && mass.w > 500, `${mass.w}x${mass.h}`);
-  ok('Schrift ist weg', mass.weiss < 0.01, String(mass.weiss));
-  await p.click('[data-shot="use"]');
-  await p.waitForTimeout(600);
-  const gespeichert = await p.evaluate(async () => { const DB = await import('/js/db.js'); return (await DB.allRecipes())[0].imageAspect; });
-  ok('als Titelbild gespeichert', Math.abs(gespeichert - mass.w / mass.h) < 0.01, String(gespeichert));
+  ok('gewähltes Bild ist gespeichert', (await rezept()).ai === 'new');
 
-  // KI nicht erreichbar: eigene Meldung statt „kein passendes Bild“
-  aus = true;
-  await p.click('[data-act="safe-image"]');
+  // 7. Screenshot als Titelbild
+  pruefen = () => gut; sehen = [{ ...mitHand, things: [...mitHand.things, { label: 'app', box_2d: [400, 860, 800, 1000] }] }]; rufe = [];
+  const waehle = async () => { const w = p.waitForEvent('filechooser'); await p.click('[data-act="shot-image"]'); await (await w).setFiles({ name: 's.jpg', mimeType: 'image/jpeg', buffer: bilder.person }); };
+  await waehle();
+  await p.waitForSelector('.shot-preview', { timeout: 30000 });
+  ok('Screenshot wird bereinigt', rufe.includes('putzen1+Bild'), rufe.join(','));
+  await p.waitForTimeout(400); await foto(p, 'screenshot-vorschau');
+  await p.click('[data-shot="again"]');
+  await p.waitForFunction(() => !document.querySelector('.shot-preview'), null, { timeout: 10000 }).catch(() => {});
+  await p.waitForSelector('.shot-preview', { timeout: 30000 });
+  ok('andere Fassung auf Wunsch', rufe.includes('putzen3+Bild'), rufe.join(','));
+  await p.click('[data-shot="use"]'); await p.waitForTimeout(600);
+  ok('als Titelbild gespeichert', (await rezept()).ai === 'clean');
+  sehen = [{ stage: 'none' }];
+  await waehle();
+  await p.waitForFunction(() => document.querySelector('.toast')?.textContent.includes('kein Gericht'), null, { timeout: 30000 });
+  ok('Screenshot ohne Gericht: klare Meldung', true);
+
+  // 8. Auswahl bei KI-Ausfall
+  kiAus = true;
+  await p.click('[data-act="other-cover"]');
   await p.waitForSelector('.sheet-sub', { timeout: 60000 });
   ok('Meldung bei KI-Ausfall', (await p.textContent('.sheet-sub')).includes('nicht erreichbar'), await p.textContent('.sheet-sub'));
   ok('keine Fehler in der App', !fehler.length, fehler.join(' | '));
-} catch (ex) { ok('Ablauf', false, ex.message); }
+} catch (ex) { ok('Ablauf', false, ex.stack); }
 await ende();
