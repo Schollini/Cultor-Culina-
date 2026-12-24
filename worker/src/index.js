@@ -420,32 +420,36 @@ function findLdRecipe(html) {
 // Ältere Rezeptseiten kennzeichnen Zutaten und Schritte direkt im HTML (Microdata), etwa <li itemprop="recipeIngredient">300 g
 // Mehl</li> oder <meta itemprop="recipeIngredient" content="Mehl - 300 гр">. Ergänzt den Rezept-Block, wenn ihm die Zutaten fehlen.
 const withoutCopy = (list) => { const n = list.length / 2; return n && list.slice(0, n).join('\n') === list.slice(n).join('\n') ? list.slice(0, n) : list; }; // Druckfassung auf derselben Seite
-function withMicrodata(html, recipe) {
-  const found = { recipeingredient: [], ingredients: [], recipeinstructions: [], recipeyield: [] };
-  for (let at = html.indexOf('itemprop'); at >= 0; at = html.indexOf('itemprop', at + 8)) {
-    const list = found[(/^\s*=\s*["']?([a-z]+)/i.exec(html.slice(at + 8, at + 40)) || [])[1]?.toLowerCase()];
-    if (!list || list.length >= 120) continue;
+function microdata(html, prop) {
+  const out = [];
+  for (let at = html.indexOf(prop); at >= 0 && out.length < 240; at = html.indexOf(prop, at + prop.length)) {
+    if (!/itemprop\s*=\s*["']?$/i.test(html.slice(Math.max(0, at - 14), at))) continue;
     TAG.lastIndex = html.lastIndexOf('<', at);
     const tag = TAG.exec(html);
     if (!tag || tag[1]) continue;
     const given = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag[0]);
+    if (given) { out.push(...textLines(given[1] ?? given[2])); continue; }
+    // Bis zum passenden Ende, auch wenn gleiche Tags darin stecken
     const from = TAG.lastIndex;
-    let value = given ? given[1] ?? given[2] : '';
-    if (!given) {
-      // Bis zum passenden Ende, auch wenn gleiche Tags darin stecken
-      const same = new RegExp(`<(/?)${tag[2]}\\b`, 'gi');
-      same.lastIndex = from;
-      for (let open = 1, m = same.exec(html); m && m.index - from < 30000; m = same.exec(html)) {
-        open += m[1] ? -1 : 1;
-        if (!open) { value = html.slice(from, m.index); break; }
-      }
+    const same = new RegExp(`<(/?)${tag[2]}\\b`, 'gi');
+    same.lastIndex = from;
+    for (let open = 1, m = same.exec(html); m && m.index - from < 30000; m = same.exec(html)) {
+      open += m[1] ? -1 : 1;
+      if (!open) { out.push(...textLines(html.slice(from, m.index))); break; }
     }
-    list.push(...textLines(value));
   }
-  const ingredients = withoutCopy(found.recipeingredient.length ? found.recipeingredient : found.ingredients).slice(0, 120);
+  return withoutCopy(out);
+}
+function withMicrodata(html, recipe) {
+  const list = microdata(html, 'recipeIngredient');
+  const ingredients = (list.length ? list : microdata(html, 'ingredients')).slice(0, 120);
   if (!ingredients.length) return recipe;
-  const steps = recipe?.steps.length ? recipe.steps : withoutCopy(found.recipeinstructions).slice(0, 80);
-  return { name: '', description: '', prepTime: '', cookTime: '', totalTime: '', nutrition: {}, kind: '', image: '', images: [], ...recipe, yield: recipe?.yield || (found.recipeyield[0] || '').slice(0, 60), ingredients, steps };
+  return {
+    name: '', description: '', prepTime: '', cookTime: '', totalTime: '', nutrition: {}, kind: '', image: '', images: [], ...recipe,
+    yield: recipe?.yield || (microdata(html, 'recipeYield')[0] || '').slice(0, 60),
+    ingredients,
+    steps: recipe?.steps.length ? recipe.steps : microdata(html, 'recipeInstructions').slice(0, 80),
+  };
 }
 
 // Angaben im Kopf der Seite: Vorschaubilder (og:image, twitter:image), Titel und Kurztext
