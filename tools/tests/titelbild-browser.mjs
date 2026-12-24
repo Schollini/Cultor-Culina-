@@ -88,6 +88,13 @@ try {
     ok('Ausschnitt in guter Größe', Math.min(r.w, r.h) >= 640 && r.aspect >= 0.79 && r.aspect <= 1.56, `${r.w}x${r.h}`);
     ok('keine offene Aufgabe mehr', !r.todo);
 
+    // Fallendes Basilikum und ein Tellerrand am Bildrand sind auf einem guten echten Foto kein Fehler
+    pruefen = () => ({ ...gut, odd: true, cropped: true });
+    await importiere(); await bildDa();
+    r = await rezept();
+    ok('gutes echtes Foto bleibt trotz strenger KI', !r.ai && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), rufe.join(','));
+    pruefen = () => gut;
+
     // 2. Schrift und Person im Bild: Die Bild-KI bereinigt, das Ergebnis wird geprüft und gekennzeichnet
     sehen = [mitHand];
     await importiere(); await bildDa();
