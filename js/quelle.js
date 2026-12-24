@@ -226,6 +226,8 @@ const headWord = (s) => (/zutat|brauch|benötig/iu.test(s) ? 'de' : /[а-яё]/i
 const NUMBERED = /^\d{1,2}[.)]\s/;
 const BULLET = new RegExp(`^(?:[•·▪*–—-]|${EMOJI})`, 'u');
 const TIP_LINE = /^(?:(?:mein |unser |kleiner |extra-?|profi-?)?tipps?|hinweis|tip|note|совет)\s*[:!–-]/iu;
+// „Sauce“ oder „Für obendrauf Streusel“ über Mengen ist ein Teil des Gerichts, auch ohne Doppelpunkt
+const COMPONENT = /(?:sauce|soße|sosse|salsa|dip|dressing|marinade|glasur|guss|topping|frosting|icing|glaze|füllung|filling|teig|dough|batter|boden|crust|belag|streusel|creme|crème|panade|breading|garnitur|beilage|соус|тесто|начинка|крем|глазурь|маринад|заправка|посыпка)$/iu;
 function label(rows) {
   const lines = [];
   let sec = '';
@@ -312,7 +314,7 @@ function label(rows) {
     else if (sec === 'ingr' && short && !cooked) {
       // „Frosting“ nach einer Leerzeile, darunter gleich Mengen: neue Gruppe
       if (row.gap && words(text) <= 4 && !/[,(]/.test(text) && next && !next.gap && counts(i + 1)) { group = capital(t); kind = 'head'; } else kind = 'ingr';
-    } else if (before?.kind === 'ingr' && !row.gap && short && words(text) <= 6) kind = 'ingr';
+    } else if (listed && !row.loose && short && words(text) <= 4 && COMPONENT.test(t) && (row.gap || before?.kind !== 'ingr') && counts(i + 1) && counts(i + 2)) { group = capital(t); kind = 'head'; } else if (before?.kind === 'ingr' && !row.gap && short && words(text) <= 6) kind = 'ingr';
     listed ||= kind === 'ingr';
     cooked ||= kind === 'step';
     // Auf einer ganzen Seite steht zwischen den Zutaten auch anderes: Ohne Menge zählt dort nur, was sicher eine Zutat ist
@@ -1095,6 +1097,55 @@ export function servingsIn(src) {
   return [...new Set(out)].filter((n) => n >= 1 && n <= 100);
 }
 
+// ---------- Name des Gerichts ohne KI: aus dem Titel des Videos oder der Seite, sonst aus den Zeilen über den Zutaten
+const TITLE_SPLIT = new RegExp(`[|•·↓]+|${EMOJI}+|\\s[–—-]+\\s|//|[!?…:]+(?=\\s|$)|\\.+(?=\\s|$)`, 'u');
+// „Was sind eure Lieblingsgerichte“ und „Eins meiner Favoriten“ sind keine Namen
+const CHATTY = /(?:^|[^\p{L}])(?:ich|du|ihr|wir|sie|mich|mir|dir|euch|uns|(?:m|d|s)ein\p{L}*|eu(?:er|re)\p{L}*|unser\p{L}*|ist|sind|war|wird|werden|hat|haben|habt|kannst|könnt|schmeckt|geht|gibt|macht|gelingt|gelingen|willkommen|i|you|my|your|we|our|is|are|was|will|it|it['’]s|this|these|welcome|я|мы|вы|ты|мой|моя|моё|мои|наш\p{L}*|ваш\p{L}*|это)(?!\p{L})|^(?:was|wie|warum|wer|what|how|why|как|что)(?!\p{L})/iu;
+const NO_NAME = /^(?:(?:das|die|der|ein|eine|einfache?s?|schnelle?s?|leckere?s?|bestes?|the|best|easy|quick) )*(?:rezept\p{L}*|recipes?|рецепт\p{L}*|anzeige|werbung|unbezahlte werbung|ad|shorts|zutaten|zubereitung|ingredients|video|kochen|backen|essen|food|kuchen|dessert|mittagessen|abendessen|frühstück|dinner|lunch|breakfast)(?: ?[/&+] ?\p{L}+)*$/iu;
+// So gut wie jedes Video nennt sie, sie sagen nichts über das Gericht (ohne Umlaute, siehe fold)
+const MEAL = /fruhst|abendess|mittag|dessert|breakf|dinner|lunch|essen|kochen|backen|rezept|recipe|einfac|schnel|lecker|perfek|beste/u;
+const DISH_TAG = /(?:auflauf|kuchen|suppe|salat|pfanne|torte|brot|brötchen|curry|eintopf|gratin|lasagne|pizza|bowl|burger|wraps?|cookies?|kekse|plätzchen|schnitten|muffins?|brownies?|cake|pie|soup|salad|stew|bread|sandwich|tacos?|quesadillas?|risotto|gulasch|schnitzel|braten|bällchen|sticks|nudeln|spaghetti|gnocchi|waffeln|pfannkuchen|pancakes?|omelett|toast|tiramisu|cheesecake|ramen|chili|dip|суп|борщ|салат|пирог|торт|плов|печенье|блины|запеканка|котлеты|лепешки|лепёшки|сырники)$/iu;
+const SMALL_WORDS = /^(?:mit|und|ohne|aus|in|im|vom|von|zu|zum|zur|für|auf|à|la|der|die|das|den|dem|with|and|for|of|the|on|to|a|an|or|с|со|и|из|на|в|без|по|для|от)$/iu;
+// „KNUSPRIGE KARTOFFELBÄLLCHEN mit Dip“ → „Knusprige Kartoffelbällchen mit Dip“, „BBQ“ bleibt
+function calmCaps(s) {
+  const small = (w) => (/[İıŞşĞğ]/.test(s) ? w.toLocaleLowerCase('tr') : w.toLowerCase());
+  const oneCase = s === s.toUpperCase();
+  return s.replace(/[\p{L}\p{M}]+/gu, (w, at) => {
+    if (w !== w.toUpperCase() || !(w.length > 3 || (oneCase && s.length > 12) || (w.length > 1 && SMALL_WORDS.test(w)))) return w;
+    return at && (SMALL_WORDS.test(w) || /[а-яё]/iu.test(w)) ? small(w) : w.charAt(0) + small(w.slice(1));
+  });
+}
+const shorten = (s, max) => (s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,;:–-]+$/, '')}…`);
+const nameOf = (s) => tidy(s.replace(/(?:\s*[#@][^\s#@]+)+\s*$/u, ' ').replace(/#(?=\p{L})/gu, ' '))
+  .replace(/^(?:das |mein |unser |ein )?(?:\p{L}+ )?(?:rezept für|recipe for|рецепт)\s+(?:den |die |das |the |eine?n? )?/iu, '')
+  .replace(/^((?:.*\s)?(?:\p{Lu}|\d)[^\s]*|.*[а-яё])\s+(?:rezept|recipe|ricetta|tarifi|recette|receta|рецепт(?: с фото)?)$/iu, (all, name) => (/(?:^|\s)[\p{Lu}\d][^\s]*$|[а-яё]$/u.test(name) ? name : all))
+  .replace(/\s+(?:на|on|bei|auf|von)\s+[^\s]+\.\p{L}{2,4}$/iu, '')
+  .replace(/^[^\p{L}\p{N}«„]+|[^\p{L}\p{N}%)»“]+$/gu, '');
+export function titleIn(src) {
+  const first = src.lines.findIndex((l) => l.kind === 'ingr');
+  const top = src.facts?.title ? [] : src.lines.slice(0, first < 0 ? 5 : first).filter((l) => l.kind !== 'head' && !tinOf(l.text) && !FOR_N.test(bare(l.text)) && !META.test(bare(l.text)));
+  const tags = src.lines.flatMap((l) => l.text.match(/#[\p{L}\p{N}_]+/gu) || []).map((x) => x.slice(1));
+  const about = fold([...tags, ...src.lines.filter((l) => l.kind === 'ingr').map((l) => l.item?.name || l.text)].join(' '));
+  const known = (s) => (fold(s).match(/\p{L}{4,}/gu) || []).some((w) => !MEAL.test(w) && about.includes(w.slice(0, 6)));
+  const rate = (raw, order, base = 0) => {
+    const name = nameOf(raw);
+    const n = words(name);
+    if (!n || /^\s*@/.test(raw) || name.length < 3 || NO_NAME.test(name) || /https?:|www\./i.test(name)) return null;
+    return { name, points: base + (known(name) ? 2 : 0) - (CHATTY.test(name) ? 3 : 0) - (name.length > 70 ? 1.5 : 0) - (n < 2 && !known(name) ? (name.length > 7 ? 0.2 : 1) : 0) - order * 0.25 };
+  };
+  const parts = src.facts?.title ? src.facts.title.split(TITLE_SPLIT).map((x, i) => rate(x, i)) : [];
+  top.forEach((l, i) => {
+    l.text.split(TITLE_SPLIT).forEach((x, k) => { const r = rate(x, i + k * 0.5); if (r && (l.kind !== 'noise' || r.points > 1)) parts.push(r); });
+    // „Dann teste diesen Raw Cake, denn …“
+    const m = l.text.match(/(?:^|[^\p{L}])(?:diese[nmrs]?|this|these)\s+(\p{Lu}[\p{L}'’-]*(?:\s+(?:mit|with|\p{Lu}[\p{L}'’-]*))*)/u);
+    if (m) parts.push(rate(m[1], i, -0.5));
+  });
+  const best = parts.filter((x) => x && x.points > -1.2).sort((a, b) => b.points - a.points)[0];
+  const tag = tags.filter((x) => DISH_TAG.test(x) && !NO_NAME.test(x)).sort((a, b) => b.length - a.length)[0];
+  const text = (best && (best.points > 0 || !tag) && best.name) || tag || src.facts?.title || top.find((l) => l.kind === 'text')?.text || '';
+  return shorten(capital(calmCaps(tidy(text.replace(/#\S+/g, '')) || text.replace(/#/g, ''))), 80);
+}
+
 // Ersatz, wenn keine KI antwortet: die Zeilen der Vorlage selbst, ohne Übersetzung. Stehen dort nur Zutaten, bleibt steps leer.
 // null, wenn das kein Rezept ergibt.
 export function recipeFromSource(src, lang = 'de') {
@@ -1119,5 +1170,5 @@ export function recipeFromSource(src, lang = 'de') {
     return all;
   }, []).map(stepOf);
   nameGroups(ingredients, src.lines, null);
-  return { ingredients, steps, tips: lines.filter((l) => l.kind === 'tip' && words(l.text) >= 4).map((l) => l.text).slice(0, 6) };
+  return { ingredients, steps, tips: lines.filter((l) => l.kind === 'tip' && words(l.text) >= 4).map((l) => capital(bare(l.text).replace(/^(?:tipps?|tips?|совет)\s*[:!–-]\s*/iu, '').replace(/ :(?=\s)/g, ':'))).slice(0, 6) };
 }

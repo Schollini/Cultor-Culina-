@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRecipe, durationMinutes, isWhole, languageOf, numberedText, pageSource, readSource, recipeFromSource, servingsIn, tinIn } from '../../js/quelle.js';
+import { checkRecipe, durationMinutes, isWhole, languageOf, numberedText, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -287,4 +287,37 @@ test('Sprache der Vorlage: Was da steht, zählt mehr als die Angabe der KI', () 
 test('Portionen als Zahl, als Wort und in anderen Sprachen', () => {
   const zahl = (text) => servingsIn(readSource(text))[0];
   assert.deepEqual(['Rezept für vier Personen', 'Serves 4', '6 kişilik', 'Dosi per 4 persone', 'На 8 порций'].map(zahl), [4, 4, 6, 4, 8]);
+});
+
+test('Name des Gerichts ohne KI: der Name, kein halber Satz', () => {
+  const liste = '\nZutaten:\n500 g Kartoffeln\n1 Zwiebel\n';
+  const name = (kopf, ende = '') => titleIn(readSource(`${kopf}${liste}${ende}`));
+  assert.equal(name('Schnelle Chili Nudeln ↓ Rezept ↓'), 'Schnelle Chili Nudeln');
+  assert.equal(name('Anzeige | Zitronen-Ofenhähnchen mit Kartoffeln | Dieses Rezept ist meine Lösung, wenn der Hunger groß ist. Ihr könnt ganz einfach alle Zutaten direkt in der Ofenform vermengen.'), 'Zitronen-Ofenhähnchen mit Kartoffeln');
+  assert.equal(name('Das perfekte Frühstück?!🤯 MENEMEN 🍅', '#menemen #frühstück'), 'Menemen');
+  assert.equal(name('KNUSPRIGE KARTOFFELBÄLLCHEN 🥔 - mein viralstes Rezept 2024 ✨'), 'Knusprige Kartoffelbällchen');
+  assert.equal(name('🫓 ТВОРОЖНЫЕ ЛЕПЁШКИ С СЫРОМ И ЗЕЛЕНЬЮ'), 'Творожные лепёшки с сыром и зеленью');
+  assert.equal(name('Gesund zu backen ist kompliziert?\nDann teste diesen Raw Cake, denn dafür brauchst du nur einen Mixer.'), 'Raw Cake');
+  // Steht der Name nur in den Hashtags, kommt er von dort
+  assert.equal(name('Eins meiner Favoriten 🤤', '#nudelauflauf #einfacherezepte #foodtok'), 'Nudelauflauf');
+  // Kein Name zu finden: der Anfang des Satzes, aber nie mitten im Wort abgeschnitten
+  assert.match(name('Was sind eure Lieblingsgerichte aus der Kindheit, die heute wirklich viel zu wenig Aufmerksamkeit bekommen?'), /^Was sind eure Lieblingsgerichte aus der Kindheit, .*\p{L}…$/u);
+  // Titel von Videos und Rezeptseiten ohne Beiwerk
+  const titel = (title) => titleIn({ lines: readSource(liste).lines, facts: { title } });
+  assert.equal(titel('Rezept für Rinderrouladen wie bei Oma – so gelingen sie garantiert'), 'Rinderrouladen wie bei Oma');
+  assert.equal(titel('Apfelkuchen mit Streusel - Gaumenfreundin Foodblog – schnelle und einfache Rezepte für jeden Tag'), 'Apfelkuchen mit Streusel');
+  assert.equal(titel('Рецепт: Борщ «Классический» на RussianFood.com'), 'Борщ «Классический»');
+  assert.equal(titel('Easy Creamy Garlic Chicken Pasta | Easy Chicken Pasta Recipe | Quick Dinner Recipe'), 'Easy Creamy Garlic Chicken Pasta');
+  assert.equal(titel('Karnıyarık tarifi'), 'Karnıyarık');
+  assert.equal(titel('BBQ-Burger'), 'BBQ-Burger');
+});
+
+test('„Sauce“ ohne Doppelpunkt über Mengen ist eine Gruppe, „Sojasauce“ mitten in der Liste eine Zutat', () => {
+  const r = recipeFromSource(readSource('Zutaten für 2 Personen\n\n350 g Reis\n250 g Lachsfilet\n\nDen Reis 35 min bei 200 °C in den Ofen geben und den Lachs 12 min backen\n\nSauce\n200 g Skyr\n2 EL Mayonnaise\nSojasauce\n1 EL Sriracha\n1 Knoblauchzehe'));
+  assert.deepEqual(r.ingredients.map((i) => [i.group, i.name]), [['', 'Reis'], ['', 'Lachsfilet'], ['Sauce', 'Skyr'], ['Sauce', 'Mayonnaise'], ['Sauce', 'Sojasauce'], ['Sauce', 'Sriracha'], ['Sauce', 'Knoblauchzehe']]);
+});
+
+test('Tipps ohne KI: das Wort „Tipp:“ steht nicht noch einmal davor', () => {
+  const r = recipeFromSource(readSource('Zutaten:\n300 g Nudeln\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln in Salzwasser kochen.\n2. Zwiebel anbraten und Sahne dazugeben.\n\nTipp: etwas Nudelwasser macht die Soße cremiger.'));
+  assert.deepEqual(r.tips, ['Etwas Nudelwasser macht die Soße cremiger.']);
 });
