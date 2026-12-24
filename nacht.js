@@ -32,11 +32,16 @@ export async function laden(code, test, ersatz = {}) {
     return echt(u, o);
   };
   const url = {};
-  for (const n of ['i18n', 'images', 'ai', 'titelbild']) {
-    let t = (await (await echt(raw(code, `js/${n}.js`))).text()).replace(/from '\.\/(\w+)\.js'/g, (_, m) => `from '${url[m]}'`);
+  // Baustein samt allem, was er einbindet (seit 0.21 auch quelle.js und mengen.js)
+  const hole = async (n) => {
+    if (url[n]) return;
+    let t = await (await echt(raw(code, `js/${n}.js`))).text();
+    for (const [, m] of t.matchAll(/from '\.\/(\w+)\.js'/g)) await hole(m);
+    t = t.replace(/from '\.\/(\w+)\.js'/g, (_, m) => `from '${url[m]}'`);
     for (const [a, b] of ersatz[n] || []) { if (!t.includes(a)) throw new Error(`nicht gefunden: ${a}`); t = t.replace(a, b); }
     url[n] = URL.createObjectURL(new Blob([t], { type: 'text/javascript' }));
-  }
+  };
+  await hole('titelbild');
   N.M = { AI: await import(url.ai), C: await import(url.titelbild), Img: await import(url.images) };
   return { schluessel: N.M.AI.hasKey(), rezepte: Object.keys(N.REC).length };
 }
