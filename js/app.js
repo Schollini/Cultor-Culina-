@@ -1020,6 +1020,7 @@ async function runJob(token) {
     const r = { id: uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [], ...(res.viaLink ? { via: res.viaLink } : {}) }, isNew: true };
     delete r.isRecipe;
     delete r.dishPhoto;
+    r.categories = Catalog.settleCategories(r);
     if (isPartialRecipe(r)) r.incomplete = true;
     // Seitenfotos als Quelle behalten, Bild des Gerichts ausschneiden
     for (const [k, p] of pages.entries()) {

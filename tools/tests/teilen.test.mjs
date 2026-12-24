@@ -28,3 +28,13 @@ test('keine Culina-Datei', () => {
   assert.equal(X.parseSharePackage('kein json'), null);
   assert.equal(X.parseSharePackage({ app: 'andere' }), null);
 });
+
+test('Bereiche, Tipps und Form gehen beim Teilen mit, Unsinn darin nicht', async () => {
+  const r = { title: 'Nudeln', servings: 2, servingsGuess: true, yield: 'Auflaufform 30 cm', catsByHand: true, categories: ['pasta'], ingredients: [{ amount: 2, amountMax: 3, about: true, unit: 'EL', name: 'Tomatenmark' }], steps: [{ text: 'Kochen' }], tips: ['Nudelwasser aufheben.'] };
+  const got = X.parseSharePackage(JSON.stringify(await X.buildRecipePackage(r, null, 'de', id))).recipe;
+  assert.deepEqual([got.servingsGuess, got.yield, got.catsByHand, got.tips], [true, 'Auflaufform 30 cm', true, ['Nudelwasser aufheben.']]);
+  assert.deepEqual([got.ingredients[0].amountMax, got.ingredients[0].about], [3, true]);
+  const boese = X.parseSharePackage({ app: X.SHARE_APP_ID, kind: 'recipe', recipe: { title: 'x', yield: { a: 1 }, tips: 'kein Feld', servingsGuess: 'ja', ingredients: [{ amount: 5, amountMax: 2, about: 'ja', name: 'Ei' }] } }).recipe;
+  for (const k of ['yield', 'tips', 'servingsGuess', 'catsByHand']) assert.ok(!(k in boese), k);
+  assert.ok(!('amountMax' in boese.ingredients[0]) && !('about' in boese.ingredients[0]));
+});

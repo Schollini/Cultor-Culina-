@@ -10,6 +10,8 @@ const WORD = {
   end: 'nährwerte?(?:angaben)?|kalorien|nutrition(?:al)?(?: facts| information)?|пищевая (?:и энергетическая )?ценность|энергетическая ценность|кбжу|(?:das könnte|weitere rezepte|mehr rezepte|ähnliche rezepte|kommentare?|bewertungen|related|you may also|more recipes|comments?|похожие рецепты|комментарии)(?!\\p{L}).{0,40}',
 };
 const HEADING_RE = Object.entries(WORD).map(([sec, words]) => [sec, new RegExp(`^(?:(?:hier(?: sind| kommen)?|die|das|alle|all|unsere|meine|deine|eure|benötigte|für die|the|your|my) )*(${words})(?!\\p{L})\\s*(.*)$`, 'iu')]);
+// „Rezept für 2 Personen:“, „Für 4 Portionen“
+const FOR_N = /^(?:(?:mein |das )?rezept |recipe |рецепт )?(?:für|for|на|для) (?:ca\.? ?|etwa )?\d+(?: ?[-–] ?\d+)? ?\p{L}+(?: \p{L}+)?\s*:?$/iu;
 // „Für die Kartoffeln brauchst du:“
 const NEED = /^(.{0,40}?),? ?(?:brauchst du|braucht ihr|benötigst du|benötigt ihr|you need|нужно|понадобится)\s*:?$/iu;
 const PART = /^(?:für|for|для|zum|zur|per|pour|para)\s+(?:den|die|das|dein\p{L}*|euer\p{L}*|the|your|il|la|le|lo|les|el)?\s*\p{L}/iu;
@@ -62,6 +64,7 @@ function headingOf(line) {
     const group = sec !== 'ingr' || clean.length > 45 || !/\p{L}/u.test(clean) || /\d/.test(clean) || NO_GROUP.test(clean) || /^(?:und |and |& )/i.test(clean) ? '' : capital(clean);
     return { sec, group, rest };
   }
+  if (FOR_N.test(s)) return { sec: 'ingr', group: '', rest: '' };
   const need = s.match(NEED);
   if (need && s.length < 60) return { sec: 'ingr', group: PART.test(need[1]) ? capital(need[1].trim()) : '', rest: '' };
   const name = s.replace(/\s*:\W*$/, '');
@@ -180,8 +183,8 @@ function label(rows) {
     }
     const next = rows[i + 1];
     const h = headingOf(row.text);
-    // „1. Den Teig vorbereiten“ über einem eigenen Absatz ist eine Überschrift, kein Schritt
-    const sub = sec === 'step' && NUMBERED.test(t) && words(t) <= 7 && next && !NUMBERED.test(bare(next.text)) && words(next.text) > 6;
+    // „1. Den Teig vorbereiten“ über einem eigenen Absatz mit Anweisungen ist eine Überschrift, kein Schritt
+    const sub = sec === 'step' && NUMBERED.test(t) && words(t) <= 7 && next && !NUMBERED.test(bare(next.text)) && words(next.text) > 6 && isAction(next.text) && !TIP_LINE.test(bare(next.text));
     let { text } = row;
     if (h || sub) {
       if (h?.sec === 'ingr') { block += 1; cooked = false; }
@@ -215,6 +218,9 @@ function label(rows) {
     add(text, kind, kind === 'ingr' ? { must: (amount || sec === 'ingr') && !/^\(.*\)$/.test(text), item: parsed[i] }
       : kind === 'step' ? { must: NUMBERED.test(t) || action || timed } : {});
   });
+  // „Salz und Pfeffer“ mitten in einer Liste mit Mengen gehört dazu, auch wenn darüber keine Überschrift steht
+  const amountAt = (l) => l?.kind === 'ingr' && l.item.amount > 0;
+  lines.forEach((l, i) => { if (l.kind === 'ingr' && !l.must && !l.gap && !/^\(.*\)$/.test(l.text) && lines.slice(Math.max(0, i - 4), i).some(amountAt) && lines.slice(i + 1, i + 5).some(amountAt)) l.must = true; });
   // Eine einzelne Zahl weit vor der Zutatenliste („10 Abendessen-Ideen“) ist keine Zutat
   const first = lines.findIndex((l) => l.kind === 'head' && l.block);
   lines.forEach((l, i) => { if (i < first && l.kind === 'ingr' && lines[i + 1]?.kind !== 'ingr' && lines[i - 1]?.kind !== 'ingr') Object.assign(l, { kind: 'text', must: false }); });
@@ -540,7 +546,8 @@ export function checkRecipe(data, src, { sameLang = true, lang = 'de', open = fa
   if (fill) fillIn(out, missing.filter((l) => l.kind === 'ingr').map((l) => ingredientOf(l, lang)), missing.filter((l) => l.kind === 'step').map((l) => stepOf([l])));
   checkTimes(out.steps, lines, lang, sameLang);
   nameGroups(out.ingredients, lines, sameLang);
-  out.tips = list(data?.tips).map((t) => ({ line: num(t?.line), text: str(t?.text) })).filter((t) => t.text && lines[t.line - 1] && lines[t.line - 1].kind !== 'noise' && (!sameLang || related(t.text, lines[t.line - 1].text))).map((t) => t.text).slice(0, 6);
+  const proven = (text, line) => (line && line.kind !== 'noise' && (!sameLang || related(text, line.text))) || (sameLang && lines.some((l) => l.kind !== 'noise' && overlap(text, l.text) >= 0.5));
+  out.tips = list(data?.tips).map((x) => ({ line: num(x?.line), text: str(x?.text) })).filter((x) => x.text && proven(x.text, lines[x.line - 1])).map((x) => x.text).slice(0, 6);
   return out;
 }
 

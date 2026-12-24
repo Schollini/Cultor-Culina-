@@ -1,0 +1,140 @@
+// Vom Link zum Rezept, mit nachgestellter KI: welcher Weg genommen wird, was bei Ausfällen passiert, was auf der Seite steht
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
+import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromText, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
+
+const TEXT = 'Zutaten:\n300 g Nudeln\n2-3 EL Tomatenmark\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln kochen.\n2. Zwiebel 3-4 Min. anbraten.\n3. Tomatenmark und Sahne dazugeben und servieren.';
+const rezept = (v, mehr = {}) => ({
+  isRecipe: true, title: 'Tomatennudeln', language: 'de', complete: true, recipes: 1, servings: 2, servingsGuess: true,
+  ingredients: [['Nudeln', 300, 'g'], ['Tomatenmark', 2, 'EL'], ['Sahne', 150, 'g'], ['Zwiebel', 1, '']].map(([name, amount, unit]) => ({ line: v.zeile(name), name, amount, unit })),
+  steps: [['Nudeln kochen.', 'kochen'], ['Zwiebel 3–4 Min. anbraten.', 'anbraten'], ['Tomatenmark und Sahne zugeben, servieren.', 'servieren']].map(([text, wort]) => ({ text, lines: [v.zeile(wort)], minutes: 0 })),
+  ...mehr,
+});
+// ki(vorlage, { modell, body, nr }) → Antwort oder fertige Response. worker: Pfad → Antwort des eigenen Dienstes
+function dienste(ki, worker = {}) {
+  fakeStorage(); setKey('offline');
+  const rufe = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.origin === TIKTOK_WORKER) {
+      rufe.push(url.pathname);
+      const x = worker[url.pathname];
+      return Response.json(x || { ok: false, error: 'nicht da', status: 503 }, { status: x?.ok === false || !x ? 502 : 200 });
+    }
+    const body = JSON.parse(init.body);
+    const modell = url.pathname.match(/models\/([^:]+)/)[1];
+    rufe.push(body.tools ? 'seitenleser' : body.contents[0].parts.some((p) => p.file_data) ? 'video' : body.contents[0].parts.some((p) => p.inline_data) ? 'fotos' : 'text');
+    const data = ki(vorlage(body), { modell, body, nr: rufe.length });
+    return data instanceof Response ? data : kiAntwort(data);
+  };
+  return rufe;
+}
+const verweigert = () => Response.json({ candidates: [{ finishReason: 'RECITATION' }] });
+const leer = () => Response.json({ error: { message: 'You exceeded your current quota' } }, { status: 429 });
+
+test('Text: Bereich bleibt, Portionen sind als geschätzt markiert', async () => {
+  dienste((v) => rezept(v));
+  const { recipe } = await recipeFromText(TEXT);
+  assert.deepEqual([recipe.ingredients[1].amount, recipe.ingredients[1].amountMax, recipe.ingredients[1].unit], [2, 3, 'EL']);
+  assert.equal(recipe.servingsGuess, true);
+  assert.equal(recipe.problem, '');
+});
+
+test('Portionen aus der Vorlage gehen vor die Schätzung der KI', async () => {
+  dienste((v) => rezept(v, { servings: 4 }));
+  const { recipe } = await recipeFromText(`Rezept für 2 Personen\n${TEXT}`);
+  assert.equal(recipe.servings, 2);
+  assert.equal(recipe.servingsGuess, undefined);
+});
+
+test('Verweigert ein Modell die Antwort (bekanntes Rezept), fragt die App das nächste', async () => {
+  const modelle = [];
+  dienste((v, { modell }) => { modelle.push(modell); return modelle.length === 1 ? verweigert() : rezept(v); });
+  const { recipe, model } = await recipeFromText(TEXT);
+  assert.equal(recipe.steps.length, 3);
+  assert.equal(model, modelle[1]);
+  assert.notEqual(modelle[0], modelle[1]);
+});
+
+test('KI ganz ausgefallen: Das Rezept entsteht aus der Vorlage, mit Hinweis', async () => {
+  dienste(leer);
+  const { recipe, model } = await recipeFromText(`Tomatennudeln\n${TEXT}`);
+  assert.equal(model, '');
+  assert.equal(recipe.title, 'Tomatennudeln');
+  assert.equal(recipe.ingredients.length, 4);
+  assert.equal(recipe.steps.length, 3);
+  assert.match(recipe.problem, /nicht erreichbar/);
+  assert.equal(recipe.nutrition, null);
+});
+
+test('Ungültiger Schlüssel wird gemeldet und nicht mit einem Ersatz überspielt', async () => {
+  dienste(() => Response.json({ error: { message: 'API key not valid' } }, { status: 400 }));
+  await assert.rejects(recipeFromText(TEXT), /Schlüssel ist ungültig/);
+});
+
+test('Rezeptseite: Nährwerte der Seite, „1 Portion“ für ein ganzes Blech wird aufgeteilt', async () => {
+  const page = { ok: true, title: 'Tomatennudeln', text: TEXT, recipe: { name: 'Tomatennudeln', yield: '1 Portion', ingredients: ['300 g Nudeln', '2-3 EL Tomatenmark', '150 g Sahne', '1 Zwiebel'], steps: ['Nudeln kochen.', 'Zwiebel 3-4 Min. anbraten.', 'Tomatenmark und Sahne dazugeben und servieren.'], nutrition: { calories: '3600 kcal', proteinContent: '60 g' }, images: [] } };
+  const rufe = dienste((v) => rezept(v, { servings: 12, nutrition: { per100g: { kcal: 200 }, perServing: { kcal: 250, grams: 150 }, note: '' } }), { '/page': page });
+  const { recipe } = await recipeFromLink('https://kochseite.invalid/nudeln');
+  assert.deepEqual(rufe, ['/page', 'text']);
+  assert.equal(recipe.servings, 12);
+  assert.equal(recipe.servingsGuess, true);
+  assert.equal(recipe.nutrition.perServing.kcal, 300);
+  assert.equal(recipe.nutrition.per100g.kcal, 200);
+  assert.match(recipe.nutrition.note, /Rezeptseite/);
+});
+
+test('Seite gelöscht oder gesperrt: klare Meldung statt „kein Rezept“', async () => {
+  const weg = dienste(() => ({ isRecipe: false }), { '/page': { ok: false, error: 'x', status: 404 } });
+  assert.match((await recipeFromLink('https://www.kochseite.invalid/alt')).recipe.problem, /kochseite\.invalid nicht mehr/);
+  assert.deepEqual(weg, ['/page']); // dafür braucht es keine KI
+  const zu = dienste(() => ({ isRecipe: false }), { '/page': { ok: false, error: 'x', status: 403 } });
+  assert.match((await recipeFromLink('https://kochseite.invalid/zu')).recipe.problem, /kochseite\.invalid lässt sich nicht automatisch lesen/);
+  assert.deepEqual(zu, ['/page', 'seitenleser']);
+});
+
+test('TikTok: gelöschter Beitrag ist etwas anderes als „gerade nicht erreichbar“', async () => {
+  dienste(() => ({}), { '/': { ok: false, gone: true } });
+  assert.deepEqual(await fetchTikTokMeta('https://vm.tiktok.com/Weg/'), { gone: true });
+});
+
+test('TikTok-Fotobeitrag: Steht das Rezept im Text, werden die Bilder nicht gelesen, sonst schon', async () => {
+  const link = 'https://www.tiktok.com/@koch/photo/1';
+  let geladen = 0;
+  const loadSlides = async () => { geladen += 1; return [new Blob(['x'], { type: 'image/jpeg' })]; };
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,eA=='; queueMicrotask(() => this.onload()); } };
+  let rufe = dienste((v) => rezept(v));
+  const a = await recipeFromLink(link, { meta: { isPhoto: true, desc: TEXT }, loadSlides });
+  assert.equal(a.recipe.steps.length, 3);
+  assert.deepEqual([geladen, rufe], [0, ['text']]);
+  rufe = dienste(() => ({ isRecipe: true, title: 'Suppe', ingredients: [{ name: 'Lauch', amount: 1 }], steps: [{ text: 'Kochen.' }, { text: 'Servieren.' }] }));
+  const b = await recipeFromLink(link, { meta: { isPhoto: true, desc: 'So lecker!' }, loadSlides });
+  assert.equal(b.recipe.title, 'Suppe');
+  assert.equal(b.pages.length, 1);
+  assert.deepEqual([geladen, rufe], [1, ['fotos']]);
+});
+
+test('YouTube: erst die Beschreibung, das Video nur, wenn dort kein Rezept steht', async () => {
+  const link = 'https://youtu.be/abcdefghijk';
+  let rufe = dienste((v) => rezept(v));
+  await recipeFromLink(link, { meta: { title: 'Nudeln', desc: TEXT, lengthSeconds: 300 } });
+  assert.deepEqual(rufe, ['text']);
+  rufe = dienste(() => ({ isRecipe: true, title: 'Nudeln', language: 'de', complete: true, recipes: 1, ingredients: [{ line: 0, name: 'Nudeln', amount: 300, unit: 'g' }, { line: 0, name: 'Salz', amount: 0 }], steps: [{ lines: [], text: 'Nudeln kochen.' }, { lines: [], text: 'Abgießen.' }] }));
+  const { recipe } = await recipeFromLink(link, { meta: { title: 'Nudeln', desc: 'Heute koche ich Nudeln!', lengthSeconds: 60 } });
+  assert.deepEqual(rufe, ['video']);
+  assert.equal(recipe.ingredients.length, 2);
+  assert.equal(recipe.steps.length, 2);
+});
+
+test('Übersetzen behält Bereiche und „ca.“, übersetzt Tipps und Form; alte Rezepte bleiben unverändert', async () => {
+  dienste(() => ({ title: 'Tomato pasta', description: '', ingredients: [{ unit: 'tbsp', name: 'tomato paste', note: '', group: '' }], steps: ['Cook.'], tips: ['Add pasta water.'], yield: '1 tray', tags: [], nutritionNote: '', problem: '' }));
+  const r = { title: 'Tomatennudeln', textLang: 'de', ingredients: [{ amount: 2, amountMax: 3, about: true, unit: 'EL', name: 'Tomatenmark', note: '', group: '' }], steps: [{ text: 'Kochen.', minutes: 0 }], tips: ['Nudelwasser zugeben.'], yield: '1 Blech' };
+  const { recipe } = await translateRecipe(r, 'en');
+  assert.deepEqual(recipe.ingredients[0], { amount: 2, amountMax: 3, about: true, unit: 'tbsp', name: 'tomato paste', note: '', group: '' });
+  assert.deepEqual([recipe.tips, recipe.yield], [['Add pasta water.'], '1 tray']);
+  const back = applyRecipeTranslation(recipe, 'de').recipe;
+  assert.deepEqual([back.tips, back.yield, back.ingredients[0].amountMax], [['Nudelwasser zugeben.'], '1 Blech', 3]);
+  const alt = applyRecipeTranslation({ title: 'Kuchen', textLang: 'de', ingredients: [{ amount: 1, unit: '', name: 'Ei' }], steps: [] }, 'de').recipe;
+  assert.ok(!('tips' in alt.i18n.de) && !('yield' in alt.i18n.de));
+});
