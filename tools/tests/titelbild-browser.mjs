@@ -151,7 +151,10 @@ try {
     await foto(p, 'auswahl');
     await p.locator('.frame-opt', { hasText: 'KI-Bild' }).first().click();
     await p.waitForTimeout(500);
-    ok('gewähltes Bild ist gespeichert', (await rezept()).ai === 'new');
+    ok('gewähltes Bild ist gespeichert', (await rezept()).ai === 'new' && (await farbeMitte())[2] > 150);
+    await p.click('.toast button');
+    await p.waitForTimeout(500);
+    ok('Rückgängig holt das vorige Bild zurück', !(await rezept()).ai && (await farbeMitte())[2] < 100, String(await farbeMitte()));
 
     // 7. Screenshot als Titelbild
     pruefen = () => gut; sehen = [{ ...mitHand, things: [...mitHand.things, { label: 'app', box_2d: [400, 860, 800, 1000] }] }]; rufe = [];

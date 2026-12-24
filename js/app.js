@@ -1167,14 +1167,21 @@ function openCoverPicker(r, covers, { failed = false } = {}) {
     pickerUrls = [];
   }));
 }
+// Übernimmt ein Titelbild. Das bisherige, vielleicht ein eigenes Foto, holt „Rückgängig“ zurück
 async function useCover(r, cover) {
-  try {
-    await storeDishImage(r, cover.blob, cover);
-    await DB.putRecipe(r);
-    imageFailed.delete(r.id);
-    toast(t('cover_done'));
-  } catch (ex) { toast(ex.message, null, 7000); }
-  if (route().page === 'r') render();
+  const put = async (c) => {
+    try {
+      const x = byId(r.id) || r;
+      await storeDishImage(x, c.blob, c);
+      await DB.putRecipe(x);
+      imageFailed.delete(r.id);
+    } catch (ex) { toast(ex.message, null, 7000); return false; }
+    if (route().page === 'r') render();
+    return true;
+  };
+  const old = r.imageId && (photos.get(r.imageId) || await DB.getPhoto(r.imageId));
+  const before = old && { blob: old, credit: r.imageCredit, ai: r.imageAi };
+  if (await put(cover)) toast(t('cover_done'), before ? { label: t('btn_undo'), run: () => put(before) } : null, before ? 8000 : 3500);
 }
 function chooseFile(accept, use) {
   const input = document.createElement('input');
