@@ -201,7 +201,7 @@ async function look(photos, recipe, opts) {
 // Taugt der saubere Ausschnitt als echtes Foto? 2 = ja, 1 = ordentlich, aber eng oder klein, 0 = nein
 function realRank({ real: p, appeal }) {
   if (!p || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
-  return p.cost <= 4 && p.tight <= 2 && p.share <= 0.82 && p.side >= 640 && appeal >= 8 ? 2 : 1;
+  return p.cost <= 5.5 && p.tight <= 2.1 && p.share <= 0.9 && p.side >= 640 && appeal >= 8 ? 2 : 1;
 }
 const byWorth = (worth) => (a, b) => worth(b) - worth(a);
 const finished = (v) => v.stage === 'finished' && v.sameDish;
@@ -295,16 +295,16 @@ export async function makeCover(photos, recipe) {
 }
 
 // ---------- Auswahl „Anderes Bild“: echte Ausschnitte, aufbereitete Fassungen, Bild nach dem Rezept, Internetfotos
-export async function coverChoices(photos, recipe) {
+export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
   const nr = 1 + Math.floor(Math.random() * 90); // jedes Mal andere Fassungen
   const seen = photos.length ? await look(photos, recipe) : [];
   const from = templates(seen);
   const made = await Promise.all([
     ...seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.8 && v.real.side >= 360).sort(byWorth((v) => v.appeal - v.real.cost * 0.3)).slice(0, 3).map(cut),
     ...(from.length ? [paint(recipe, from[0], nr), paint(recipe, from[1] || from[0], nr + 1)] : []),
-    paint(recipe, null, nr),
+    // Beim eigenen Video zählen dessen Bilder; der Rest nur, wenn darin nichts Brauchbares ist
+    ...(fromVideo && from.length ? [] : [paint(recipe, null, nr), webPhotos(recipe, 2).catch(() => [])]),
     ...(from.length ? [] : [paint(recipe, null, nr + 1)]),
-    webPhotos(recipe, 2).catch(() => []),
   ]);
   const checked = await check(made.flat(), recipe);
   return Promise.all(checked.filter((c) => c.clean && c.match >= 5).sort(byWorth(worth)).slice(0, 8).map(finish));

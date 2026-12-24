@@ -1220,7 +1220,7 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
     web
       ? 'sameDish: true nur, wenn es ein echtes Foto von genau dieser Art Gericht ist: gleiche Form, gleiche Hauptzutaten. Sonst false, auch bei Zeichnung, Verpackung oder Speisekarte.'
       : 'sameDish: true, wenn das Essen zum Rezept passt.',
-    'held: true, wenn das Essen selbst in der Luft gehalten, auseinandergezogen oder gerade gegessen wird, statt auf Teller, Brett, Blech oder in einer Form zu liegen.',
+    'rests: true, wenn das Essen auf Teller, Brett, Blech, in Schüssel, Form oder Pfanne liegt, auch wenn jemand das Geschirr hält oder ein Stück davon hochhebt. false, wenn das gezeigte Essen selbst in der Luft gehalten, auseinandergebrochen oder gegessen wird und unter ihm kein Geschirr mit dem Gericht zu sehen ist.',
     'dish: das Essen samt Teller, Schüssel, Form, Pfanne oder Brett, auf dem es liegt. food: nur das Essen selbst. Liegen mehrere Stücke zusammen, eine Box um alle.',
     'things: jedes störende Teil mit eigener Box. text = nachträglich eingeblendete Schrift, Untertitel, Zahlen (je Block eine Box, mit Hintergrundkasten, falls einer da ist); logo = Wasserzeichen, Kanalname, TikTok-Zeichen; sticker = Emoji, Pfeil, Schildchen; app = Knöpfe, Zahlen und Leisten einer App; skin = sichtbare Haut: Finger, Hand, Arm; clothes = Kleidung an einem Menschen; face = Gesicht, Haare, Kopf; cutlery = Besteck, Löffel, Pfannenwender ohne Hand; packaging = Verpackung. Handtuch, Serviette, Brett, Deko und Gewürze stören nicht, nenne sie nicht.',
     `appeal: 1–10, wie appetitlich das Essen aussieht${web ? ', so streng wie für das Titelbild eines Kochbuchs: höchstens 4 bei unscharf, dunkel, farbstichig oder Schnappschuss' : ''}.`,
@@ -1228,7 +1228,7 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
     seen: { type: 'string' },
     stage: { type: 'string', enum: ['finished', 'cooking', 'raw', 'none'] },
     sameDish: { type: 'boolean' },
-    held: { type: 'boolean' },
+    rests: { type: 'boolean' },
     dish: BOX,
     food: BOX,
     things: { type: 'array', items: { type: 'object', properties: { label: { type: 'string', enum: ['text', 'logo', 'sticker', 'app', 'skin', 'clothes', 'face', 'cutlery', 'packaging'] }, box_2d: BOX }, required: ['label', 'box_2d'] } },
@@ -1240,7 +1240,7 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
       seen: String(x?.seen || ''),
       stage: food && ['finished', 'cooking', 'raw'].includes(x.stage) ? x.stage : 'none',
       sameDish: x?.sameDish === true,
-      held: x?.held === true,
+      held: x?.rests === false,
       food,
       dish: clampBox(x?.dish) || food,
       things: (Array.isArray(x?.things) ? x.things : []).map((t) => ({ label: String(t?.label || ''), box: clampBox(t?.box_2d) })).filter((t) => t.box),
