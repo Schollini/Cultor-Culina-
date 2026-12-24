@@ -34,7 +34,7 @@ try {
     const text = parts.map((x) => x.text || '').join('\n');
     const n = parts.filter((x) => x.inline_data).length;
     let data;
-    if (text.includes('Beschreibe JEDES Bild')) { rufe.push('ansehen'); if (kiAus) return route.fulfill({ status: 429, headers: cors, json: { error: { message: 'quota' } } }); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...(sehen[i] || sehen[0]) })) }; }
+    if (text.includes('Beschreibe JEDES Bild')) { rufe.push('ansehen'); if (kiAus) return route.fulfill({ status: 429, headers: cors, json: { error: { message: 'quota' } } }); const was = typeof sehen === 'function' ? sehen(rufe.filter((x) => x === 'ansehen').length) : sehen; data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...(was[i] || was[0]) })) }; }
     else if (text.includes('mögliche Titelbilder')) { rufe.push('prüfen'); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...pruefen(i, n, rufe.filter((x) => x === 'prüfen').length) })) }; }
     else data = { isRecipe: true, title: 'Quesadillas', servings: 2, ingredients: [{ amount: 200, unit: 'g', name: 'Käse' }, { amount: 4, unit: '', name: 'Tortillas' }], steps: [{ text: 'Tortillas braten.', minutes: 0, quote: 'Tortillas braten' }], imageQuery: ['quesadillas'], nutrition: null };
     return route.fulfill({ status: 200, headers: cors, json: { candidates: [{ content: { parts: [{ text: JSON.stringify(data) }] } }] } });
@@ -94,9 +94,31 @@ try {
     r = await rezept();
     ok('KI-Bild nach dem Rezept', r.ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), `${r.ai} ${rufe.join(',')}`);
     ok('KI-Bild ist gekennzeichnet', (await p.textContent('.hero')).includes('KI-Bild') && (await p.textContent('.recipe')).includes('KI-Bild nach dem Rezept'));
+    // Das Video zeigt nur den rohen Auflauf: auch daraus wird ein KI-Bild, kein „Bild aus dem Original“
+    sehen = [{ ...teller, stage: 'cooking' }]; pruefen = (i, n) => (n === 2 && i === 1 ? { ...gut, people: true } : gut);
+    await importiere(); await bildDa();
+    r = await rezept();
+    ok('aus unfertigem Essen gemalt heißt auch KI-Bild', r.ai === 'new' && rufe.includes('anrichten1+Bild'), `${r.ai} ${rufe.join(',')}`);
+
+    // Die Bild-KI trifft das Gericht nie: drei Runden, danach nur ein sehr gutes und sehr ähnliches Internetfoto
+    let netz = 7;
+    await ctx.route(/wikimedia\.org|openverse\.org/, (route) => {
+      const { hostname } = new URL(route.request().url());
+      if (hostname.startsWith('upload')) return route.fulfill({ headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder.person });
+      return route.fulfill({ headers: cors, json: hostname.startsWith('commons') ? { query: { pages: { 1: { index: 1, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/foto.jpg', mime: 'image/jpeg', width: 1600, height: 1200, descriptionurl: 'https://commons.wikimedia.org/wiki/File:Foto.jpg', extmetadata: {} }] } } } } : { results: [] } });
+    });
+    sehen = (mal) => (mal === 1 ? [mitHand] : [teller]); pruefen = (i, n, mal) => (mal < 4 ? { ...gut, match: 3 } : { ...gut, match: netz, appeal: netz });
+    await importiere();
+    await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('noch kein Titelbild'), null, { timeout: 30000 });
+    r = await rezept();
+    ok('nur mäßiges Internetfoto: lieber kein Bild', !r.imageId && !r.todo && ['putzen1+Bild', 'putzen2+Bild', 'neu1', 'neu3'].every((x) => rufe.includes(x)), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    netz = 9;
+    await importiere(); await bildDa();
+    r = await rezept();
+    ok('sehr gutes Internetfoto kommt mit Quelle', !r.ai && r.credit?.source === 'Wikimedia Commons', JSON.stringify(r));
 
     // 5. KI nicht erreichbar: Hinweis, Aufgabe bleibt gemerkt und wird beim nächsten Öffnen nachgeholt
-    kiAus = true; sehen = [teller];
+    kiAus = true; sehen = [teller]; pruefen = () => gut;
     await importiere();
     await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
     r = await rezept();

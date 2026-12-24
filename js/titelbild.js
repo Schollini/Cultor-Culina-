@@ -225,13 +225,14 @@ async function paint(job, recipe, v, attempt) {
   try {
     const photo = v ? await Img.shrink(v.blob, PAINT_PX, v.wide.box, 0.9) : null;
     const blob = await AI.paintCover(task, recipe, photo, { attempt });
-    return { blob, ai: v ? 'clean' : 'new', credit: v?.credit };
+    // Aus noch nicht fertigem Essen wird ein neues Bild: Das ist kein Bild aus dem Original mehr
+    return { blob, ai: v?.stage === 'finished' ? 'clean' : 'new', credit: v?.credit };
   } catch (ex) {
     if (ex.used) paintPause = new Date().setUTCHours(24, 0, 0, 0); else job.trouble = true;
     return null;
   }
 }
-const cut = async (v) => ({ blob: await Img.develop(v.blob, COVER_PX, v.real.box, COVER_Q), ai: '', credit: v.credit, rank: realRank(v) });
+const cut = async (v) => ({ blob: await Img.develop(v.blob, COVER_PX, v.real.box, COVER_Q), ai: '', credit: v.credit, rank: realRank(v), web: v.web });
 
 // ---------- Prüfen
 async function check(covers, recipe) {
@@ -241,7 +242,8 @@ async function check(covers, recipe) {
   const answer = await twice(() => AI.checkCovers(small, recipe));
   return list.map((c, i) => ({ ...c, ...answer[i] }));
 }
-const passed = (c) => c.clean && !c.cut && !c.odd && c.match >= 6 && c.appeal >= 6;
+// Internetfotos zeigen ein fremdes Gericht: Von allein kommt nur ein sehr gutes und sehr ähnliches ins Rezept
+const passed = (c) => c.clean && !c.cut && !c.odd && Math.min(c.match, c.appeal) >= (c.web ? 8 : 6);
 // Echte Fotos, die schon gut sind, gewinnen; bei zu nahen oder kleinen meist die aufbereitete Fassung
 const worth = (c) => c.appeal + Math.min(0, c.match - 8) * 0.5 + (c.ai ? 0 : c.rank === 2 ? 4 : -1.5);
 const bestOf = (covers) => covers.filter(passed).sort(byWorth(worth))[0] || null;
@@ -267,7 +269,7 @@ async function webPhotos(recipe, max) {
   const seen = photos.length ? await look(photos, recipe, { web: true }) : [];
   return Promise.all(seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.9 && v.appeal >= 6)
     .sort(byWorth((v) => v.appeal - v.real.cost * 0.1)).slice(0, max)
-    .map(async (v) => cut({ ...v, blob: (v.full && await fetchAny(v.full)) || v.blob })));
+    .map(async (v) => cut({ ...v, web: true, blob: (v.full && await fetchAny(v.full)) || v.blob })));
 }
 
 // ---------- Titelbild von allein
@@ -286,6 +288,7 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
     // Gericht auch gleich das Bild nach dem Rezept
     () => [real && cut(real), !(real && realRank(real) === 2) && from[0] && paint(job, recipe, from[0], 1), !seen.some(finished) && paint(job, recipe, null, 1)],
     () => [from.length && paint(job, recipe, from[1] || from[0], 2), paint(job, recipe, null, seen.some(finished) ? 1 : 2)],
+    () => (job.trouble ? [] : [paint(job, recipe, null, 3)]),
     () => ((job.trouble || usedUntil()) && !last ? [] : webPhotos(recipe, 3)),
   ];
   const tried = [];
@@ -298,7 +301,7 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
     } catch { job.trouble = true; break; }
   }
   // Nichts war rundum gut: das beste Bild ohne Personen und Schrift, auf dem das Gericht ganz zu sehen ist
-  const rest = tried.filter((c) => c.clean && !c.cut && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
+  const rest = tried.filter((c) => c.clean && !c.cut && !c.web && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
   if (rest) return finish(rest);
   return job.trouble || usedUntil() ? failed() : null;
 }
