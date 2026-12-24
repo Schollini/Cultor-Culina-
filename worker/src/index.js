@@ -481,7 +481,7 @@ async function handlePaint(request, env) {
   const images = task === 'neu' ? [] : form.getAll('bild').filter((b) => b && typeof b !== 'string' && b.size).slice(0, 1);
   if (!dish || (task !== 'neu' && !images.length)) return json({ ok: false, error: 'Es fehlen Angaben zum Gericht.' }, request, 400);
   if (images.reduce((n, b) => n + b.size, 0) > MAX_PAINT_BYTES) return json({ ok: false, error: 'Das Bild ist zu groß.' }, request, 413);
-  const attempt = Math.min(9, Math.max(1, Math.round(Number(form.get('versuch')) || 1)));
+  const attempt = Math.min(99, Math.max(1, Math.round(Number(form.get('versuch')) || 1)));
   try {
     const bytes = await paint(env, paintPrompt(task, dish, foodWords(form.get('zutaten'), 200), attempt % 2 === 0), images, attempt * 7);
     return new Response(bytes, { status: 200, headers: { ...corsHeaders(request), 'Content-Type': bytes[0] === 0x89 ? 'image/png' : 'image/jpeg', 'Cache-Control': 'no-store' } });

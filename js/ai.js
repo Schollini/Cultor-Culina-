@@ -147,9 +147,10 @@ export function timeLimit(ms, parent = null) {
 // Erst das gewählte Modell. Antwortet es nach 8 s nicht, läuft zusätzlich ein zweites mit und die
 // erste brauchbare Antwort gewinnt. Bei Serverfehler oder Kontingent kommt sofort das nächste dran.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das schlechter liest.
+// prefer: dieses Modell zuerst statt des gewählten.
 const isLite = (id) => /lite/i.test(id);
-function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS } = {}) {
-  const first = getModel();
+function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS, prefer = '' } = {}) {
+  const first = prefer || getModel();
   const queue = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
   return new Promise((resolve, reject) => {
     const open = new Set();
@@ -798,7 +799,8 @@ async function fetchTikTokMetaOnce(url, { timeoutMs = 8000 } = {}) {
     if (!res.ok) return null;
     const d = await res.json();
     if (!d?.ok) return null;
-    const images = Array.isArray(d.images) ? d.images.filter((x) => typeof x === 'string' && /^https:\/\//i.test(x)) : [];
+    const web = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string' && /^https:\/\//i.test(x)) : []);
+    const images = web(d.images);
     const cover = String(d.cover || images[0] || '').trim();
     return {
       desc: String(d.desc || '').trim(),
@@ -809,6 +811,9 @@ async function fetchTikTokMetaOnce(url, { timeoutMs = 8000 } = {}) {
       isPhoto: !!d.isPhoto,
       images,
       cover,
+      covers: web(d.covers),
+      // Verschiedene Bilder des Videos, je Bild die Adressen von groß nach klein
+      frames: (Array.isArray(d.frames) ? d.frames : []).map(web).filter((x) => x.length),
       thumbnailUrl: cover,
       canonicalUrl: cleanRecipeLink(String(d.canonicalUrl || normalizeTikTokUrl(url)).trim()),
     };
@@ -1164,133 +1169,18 @@ async function readLink(url, { meta, extraText, onStage, signal }) {
   return { recipe: normRecipe(data), model };
 }
 
-// ---------- Gerichtsbild aus dem Video selbst
-// Die KI bekommt mehrere Bilder aus dem Video (Vorschau + Standbilder), wählt das schönste mit dem
-// fertigen Gericht und schneidet es zu. Datenschutz: kein Gesicht, kein Kopf, kein Oberkörper.
-const FRAME_SCHEMA = {
-  type: 'object',
-  properties: {
-    images: {
-      type: 'array',
-      description: 'Eine Bewertung für JEDES Bild, in derselben Reihenfolge',
-      items: {
-        type: 'object',
-        properties: {
-          index: { type: 'integer' },
-          finishedDish: { type: 'boolean', description: 'Zeigt das fertige Gericht (nicht rohe Zutaten oder Zwischenschritte)' },
-          box: { type: 'array', items: { type: 'number' }, description: '[ymin, xmin, ymax, xmax] 0–1000: bester Ausschnitt des Gerichts auf diesem Bild' },
-          dishComplete: { type: 'boolean', description: 'Ist das Gericht vollständig im Ausschnitt, an keiner Seite angeschnitten?' },
-          textInBox: { type: 'boolean', description: 'Ist im Ausschnitt eingeblendete Schrift, Untertitel, Logo oder Sticker zu sehen, auch nur teilweise?' },
-          personInBox: { type: 'boolean', description: 'Ist im Ausschnitt ein Gesicht, Mund, Kinn, Bart, Kopf oder Oberkörper zu sehen?' },
-          eating: { type: 'boolean', description: 'Beißt oder isst auf dem GANZEN Bild gerade jemand, oder ist Essen am Mund?' },
-          score: { type: 'integer', description: '1–10: wie schön, scharf und appetitlich das Gericht im Ausschnitt aussieht' },
-        },
-        required: ['index', 'finishedDish', 'box', 'dishComplete', 'textInBox', 'personInBox', 'eating', 'score'],
-      },
-    },
-  },
-  required: ['images'],
+// ---------- Titelbild: Bilder ansehen und fertige Bilder prüfen (Ablauf in js/titelbild.js)
+// Flash-Lite zuerst: sieht hier genauso gut, ist schneller und hat das größte kostenlose Kontingent
+const EYE_MODEL = 'gemini-3.5-flash-lite';
+const HEDGE_EYE_MS = 12000;
+const BOX = { type: 'array', items: { type: 'integer' }, minItems: 4, maxItems: 4 };
+const clampBox = (b) => {
+  if (!Array.isArray(b) || b.length !== 4 || !b.every((v) => Number.isFinite(Number(v)))) return null;
+  const [y0, x0, y1, x1] = b.map((v) => Math.min(1000, Math.max(0, Number(v))));
+  return y1 - y0 > 2 && x1 - x0 > 2 ? [y0, x0, y1, x1] : null;
 };
-// Bewertet bis zu 6 Bilder und gibt alle brauchbaren Ausschnitte zurück (ohne Person), bestes zuerst
-// tight = zweiter Versuch, wenn der Koch direkt über oder hinter dem Essen steht: knapp nur aufs Essen
-export async function evaluateDishFrames(blobs, title, { timeoutMs = 40000, tight = false } = {}) {
-  const list = (blobs || []).filter(Boolean).slice(0, 6);
-  if (!list.length) return [];
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const prompt = [
-    `Das sind ${list.length} Bilder (Nummer 0 bis ${list.length - 1}) aus einem Koch-Video zum Rezept „${title}“. Bewerte JEDES Bild einzeln.`,
-    'box: der beste Ausschnitt des Gerichts auf diesem Bild, [ymin, xmin, ymax, xmax] von 0 bis 1000, so wie man es als Titelbild in ein Kochbuch setzen würde. Das GANZE Gericht (Teller, Schüssel, Wrap, Blech) muss vollständig hinein, mit etwas Rand rundherum (etwa 8 % der Bildgröße); nichts vom Gericht darf angeschnitten sein. Lieber etwas mehr Hintergrund als zu knapp. Nicht unnötig hineinzoomen. Seitenverhältnis des Ausschnitts möglichst zwischen 4:5 (leicht hochkant) und 16:9 (quer).',
-    'Lege den Ausschnitt so, dass KEINE eingeblendete Schrift, kein Untertitel, kein Logo und kein Sticker darin ist (nimm z. B. nur den Teil über oder unter der Schrift). Lege ihn so, dass KEIN Gesicht, Mund, Kinn, Bart, Kopf und kein Oberkörper eines Menschen darin ist. Hände oder Finger am Gericht sind in Ordnung.',
-    'Sag danach ehrlich, ob das Gericht vollständig drin ist (dishComplete) und ob trotzdem Schrift (textInBox) oder eine Person (personInBox) im Ausschnitt bleibt.',
-    'Ist auf einem Bild gar kein Gericht zu sehen, gib box [0,0,0,0] und score 1.',
-    ...(tight ? ['AUSNAHME, sie geht den Regeln oben vor: Steht ein Mensch direkt über oder hinter dem Essen, schneide KNAPP nur auf das Essen zu, ohne Rand, oben genau an der Oberkante des Essens. Ein schmaler Rest von Kleidung, Arm oder Hand in den Ecken ist dann erlaubt. personInBox = true nur, wenn Gesicht, Mund, Kinn, Bart, Haare, Kopf oder Hals im Ausschnitt sind, oder wenn Kleidung und Arme mehr als ein Viertel des Ausschnitts füllen.'] : []),
-  ].join('\n');
-  const parts = [];
-  for (let i = 0; i < list.length; i += 1) {
-    parts.push({ text: `Bild ${i}:` });
-    parts.push({ inline_data: { mime_type: list[i].type || 'image/jpeg', data: await blobToBase64(list[i]) } });
-  }
-  parts.push({ text: prompt });
-  const run = (model, sig) => {
-    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: FRAME_SCHEMA, temperature: 0 };
-    const tc = thinkingConfigFor(model, 'LOW');
-    if (tc) generationConfig.thinkingConfig = tc;
-    return call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model);
-  };
-  try {
-    const { data } = await withFallback(run, controller.signal);
-    const d = parseJson(textOf(data)) || {};
-    // Feste Regeln: nie eine Person; ohne Schrift vor mit Schrift; fertiges Gericht vor Zwischenschritt;
-    // dann die schönere Bewertung, dann der größere Ausschnitt
-    const ok = (Array.isArray(d.images) ? d.images : [])
-      .map((x) => ({ ...x, box: Array.isArray(x?.box) ? x.box.map(Number) : [] }))
-      .filter((x) => Number.isInteger(x.index) && x.index >= 0 && x.index < list.length && !x.personInBox && !x.eating
-        && x.box.length === 4 && x.box.every(Number.isFinite) && (x.box[2] - x.box[0]) >= 250 && (x.box[3] - x.box[1]) >= 250)
-      .sort((a, b) => (Number(a.textInBox) - Number(b.textInBox))
-        || (Number(b.dishComplete) - Number(a.dishComplete))
-        || (Number(b.finishedDish) - Number(a.finishedDish))
-        || ((b.score || 0) - (a.score || 0))
-        || (((b.box[2] - b.box[0]) * (b.box[3] - b.box[1])) - ((a.box[2] - a.box[0]) * (a.box[3] - a.box[1]))));
-    return ok;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// YouTube: alle Standbild-Varianten eines Videos (Hochkant oar* bei Shorts, Querformat sonst)
-export function youTubeFrameUrls(id) {
-  const base = `https://i.ytimg.com/vi/${id}/`;
-  return ['oardefault', 'oar1', 'oar2', 'oar3', 'maxresdefault', 'maxres1', 'maxres2', 'maxres3', 'sddefault', 'hqdefault'].map((n) => `${base}${n}.jpg`);
-}
-
-// ---------- Zweite Prüfung: Ist auf den fertigen Ausschnitten wirklich niemand zu sehen?
-// Nur ein klares „nein“ zählt. Fehlt die Antwort, gilt das Bild als nicht frei.
-export async function verifyNoPeople(blobs, { timeoutMs = 30000, relaxed = false } = {}) {
-  const list = (blobs || []).slice(0, 8);
-  if (!list.length) return [];
-  const answer = await askAboutImages(list, [
-    relaxed
-      ? 'Prüfe jedes Bild streng. people = true, sobald IRGENDWO auch nur teilweise ein Gesicht, Auge, Nase, Mund, Lippen, Zähne, Kinn, Bart, Haare, Kopf oder Hals eines Menschen zu sehen ist, auch unscharf, klein oder am Rand, oder wenn gerade jemand abbeißt. Erlaubt sind Hände sowie ein schmaler Rest von Arm oder Kleidung am Rand. Füllen Kleidung und Arme mehr als ein Viertel des Bildes: people = true. Im Zweifel people = true.'
-      : 'Prüfe jedes Bild streng. people = true, sobald IRGENDWO auch nur teilweise ein Gesicht, Auge, Nase, Mund, Lippen, Zähne, Kinn, Bart, Haare, Kopf, Hals oder Oberkörper eines Menschen zu sehen ist, auch unscharf, klein oder am Rand, oder wenn gerade jemand abbeißt. Nur Hände oder Finger allein sind erlaubt. Im Zweifel people = true.',
-  ].join('\n'), { people: { type: 'boolean' } }, timeoutMs);
-  return list.map((_, i) => answer.find((x) => x.index === i)?.people === false);
-}
-
-// Screenshot eines Videos: wo liegt das Gericht (ohne die Bedienelemente der Video-App) und wo
-// liegt eingeblendete Schrift darauf, die weggerechnet werden soll. Boxen in 0–1000.
-export async function screenshotDish(blob, title, { timeoutMs = 45000 } = {}) {
-  const box = { type: 'array', items: { type: 'number' } };
-  const answer = await askAboutImages([blob], [
-    `Bildschirmfoto eines Koch-Videos (z. B. TikTok) zum Rezept „${title}“.`,
-    'box: [ymin, xmin, ymax, xmax] 0–1000, das fertige Gericht möglichst groß und vollständig, als Titelbild für ein Kochbuch. Die Box enthält NICHTS von der Bedienoberfläche: keine Statusleiste, keine Reiter oben, keine Knöpfe und Zahlen rechts, keine Beschreibung, keinen Kontonamen, keine Leisten unten.',
-    'Kein Gesicht, Mund, Kinn, Bart, Haare, Kopf oder Hals in der Box. Ein schmaler Rest Kleidung, Arm oder Hand am Rand ist erlaubt.',
-    'texts: je eine eng anliegende Box [ymin, xmin, ymax, xmax] (0–1000 bezogen auf das GANZE Bild) für jede eingeblendete Schrift, Zahl, jeden Untertitel oder Sticker, der innerhalb von box liegt. Schrift auf Verpackungen im echten Bild zählt nicht.',
-    'found = false, wenn kein Gericht ohne Person ausgeschnitten werden kann.',
-  ].join('\n'), { found: { type: 'boolean' }, box, texts: { type: 'array', items: box } }, timeoutMs);
-  const x = answer[0];
-  const four = (b) => Array.isArray(b) && b.length === 4 && b.every((v) => Number.isFinite(Number(v)));
-  if (!x?.found || !four(x.box)) return null;
-  const b = x.box.map((v) => Math.min(1000, Math.max(0, Number(v))));
-  if (b[2] - b[0] < 150 || b[3] - b[1] < 250) return null;
-  return { box: b, texts: (Array.isArray(x.texts) ? x.texts : []).filter(four).map((t) => t.map(Number)) };
-}
-
-// Sucht unter freien Fotos die, die dem Gericht am nächsten kommen. Gibt die Nummern zurück, bestes zuerst.
-export async function rankDishPhotos(blobs, recipe, { timeoutMs = 30000 } = {}) {
-  const list = (blobs || []).slice(0, 8);
-  if (!list.length) return [];
-  const answer = await askAboutImages(list, [
-    `Gesucht ist ein Foto, das so aussieht wie das Gericht „${recipe.title}“. Zutaten: ${(recipe.ingredients || []).slice(0, 10).map((i) => i.name).join(', ')}.`,
-    'match: 0–10, wie nah das Bild diesem Gericht kommt (gleiche Art, gleiche Hauptzutaten, gleiche Form).',
-    'quality: 0–10 wie für das Titelbild eines Kochbuchs, sei streng: scharf, gut und natürlich belichtet, appetitlich angerichtet, Gericht groß und vollständig, ruhiger Hintergrund. Höchstens 4 bei unscharf, dunkel, farbstichig, Handy-Schnappschuss in Kantine oder Verpackung, Wasserzeichen oder Schrift.',
-    'dish = true nur bei einem echten Foto von fertigem Essen (keine Zeichnung, Verpackung, Schrift oder Speisekarte). people = true, wenn irgendein Teil eines Menschen außer Händen zu sehen ist.',
-  ].join('\n'), { match: { type: 'integer' }, quality: { type: 'integer' }, dish: { type: 'boolean' }, people: { type: 'boolean' } }, timeoutMs);
-  return answer
-    .filter((x) => x.index >= 0 && x.index < list.length && x.dish && x.people === false && x.match >= 6 && x.quality >= 6)
-    .sort((a, b) => (b.match + b.quality) - (a.match + a.quality))
-    .map((x) => x.index);
-}
+const num10 = (v) => Math.min(10, Math.max(0, Number(v) || 0));
+const mainIngredients = (recipe, n) => (recipe?.ingredients || []).map((i) => i.name).filter(Boolean).slice(0, n).join(', ');
 
 async function askAboutImages(blobs, prompt, fields, timeoutMs) {
   const parts = [];
@@ -1298,21 +1188,127 @@ async function askAboutImages(blobs, prompt, fields, timeoutMs) {
     parts.push({ text: `Bild ${i}:` });
     parts.push({ inline_data: { mime_type: blobs[i].type || 'image/jpeg', data: await blobToBase64(blobs[i]) } });
   }
-  parts.push({ text: `${prompt}\nBewerte JEDES Bild einzeln (index 0 bis ${blobs.length - 1}).` });
+  parts.push({ text: prompt });
   const schema = { type: 'object', properties: { images: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, ...fields }, required: ['index', ...Object.keys(fields)] } } }, required: ['images'] };
   const limit = timeLimit(timeoutMs);
   const run = async (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0 };
-    const tc = thinkingConfigFor(model, 'LOW');
+    const tc = thinkingConfigFor(model, 'MINIMAL');
     if (tc) generationConfig.thinkingConfig = tc;
-    return parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
+    const data = parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
+    if (!Array.isArray(data?.images)) throw new AiError('Die Antwort der KI war unvollständig. Versuch es noch einmal.');
+    return data.images;
   };
   try {
-    const { data } = await withFallback(run, limit.signal);
-    return Array.isArray(data?.images) ? data.images : [];
+    const { data } = await withFallback(run, limit.signal, { prefer: EYE_MODEL, hedgeMs: HEDGE_EYE_MS });
+    return blobs.map((_, i) => data.find((x) => x?.index === i) || null);
   } finally {
     limit.done();
   }
+}
+
+// Was ist auf den Bildern zu sehen: das Gericht, wie weit es ist, und alles, was stört (je mit Box).
+// web: Fotos aus dem Internet, bei denen es darauf ankommt, ob sie wie das Rezept aussehen.
+export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000 } = {}) {
+  if (!blobs.length) return [];
+  const n = blobs.length;
+  const zutaten = mainIngredients(recipe, 10);
+  const answer = await askAboutImages(blobs, [
+    `${n} Bild(er) ${web ? 'aus dem Internet' : 'aus einem Kochvideo'} zum Rezept „${recipe.title}“${zutaten ? ` (Zutaten: ${zutaten})` : ''}. Beschreibe JEDES Bild (index 0 bis ${n - 1}) für einen Bildbearbeiter, der daraus das Titelbild eines Kochbuchs macht. Alle Boxen: [ymin, xmin, ymax, xmax], 0–1000, eng anliegend, auf das ganze Bild bezogen.`,
+    'seen: in höchstens 15 Wörtern, was zu sehen ist.',
+    'stage: finished = das fertige Gericht (angerichtet, fertig gebacken oder fertig gekocht), auch wenn gerade jemand garniert, schneidet oder hineingreift; cooking = Zubereitung, noch nicht fertig; raw = rohe Zutaten; none = kein Essen zu sehen.',
+    web
+      ? 'sameDish: true nur, wenn es ein echtes Foto von genau dieser Art Gericht ist: gleiche Form, gleiche Hauptzutaten. Sonst false, auch bei Zeichnung, Verpackung oder Speisekarte.'
+      : 'sameDish: true, wenn das Essen zum Rezept passt.',
+    'held: true, wenn das Essen selbst in der Luft gehalten, auseinandergezogen oder gerade gegessen wird, statt auf Teller, Brett, Blech oder in einer Form zu liegen.',
+    'dish: das Essen samt Teller, Schüssel, Form, Pfanne oder Brett, auf dem es liegt. food: nur das Essen selbst. Liegen mehrere Stücke zusammen, eine Box um alle.',
+    'things: jedes störende Teil mit eigener Box. text = nachträglich eingeblendete Schrift, Untertitel, Zahlen (je Block eine Box, mit Hintergrundkasten, falls einer da ist); logo = Wasserzeichen, Kanalname, TikTok-Zeichen; sticker = Emoji, Pfeil, Schildchen; app = Knöpfe, Zahlen und Leisten einer App; skin = sichtbare Haut: Finger, Hand, Arm; clothes = Kleidung an einem Menschen; face = Gesicht, Haare, Kopf; cutlery = Besteck, Löffel, Pfannenwender ohne Hand; packaging = Verpackung. Handtuch, Serviette, Brett, Deko und Gewürze stören nicht, nenne sie nicht.',
+    `appeal: 1–10, wie appetitlich das Essen aussieht${web ? ', so streng wie für das Titelbild eines Kochbuchs: höchstens 4 bei unscharf, dunkel, farbstichig oder Schnappschuss' : ''}.`,
+  ].join('\n'), {
+    seen: { type: 'string' },
+    stage: { type: 'string', enum: ['finished', 'cooking', 'raw', 'none'] },
+    sameDish: { type: 'boolean' },
+    held: { type: 'boolean' },
+    dish: BOX,
+    food: BOX,
+    things: { type: 'array', items: { type: 'object', properties: { label: { type: 'string', enum: ['text', 'logo', 'sticker', 'app', 'skin', 'clothes', 'face', 'cutlery', 'packaging'] }, box_2d: BOX }, required: ['label', 'box_2d'] } },
+    appeal: { type: 'integer' },
+  }, timeoutMs);
+  return answer.map((x) => {
+    const food = clampBox(x?.food) || clampBox(x?.dish);
+    return {
+      seen: String(x?.seen || ''),
+      stage: food && ['finished', 'cooking', 'raw'].includes(x.stage) ? x.stage : 'none',
+      sameDish: x?.sameDish === true,
+      held: x?.held === true,
+      food,
+      dish: clampBox(x?.dish) || food,
+      things: (Array.isArray(x?.things) ? x.things : []).map((t) => ({ label: String(t?.label || ''), box: clampBox(t?.box_2d) })).filter((t) => t.box),
+      appeal: num10(x?.appeal),
+    };
+  });
+}
+
+// Letzte Prüfung fertiger Titelbilder. Nur ein klares „nein“ zählt: Fehlt die Antwort, fällt das Bild durch.
+export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
+  if (!blobs.length) return [];
+  const answer = await askAboutImages(blobs, [
+    `${blobs.length} mögliche Titelbilder für das Rezept „${recipe.title}“ (Zutaten: ${mainIngredients(recipe, 10) || 'unbekannt'}) in einem Kochbuch. Prüfe JEDES Bild einzeln (index 0 bis ${blobs.length - 1}) und streng.`,
+    'seen: in höchstens 15 Wörtern, was zu sehen ist.',
+    'people: true, sobald irgendwo auch nur teilweise ein Mensch zu sehen ist: Finger, Hand, Arm, Haut, Kleidung an einem Körper, Haare, Gesicht, auch unscharf, klein, am Rand oder gespiegelt.',
+    'writing: true, sobald Schrift, Buchstaben, Zahlen, Logo, Wasserzeichen, Emoji, Pfeil oder Knöpfe und Leisten einer App zu sehen sind.',
+    'cut: true, wenn das Gericht so angeschnitten ist, dass man nicht erkennt, was es ist oder wie es angerichtet ist.',
+    'odd: true, wenn etwas unnatürlich aussieht: schwebendes Essen, verformtes Geschirr oder Besteck, verschmolzene Teile, unmögliche Schatten, Reste von entfernten Dingen.',
+    'match: 0–10, wie gut das Gericht zum Rezept passt.',
+    'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt.',
+    'dish: Box [ymin, xmin, ymax, xmax], 0–1000, um das Gericht samt Teller, Schüssel, Form oder Brett.',
+  ].join('\n'), {
+    seen: { type: 'string' }, people: { type: 'boolean' }, writing: { type: 'boolean' }, cut: { type: 'boolean' }, odd: { type: 'boolean' },
+    match: { type: 'integer' }, appeal: { type: 'integer' }, dish: BOX,
+  }, timeoutMs);
+  return answer.map((x) => ({
+    seen: String(x?.seen || ''),
+    clean: x?.people === false && x?.writing === false,
+    cut: x?.cut !== false,
+    odd: x?.odd !== false,
+    match: num10(x?.match),
+    appeal: num10(x?.appeal),
+    dish: clampBox(x?.dish),
+  }));
+}
+
+// Bild-KI im eigenen Dienst (kostenlos, mit Tagesgrenze). task: putzen = Störendes aus dem Foto entfernen,
+// anrichten = hochgehaltenes Essen auf einen Teller legen, neu = nur nach dem Rezept, ohne Foto.
+const PLAIN = /^(?:meer|etwas |frisch gemahlene[rs]? )?(?:salz|pfeffer|öl|olivenöl|wasser|zucker|salt|(?:black )?pepper|(?:olive )?oil|water|sugar|соль|перец|масло|вода|сахар)(?!\p{L})/iu;
+export async function paintCover(task, recipe, photo = null, { attempt = 1, timeoutMs = 40000 } = {}) {
+  const form = new FormData();
+  form.append('aufgabe', task);
+  form.append('gericht', [recipe.title, recipe.imageQuery?.[0] ? `(${recipe.imageQuery[0]})` : ''].filter(Boolean).join(' ').slice(0, 120));
+  form.append('zutaten', (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200));
+  form.append('versuch', String(attempt));
+  if (photo) form.append('bild', photo, 'vorlage.jpg');
+  const limit = timeLimit(timeoutMs);
+  try {
+    const res = await fetch(`${TIKTOK_WORKER}/bild`, { method: 'POST', body: form, signal: limit.signal });
+    if (!res.ok) {
+      const err = new AiError('Die Bild-KI ist gerade nicht erreichbar.');
+      err.status = res.status;
+      err.used = !!(await res.json().catch(() => null))?.used;
+      throw err;
+    }
+    return await res.blob();
+  } catch (ex) {
+    if (ex instanceof AiError) throw ex;
+    throw new AiError('Die Bild-KI ist gerade nicht erreichbar.');
+  } finally {
+    limit.done();
+  }
+}
+
+// YouTube: alle Standbild-Varianten eines Videos (Hochkant oar* bei Shorts, Querformat sonst)
+export function youTubeFrameUrls(id) {
+  const base = `https://i.ytimg.com/vi/${id}/`;
+  return ['oardefault', 'oar1', 'oar2', 'oar3', 'maxresdefault', 'maxres1', 'maxres2', 'maxres3', 'sddefault', 'hqdefault'].map((n) => `${base}${n}.jpg`);
 }
 
 // ---------- Ersatzbild aus dem Internet: nur frei nutzbare Fotos (Wikimedia Commons, Openverse)

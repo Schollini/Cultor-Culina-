@@ -31,9 +31,78 @@ export async function shrink(blob, max = 1600, crop = null, q = 0.85, rotate = 0
     c.width = turn % 180 ? dh : dw;
     c.height = turn % 180 ? dw : dh;
     const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
     ctx.translate(c.width / 2, c.height / 2);
     ctx.rotate((turn * Math.PI) / 180);
     ctx.drawImage(img, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+    return await toBlob(c, q);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Größe und ein grober Fingerabdruck (16 × 16 Helligkeiten), um gleiche Bilder in verschiedenen Größen zu erkennen
+export async function info(blob) {
+  const { img, url } = await load(blob);
+  try {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 16;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, 16, 16);
+    const d = ctx.getImageData(0, 0, 16, 16).data;
+    const print = Array.from({ length: 256 }, (_, i) => 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]);
+    return { w: img.naturalWidth, h: img.naturalHeight, print };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+// Mittlerer Helligkeitsunterschied zweier Fingerabdrücke: unter 6 ist es dasselbe Bild
+export const unlike = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+
+// Ausschnitt eines Videobilds wie ein Foto entwickeln: flaue Bilder bekommen Schwarz und Weiß zurück,
+// dunkle werden heller, die Farben etwas kräftiger. Gute Bilder bleiben fast unverändert.
+export async function develop(blob, max, crop = null, q = 0.93) {
+  const { img, url } = await load(blob);
+  try {
+    const W = img.naturalWidth;
+    const H = img.naturalHeight;
+    const [y0, x0, y1, x1] = (crop || [0, 0, 1000, 1000]).map((v) => Math.min(1000, Math.max(0, v)) / 1000);
+    const sw = Math.max(1, Math.round((x1 - x0) * W));
+    const sh = Math.max(1, Math.round((y1 - y0) * H));
+    const k = Math.min(1, max / Math.max(sw, sh));
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw * k);
+    c.height = Math.round(sh * k);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, Math.round(x0 * W), Math.round(y0 * H), sw, sh, 0, 0, c.width, c.height);
+    const pic = ctx.getImageData(0, 0, c.width, c.height);
+    const d = pic.data;
+    const count = new Uint32Array(256);
+    let n = 0;
+    let colour = 0;
+    for (let i = 0; i < d.length; i += 4 * 7) {
+      const hi = Math.max(d[i], d[i + 1], d[i + 2]);
+      count[Math.round(0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2])] += 1;
+      colour += hi ? (hi - Math.min(d[i], d[i + 1], d[i + 2])) / hi : 0;
+      n += 1;
+    }
+    const at = (part) => { let sum = 0; for (let v = 0; v < 256; v += 1) { sum += count[v]; if (sum >= n * part) return v; } return 255; };
+    const black = Math.min(24, at(0.004) * 0.7);
+    const white = 255 - Math.min(40, (255 - at(0.996)) * 0.75);
+    const mid = Math.max(0.02, (at(0.5) - black) / (white - black));
+    const gamma = mid < 0.42 ? Math.max(0.78, Math.log(0.42) / Math.log(mid)) : 1;
+    const more = colour / n < 0.55 ? 1.07 : 1.02;
+    const curve = new Float32Array(256);
+    for (let v = 0; v < 256; v += 1) curve[v] = 255 * (Math.min(1, Math.max(0, (v - black) / (white - black))) ** gamma);
+    for (let i = 0; i < d.length; i += 4) {
+      const r = curve[d[i]]; const g = curve[d[i + 1]]; const b = curve[d[i + 2]];
+      const l = 0.3 * r + 0.59 * g + 0.11 * b;
+      d[i] = l + (r - l) * more; d[i + 1] = l + (g - l) * more; d[i + 2] = l + (b - l) * more;
+    }
+    ctx.putImageData(pic, 0, 0);
     return await toBlob(c, q);
   } finally {
     URL.revokeObjectURL(url);

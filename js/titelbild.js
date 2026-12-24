@@ -1,0 +1,325 @@
+// Titelbild eines Rezepts, das aus einem Video, Beitrag oder einer Rezeptseite kommt.
+//  1. ansehen      Die KI beschreibt jedes Bild: Wo liegt das Gericht, wie weit ist es, was stört?
+//  2. ausschneiden Das ganze Gericht, mittig und mit Rand. Reicht das schon, bleibt es das echte Foto.
+//  3. aufbereiten  Sonst nimmt die Bild-KI Hände, Personen, Schrift und App-Leisten heraus und schafft Platz.
+//  4. prüfen       Nur was eine zweite, strenge Prüfung besteht, kommt in die App: nie Personen, nie Schrift.
+// Ist nirgends das fertige Gericht zu sehen, malt die Bild-KI eins nach dem Rezept (ai: 'new').
+import * as AI from './ai.js';
+import * as Img from './images.js';
+
+// ---------- Ausschnitt berechnen
+// Boxen sind [oben, links, unten, rechts], von der KI in 0–1000
+const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+const overlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+const FORMATS = [0.8, 0.88, 1, 1.12, 1.25, 1.4, 1.55];
+// Wie sehr ein Teil stört, wenn die Bild-KI es danach noch entfernt
+const WEIGHT = { face: 5, skin: 2.5, clothes: 2.5, app: 3, logo: 1.5, text: 1.5, sticker: 1.5, packaging: 2, cutlery: 0.2 };
+// Sicherheitsabstand um Störendes, bezogen auf die lange Bildseite
+const PAD = { face: 0.015, clothes: 0.01, packaging: 0.005, cutlery: 0 };
+
+// Bester Ausschnitt: das ganze Gericht mittig, mit Rand auf allen Seiten, nicht zu nah und nicht zu weit weg.
+// clean: es darf nichts Störendes darin sein (nur Besteck), sonst null.
+export function planCrop({ w: W, h: H }, { food, dish, things = [] }, { clean = false } = {}) {
+  const px = (b) => [(b[0] / 1000) * H, (b[1] / 1000) * W, (b[2] / 1000) * H, (b[3] / 1000) * W];
+  const F = px(food || dish);
+  const long = Math.max(W, H);
+  const T = things.map(({ label, box }) => {
+    const p = px(box);
+    const d = (PAD[label] ?? 0.012) * long;
+    return { label, box: [p[0] - d, p[1] - d, p[2] + d, p[3] + d] };
+  });
+  const size = area(F) || 1;
+  const cx = (F[1] + F[3]) / 2;
+  const cy = (F[0] + F[2]) / 2;
+  const rate = (a, k, x, y) => {
+    if (k > 1 || k < 0.28) return null;
+    const cw = Math.min(W, H * a) * k;
+    const ch = cw / a;
+    const left = Math.min(W - cw, Math.max(0, x));
+    const top = Math.min(H - ch, Math.max(0, y));
+    const R = [top, left, top + ch, left + cw];
+    const seen = overlap(R, F) / size;
+    if (seen < 0.45) return null;
+    let bad = 0;
+    for (const t of T) {
+      const o = overlap(R, t.box);
+      if (!o) continue;
+      if (clean && t.label !== 'cutlery') return null;
+      bad += (WEIGHT[t.label] || 2) * (0.35 + (3 * o) / (cw * ch));
+    }
+    const share = (seen * size) / (cw * ch);
+    // Fehlender Rand ums Essen; endet dort schon das Foto, zählt es weniger
+    const gap = (d, side, edge) => Math.min(1.6, Math.max(0, 0.07 - d / side) / 0.07) * (edge ? 0.35 : 1);
+    const margin = gap(F[0] - R[0], ch, R[0] < 2) + gap(R[2] - F[2], ch, R[2] > H - 2) + gap(F[1] - R[1], cw, R[1] < 2) + gap(R[3] - F[3], cw, R[3] > W - 2);
+    const cost = (1 - seen) * 55 + margin * 2.6
+      + Math.hypot((cx - (left + cw / 2)) / cw, (cy - (top + ch / 2)) / ch) * 9
+      + Math.max(0, 0.34 - share) * 60 + Math.max(0, share - 0.8) * 12
+      + (Math.max(0, 640 - Math.min(cw, ch)) / 640) * 14
+      + Math.abs(Math.log(a / 1.05)) * 3 + bad;
+    return { a, k, x: left, y: top, cost, R, seen, share };
+  };
+  // Wie viel Rand ums Essen am Ende fehlt (0 = rundherum Platz, 4 = auf allen Seiten angeschnitten)
+  const tight = ([y0, x0, y1, x1]) => [[F[0] - y0, y1 - y0], [y1 - F[2], y1 - y0], [F[1] - x0, x1 - x0], [x1 - F[3], x1 - x0]]
+    .reduce((n, [d, side]) => n + Math.min(1, Math.max(0, 0.05 - d / side) / 0.05), 0);
+  // Erst ein grobes Raster, dann die besten Stellen verfeinern
+  const found = [];
+  for (const a of FORMATS) {
+    const maxW = Math.min(W, H * a);
+    for (let k = 1; k >= 0.3; k -= 0.07) {
+      const cw = maxW * k;
+      const ch = cw / a;
+      const nx = Math.max(1, Math.ceil((W - cw) / (W * 0.06)));
+      const ny = Math.max(1, Math.ceil((H - ch) / (H * 0.04)));
+      let best = null;
+      for (let iy = 0; iy <= ny; iy += 1) {
+        for (let ix = 0; ix <= nx; ix += 1) {
+          const r = rate(a, k, ((W - cw) * ix) / nx, ((H - ch) * iy) / ny);
+          if (r && (!best || r.cost < best.cost)) best = r;
+        }
+      }
+      if (best) found.push(best);
+    }
+  }
+  if (!found.length) return null;
+  found.sort((a, b) => a.cost - b.cost);
+  let best = found[0];
+  for (let cur of found.slice(0, 6)) {
+    for (let s = 1; s > 0.1; s *= 0.6) {
+      for (let again = true, n = 0; again && n < 12; n += 1) {
+        again = false;
+        const dx = W * 0.03 * s; const dy = H * 0.02 * s; const dk = 0.035 * s;
+        const cw = cur.R[3] - cur.R[1]; const ch = cur.R[2] - cur.R[0];
+        const near = [[0, dx, 0], [0, -dx, 0], [0, 0, dy], [0, 0, -dy]];
+        for (const g of [dk, -dk]) {
+          // um die Mitte, sowie an jeder Kante festgehalten
+          const gw = cw * (g / cur.k); const gh = ch * (g / cur.k);
+          for (const [fx, fy] of [[0.5, 0.5], [0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]]) near.push([g, -gw * fx, -gh * fy]);
+        }
+        for (const [g, mx, my] of near) {
+          const r = rate(cur.a, cur.k + g, cur.x + mx, cur.y + my);
+          if (r && r.cost < cur.cost - 1e-6) { cur = r; again = true; }
+        }
+      }
+    }
+    if (cur.cost < best.cost) best = cur;
+  }
+  const [y0, x0, y1, x1] = best.R;
+  return {
+    box: [y0 / H, x0 / W, y1 / H, x1 / W].map((v) => Math.round(v * 10000) / 10),
+    cost: best.cost, seen: best.seen, share: best.share, tight: tight(best.R), side: Math.round(Math.min(y1 - y0, x1 - x0)),
+  };
+}
+
+// ---------- Bilder sammeln
+// Ein Foto ist { blob, credit? }. Alles in der größten Auflösung, die sich laden lässt.
+async function fetchBlob(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const b = await res.blob();
+    return b.type.startsWith('image/') && b.size > 500 ? b : null;
+  } catch {
+    return null;
+  }
+}
+const viaWorker = (url) => fetchBlob(AI.tiktokImageUrl(url));
+// Bild einer Rezeptseite: direkt, sonst über den Worker
+const fetchAny = async (url) => (await fetchBlob(url)) || viaWorker(url);
+async function firstOf(urls, load) {
+  for (const u of urls) {
+    const blob = await load(u);
+    if (blob) return blob;
+  }
+  return null;
+}
+const loaded = async (list) => (await Promise.all(list)).filter(Boolean).map((blob) => ({ blob }));
+
+// TikTok: gewähltes Titelbild und Videoanfang, bei Fotobeiträgen alle Bilder
+export function tikTokPhotos(meta) {
+  if (!meta) return Promise.resolve([]);
+  if (meta.isPhoto && meta.images?.length) return loaded(meta.images.slice(0, 8).map(viaWorker));
+  const frames = meta.frames?.length ? meta.frames : [[...(meta.covers || []), meta.cover].filter(Boolean)];
+  return loaded(frames.map((urls) => firstOf(urls, viaWorker)));
+}
+
+// YouTube: echte Bilder aus dem Video. Alle Varianten laden und an den Bildern selbst erkennen,
+// was passt: Gibt es Hochkant-Bilder (Short), nur diese nehmen; die Querformat-Bilder zeigen ein
+// Short nur klein mit unscharfen Rändern. Sonst die größten Querformat-Bilder (bis 1920×1080).
+export async function youTubePhotos(id) {
+  const got = await Promise.all(AI.youTubeFrameUrls(id).map(async (u) => {
+    const blob = await fetchBlob(u);
+    const size = blob && await Img.info(blob).catch(() => null);
+    return size ? { blob, w: size.w, h: size.h, px: Math.max(size.w, size.h) } : null;
+  }));
+  let good = got.filter((x) => x && x.px > 300);
+  const vertical = good.filter((x) => x.h > x.w);
+  if (vertical.length) good = vertical;
+  const most = Math.max(0, ...good.map((x) => x.px));
+  return good.filter((x) => x.px >= most * 0.8).slice(0, 5).map(({ blob }) => ({ blob }));
+}
+
+// Rezeptseite: Dasselbe Foto steht oft in mehreren Größen da. Je Foto die größte nehmen, höchstens drei Fotos.
+const bigger = (u) => u.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)(?:$|\?))/i, '');
+export async function sitePhotos(urls, siteUrl) {
+  const groups = new Map();
+  for (const u of [].concat(urls || []).filter((x) => /^https?:\/\//i.test(x))) {
+    const key = bigger(u).replace(/[?#].*$/, '');
+    groups.set(key, [...(groups.get(key) || [bigger(u)]), u]);
+  }
+  let host = '';
+  try { host = new URL(siteUrl).hostname.replace(/^www\./, ''); } catch { /* leer */ }
+  const photos = await loaded([...groups.values()].slice(0, 3).map((g) => firstOf([...new Set(g)].slice(0, 4), fetchAny)));
+  return photos.map((p) => ({ ...p, credit: { source: host || 'Rezeptseite', url: siteUrl } }));
+}
+
+// ---------- Ansehen
+const VIEW_PX = 1024; // so groß sieht die KI die Bilder
+const PAINT_PX = 504; // größer nimmt die Bild-KI Vorlagen nicht an
+export const COVER_PX = 2400; // lange Seite des gespeicherten Titelbilds
+export const COVER_Q = 0.93;
+const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+const twice = (fn) => fn().catch(() => wait(3000).then(fn));
+
+async function look(photos, recipe, opts) {
+  const all = (await Promise.all(photos.map(async (p) => {
+    const size = await Img.info(p.blob).catch(() => null);
+    return size && Math.min(size.w, size.h) >= 200 ? { ...p, size } : null;
+  }))).filter(Boolean).sort((a, b) => (b.size.w * b.size.h) - (a.size.w * a.size.h));
+  // Dasselbe Bild in kleiner nicht noch einmal ansehen
+  const list = all.filter((p, i) => !all.slice(0, i).some((o) => Img.unlike(o.size.print, p.size.print) < 6)).slice(0, 12);
+  const small = await Promise.all(list.map((p) => Img.shrink(p.blob, VIEW_PX, null, 0.88)));
+  const packs = [];
+  for (let i = 0; i < list.length; i += 6) packs.push([list.slice(i, i + 6), small.slice(i, i + 6)]);
+  const seen = await Promise.all(packs.map(([, blobs]) => twice(() => AI.viewPhotos(blobs, recipe, opts))));
+  return packs.flatMap(([part], k) => part.map((p, i) => {
+    const v = { ...p, ...seen[k][i] };
+    if (v.stage === 'none') return v;
+    return { ...v, real: planCrop(v.size, v, { clean: true }), wide: planCrop(v.size, v) };
+  }));
+}
+
+// Taugt der saubere Ausschnitt als echtes Foto? 2 = ja, 1 = ordentlich, aber eng oder klein, 0 = nein
+function realRank({ real: p, appeal }) {
+  if (!p || p.seen < 0.93 || p.cost > 10 || p.side < 560 || appeal < 6) return 0;
+  return p.cost <= 4 && p.tight <= 2 && p.share <= 0.82 && p.side >= 640 && appeal >= 8 ? 2 : 1;
+}
+const byWorth = (worth) => (a, b) => worth(b) - worth(a);
+const finished = (v) => v.stage === 'finished' && v.sameDish;
+// Vorlagen für die Bild-KI, beste zuerst. Noch nicht fertiges Essen nur, wenn es schon gut aussieht
+const templates = (seen) => [
+  ...seen.filter((v) => finished(v) && v.wide && v.appeal >= 4).sort(byWorth((v) => v.appeal * 1.5 - v.wide.cost * 0.15 - (v.held ? 2 : 0))),
+  ...seen.filter((v) => v.stage === 'cooking' && v.sameDish && v.wide && v.appeal >= 7).sort(byWorth((v) => v.appeal)),
+];
+
+// ---------- Aufbereiten
+let paintPause = 0; // Tageskontingent leer: erst nach dem Zurücksetzen (0 Uhr UTC) wieder versuchen
+async function paint(recipe, v, attempt) {
+  if (Date.now() < paintPause) return null;
+  const task = !v ? 'neu' : v.held || v.stage === 'cooking' ? 'anrichten' : 'putzen';
+  try {
+    const photo = v ? await Img.shrink(v.blob, PAINT_PX, v.wide.box, 0.9) : null;
+    const blob = await AI.paintCover(task, recipe, photo, { attempt });
+    return { blob, ai: v ? 'clean' : 'new', credit: v?.credit };
+  } catch (ex) {
+    if (ex.used) paintPause = new Date().setUTCHours(24, 0, 0, 0);
+    return null;
+  }
+}
+const cut = async (v) => ({ blob: await Img.develop(v.blob, COVER_PX, v.real.box, COVER_Q), ai: '', credit: v.credit, rank: realRank(v) });
+
+// ---------- Prüfen
+async function check(covers, recipe) {
+  const list = covers.filter(Boolean);
+  if (!list.length) return [];
+  const small = await Promise.all(list.map((c) => Img.shrink(c.blob, VIEW_PX, null, 0.88)));
+  const answer = await twice(() => AI.checkCovers(small, recipe));
+  return list.map((c, i) => ({ ...c, ...answer[i] }));
+}
+const passed = (c) => c.clean && !c.cut && !c.odd && c.match >= 6 && c.appeal >= 6;
+// Echte Fotos, die schon gut sind, gewinnen; bei engen oder kleinen die aufbereitete Fassung
+const worth = (c) => c.appeal + Math.min(0, c.match - 8) * 0.5 + (c.ai ? 0 : c.rank === 2 ? 4 : -0.5);
+const bestOf = (covers) => covers.filter(passed).sort(byWorth(worth))[0] || null;
+
+// Gemalte Bilder: Sitzt das Gericht klein oder schief im Bild, etwas näher heran
+async function finish(c) {
+  let { blob } = c;
+  if (c.ai) {
+    const [y0, x0, y1, x1] = c.dish || [0, 0, 1000, 1000];
+    const off = Math.max(Math.abs(x0 + x1 - 1000), Math.abs(y0 + y1 - 1000)) / 2000;
+    const share = ((y1 - y0) * (x1 - x0)) / 1e6;
+    const size = await Img.info(blob);
+    const plan = c.dish && (off > 0.12 || share < 0.28) ? planCrop(size, { food: c.dish, dish: c.dish }) : null;
+    blob = await Img.shrink(blob, COVER_PX, plan && plan.side >= 0.6 * Math.min(size.w, size.h) ? plan.box : null, COVER_Q);
+  }
+  return { blob, ai: c.ai, credit: c.credit || null };
+}
+
+// ---------- Freie Fotos aus dem Internet, die dem Gericht am nächsten kommen
+async function webPhotos(recipe, max) {
+  const found = await AI.searchFreePhotos(recipe.imageQuery?.length ? recipe.imageQuery : [recipe.title]);
+  const photos = (await Promise.all(found.map(async (x) => ({ credit: x.credit, full: x.full, blob: await fetchBlob(x.preview) })))).filter((x) => x.blob);
+  const seen = photos.length ? await look(photos, recipe, { web: true }) : [];
+  return Promise.all(seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.9 && v.appeal >= 6)
+    .sort(byWorth((v) => v.appeal - v.real.cost * 0.1)).slice(0, max)
+    .map(async (v) => cut({ ...v, blob: (v.full && await fetchAny(v.full)) || v.blob })));
+}
+
+// ---------- Titelbild von allein
+// Gibt { blob, ai, credit } zurück, null ohne passendes Bild und { failed: true }, wenn die KI nicht erreichbar war.
+export async function makeCover(photos, recipe) {
+  let seen;
+  try { seen = photos.length ? await look(photos, recipe) : []; } catch { return { failed: true }; }
+  const real = seen.filter((v) => finished(v) && realRank(v)).sort(byWorth((v) => realRank(v) * 10 + v.appeal - v.real.cost * 0.5))[0];
+  const from = templates(seen);
+  const rounds = [
+    // Ein gutes echtes Foto allein; ein mäßiges zusammen mit der aufbereiteten Fassung; ohne fertiges
+    // Gericht auch gleich das Bild nach dem Rezept
+    () => [real && cut(real), !(real && realRank(real) === 2) && from[0] && paint(recipe, from[0], 1), !seen.some(finished) && paint(recipe, null, 1)],
+    () => [from.length && paint(recipe, from[1] || from[0], 2), paint(recipe, null, seen.some(finished) ? 1 : 2)],
+    () => webPhotos(recipe, 3),
+  ];
+  const tried = [];
+  let trouble = false;
+  for (const round of rounds) {
+    try {
+      const made = await Promise.all(await round());
+      tried.push(...await check(made, recipe));
+      const best = bestOf(tried);
+      if (best) return await finish(best);
+    } catch { trouble = true; }
+  }
+  // Nichts war rundum gut: das beste Bild ohne Personen und Schrift, auf dem das Gericht ganz zu sehen ist
+  const rest = tried.filter((c) => c.clean && !c.cut && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
+  if (rest) return finish(rest);
+  return trouble || Date.now() < paintPause ? { failed: true } : null;
+}
+
+// ---------- Auswahl „Anderes Bild“: echte Ausschnitte, aufbereitete Fassungen, Bild nach dem Rezept, Internetfotos
+export async function coverChoices(photos, recipe) {
+  const nr = 1 + Math.floor(Math.random() * 90); // jedes Mal andere Fassungen
+  const seen = photos.length ? await look(photos, recipe) : [];
+  const from = templates(seen);
+  const made = await Promise.all([
+    ...seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.8 && v.real.side >= 360).sort(byWorth((v) => v.appeal - v.real.cost * 0.3)).slice(0, 3).map(cut),
+    ...(from.length ? [paint(recipe, from[0], nr), paint(recipe, from[1] || from[0], nr + 1)] : []),
+    paint(recipe, null, nr),
+    ...(from.length ? [] : [paint(recipe, null, nr + 1)]),
+    webPhotos(recipe, 2).catch(() => []),
+  ]);
+  const checked = await check(made.flat(), recipe);
+  return Promise.all(checked.filter((c) => c.clean && c.match >= 5).sort(byWorth(worth)).slice(0, 8).map(finish));
+}
+
+// ---------- Ein einzelnes Bild (Screenshot) zum Titelbild machen
+// { blob, ai } oder null, wenn darauf kein Gericht zu sehen ist. Fehler der KI kommen als Ausnahme an.
+export async function coverFromPhoto(blob, recipe, attempt = 1) {
+  const [v] = await look([{ blob }], recipe);
+  if (!v || v.stage === 'none' || !v.wide) return null;
+  const good = v.stage === 'finished' && realRank(v);
+  const made = [good && cut(v), good !== 2 && paint(recipe, v, attempt)];
+  let tried = await check(await Promise.all(made), recipe);
+  if (!bestOf(tried)) tried = [...tried, ...await check([await paint(recipe, v, attempt + 1)], recipe)];
+  const best = bestOf(tried) || tried.filter((c) => c.clean && !c.cut).sort(byWorth(worth))[0];
+  if (!best && Date.now() < paintPause) throw new AI.AiError('used');
+  return best ? finish(best) : null;
+}
