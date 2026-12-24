@@ -22,7 +22,7 @@ try {
   // Was die nachgestellten Dienste antworten; jeder Abschnitt stellt das um
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
   const mitHand = { ...teller, things: [{ label: 'text', box_2d: [500, 200, 560, 800] }, { label: 'face', box_2d: [0, 200, 300, 800] }] };
-  const gut = { people: false, writing: false, cropped: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
+  const gut = { people: false, writing: false, icons: false, cropped: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
   let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = 0; let gemaltes = 'gemalt';
   let rufe = [];
   const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s) }; };
