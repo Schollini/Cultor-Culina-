@@ -63,6 +63,12 @@ test('KI weg, später fertigstellen: Die gespeicherten Zeilen sind die Vorlage, 
   assert.deepEqual([recipe.title, recipe.nutrition.perServing.kcal, recipe.problem, 'noAi' in recipe, 'isRecipe' in recipe], ['Cremige Tomatennudeln', 700, '', false, false]);
 });
 
+test('KI weg, und in der Beschreibung stehen nur Zutaten: Teilrezept statt Fehlermeldung', async () => {
+  google(() => fehler(503, 'overloaded'));
+  const { recipe } = await recipeFromLink('https://www.tiktok.com/@koch/video/1', { meta: { desc: 'Toffifee-Schnitten\n20 x 20cm Form\n350 g Butterkekse\n150 g Butter\n200 g Kondensmilch\n#backen' } });
+  assert.deepEqual([recipe.title, recipe.ingredients.length, recipe.steps.length, recipe.incomplete, recipe.noAi, recipe.yield], ['Toffifee-Schnitten', 3, 0, true, true, 'Form 20 x 20 cm']);
+});
+
 test('YouTube: privates oder gelöschtes Video wird so benannt und nicht dem Schlüssel angelastet', async () => {
   google(() => fehler(403, 'The caller does not have permission'));
   await assert.rejects(recipeFromLink('https://youtu.be/abcdefghijk'), /privat, gesperrt oder gelöscht/);

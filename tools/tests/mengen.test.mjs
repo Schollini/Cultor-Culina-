@@ -1,7 +1,7 @@
 // Zutatenzeilen ohne KI lesen: so, wie sie in Beschreibungen, auf Rezeptseiten und in Kommentaren wirklich stehen
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseIngredient, unitLabel, unitOf } from '../../js/mengen.js';
+import { measuresIn, parseIngredient, splitAmounts, unitLabel, unitName, unitOf } from '../../js/mengen.js';
 
 // Zeile → Menge, Obergrenze, Einheit, Name, Zusatz
 const lies = (zeile) => { const i = parseIngredient(zeile); return [i.amount, i.amountMax, i.unit, i.name, i.note]; };
@@ -64,4 +64,42 @@ test('Einheiten erkennen und in der Sprache der App anzeigen', () => {
   assert.deepEqual(unitOf('Schöpfer'), { id: '', unit: 'Schöpfer' });
   assert.equal(unitLabel('tsp', 'ru'), 'ч. л.');
   assert.equal(unitLabel('clove', 'de'), '');
+});
+
+test('Einheiten aus türkischen, italienischen, französischen, spanischen und russischen Rezepten', () => pruefe([
+  ['2 cucchiai di zucchero', 2, 0, 'EL', 'zucchero', ''],
+  ['1 yemek kaşığı salça', 1, 0, 'EL', 'salça', ''],
+  ['2 cuillères à soupe de sucre', 2, 0, 'EL', 'sucre', ''],
+  ['1/4 de cebolla', 0.25, 0, '', 'cebolla', ''],
+  ['Чеснок — 2 зуб.', 2, 0, 'зуб', 'Чеснок', ''],
+  ['500 g De Cecco Spaghetti', 500, 0, 'g', 'De Cecco Spaghetti', ''],
+]));
+
+test('Preise, Daten und Jahreszahlen sind keine Mengen', () => {
+  for (const zeile of ['5,80 € pro Heft', '24. Dezember 2026', '9. Jan. 2024', '12 декабря 2016 года', '12 dicembre 2020', '2012 Kevin MacLeod']) assert.equal(parseIngredient(zeile).amount, 0, zeile);
+  assert.equal(parseIngredient('2000 ml Wasser').amount, 2000);
+});
+
+test('„nach Geschmack“ ist ein Zusatz', () => pruefe([
+  ['Salz nach Geschmack', 0, 0, '', 'Salz', 'nach Geschmack'],
+  ['Salt to taste', 0, 0, '', 'Salt', 'to taste'],
+  ['Соль — по вкусу', 0, 0, '', 'Соль', 'по вкусу'],
+]));
+
+test('Alle Mengen einer Zeile, auch in Klammern und zusammengerechnet', () => {
+  const alle = (zeile) => measuresIn(zeile).map((x) => `${x.amount} ${x.id}`);
+  assert.deepEqual(alle('¾ cup (180 ml) water'), ['0.75 cup', '180 ml']);
+  assert.ok(alle('2 (6 ounce) cans tomato paste').includes('12 oz'));
+  assert.ok(alle('3 x 125 g Mozzarella').includes('375 g'));
+  assert.deepEqual(lies('2 Dosen à 400 g Tomaten'), [2, 0, 'Dosen', 'Tomaten', 'à 400 g']);
+  assert.ok(alle('2 Dosen à 400 g Tomaten').includes('800 g'));
+});
+
+test('Mehrere Zutaten ohne Trennung in einer Zeile', () => {
+  assert.deepEqual(splitAmounts('300g Nudeln 1 Zwiebel 2-3 EL Öl'), ['', '300g Nudeln', '1 Zwiebel', '2-3 EL Öl']);
+  assert.equal(splitAmounts('Mehl Type 550 für 9 Brötchen').length, 1);
+});
+
+test('Einheiten übersetzen', () => {
+  assert.deepEqual([unitName('clove', 'de'), unitName('clove', 'ru'), unitName('g', 'ru'), unitName('nix', 'de')], ['Zehe', 'зубчик', 'г', '']);
 });

@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRecipe, durationMinutes, isWhole, numberedText, pageSource, readSource, recipeFromSource, servingsIn } from '../../js/quelle.js';
+import { checkRecipe, durationMinutes, isWhole, languageOf, numberedText, pageSource, readSource, recipeFromSource, servingsIn, tinIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -149,4 +149,142 @@ test('Ohne KI: das Rezept direkt aus der Vorlage, aber nur wenn es eins ist', ()
 
 test('Dauer in allen Schreibweisen', () => {
   assert.deepEqual(['PT1H30M', 'PT45M', '1 Std. 15 Min.', '0 hour 20 minutes', '1 час 10 минут', ''].map(durationMinutes), [90, 45, 75, 20, 70, 0]);
+});
+
+// Seite ohne Rezept-Block: Menü, Preise, Werbung mitten im Rezept und Kommentare
+const SEITE = `Magazin
+5,80 € pro Heft
+4,20 € pro Heft
+3,90 € pro Heft
+## Rinderrouladen wie bei Oma
+Teilen
+Rezepte Kochen
+## Zutaten für die Rouladen
+4 Rinderrouladen
+4 TL Senf
+Salz und Pfeffer
+## Für die Sauce:
+500 ml Rinderbrühe
+2 EL Tomatenmark
+## So werden die Rouladen gemacht
+Die Rouladen klopfen und mit Salz und Pfeffer würzen. Danach bestreichst du sie mit Senf.
+Tomatenmark in einem Bräter anrösten.
+## Meistgelesen
+Horoskop: Glück für drei Sternzeichen
+Neue Regeln für Heizungen kommen
+Mit der Rinderbrühe ablöschen und die Rouladen 90 Minuten schmoren lassen.
+Die Rouladen aus der Sauce nehmen und warm servieren.
+## Das könnte dich auch interessieren
+Gulasch wie bei Oma
+## Kommentare
+Anna
+Ich würde sie noch mit Speck füllen und viel länger kochen.
+12. Dezember 2016
+Melden Sie sich an, um Artikel auf Ihrer Merkliste zu speichern.`;
+
+test('Ganze Webseite: Nur das Rezept zählt, nicht Preise, Werbung und Kommentare', () => {
+  const src = pageSource({ text: SEITE });
+  const r = recipeFromSource(src);
+  assert.deepEqual(zeige(r), ['4 Rinderrouladen', '4 TL Senf', 'Salz und Pfeffer', '500 ml Rinderbrühe', '2 EL Tomatenmark']);
+  assert.deepEqual(r.ingredients.map((i) => i.group), ['Für die Rouladen', 'Für die Rouladen', 'Für die Rouladen', 'Für die Sauce', 'Für die Sauce']);
+  const text = r.steps.map((s) => s.text).join(' ');
+  for (const wort of ['klopfen', 'bestreichst du', 'anrösten', '90 Minuten', 'servieren']) assert.ok(text.includes(wort), wort);
+  for (const wort of ['Speck', 'Merkliste', 'Regeln', 'Kochen']) assert.ok(!text.includes(wort), wort);
+});
+
+test('Mengen auf eigenen Zeilen, vor oder nach dem Namen', () => {
+  const zutaten = (text) => recipeFromSource(pageSource({ text })).ingredients.map((i) => `${i.amount || ''}${i.unit} ${i.name}`.trim());
+  assert.deepEqual(zutaten('## Ингредиенты\nГовядина\n500\nг\nВода\nКартошка\n400\nг\nКапуста\n450\nг\nЛук\n150\nг\n## Приготовление\nВарим мясо 2 часа.\nДобавляем овощи и варим 20 минут.'), ['500g Говядина', 'Вода', '400g Картошка', '450g Капуста', '150g Лук']);
+  assert.deepEqual(zutaten('## Zutaten\n300 g\nMehl\n2\nEier\n1 Prise\nSalz\n100 g\nZucker\n## Zubereitung\nAlles verrühren.\nDen Teig 20 Minuten backen.'), ['300g Mehl', '2 Eier', '1Prise Salz', '100g Zucker']);
+});
+
+test('Ohne KI: ganze Absätze, auch Sätze ohne Kochwort, in der Sprache der App', () => {
+  const r = recipeFromSource(pageSource({ text: '## Zutaten\n300 g Mehl\n200 g Butter\n## Zubereitung\nZuerst verknetest du alles zu einem Mürbteig.\nIst die Stunde vorbei, kommt der Teig wieder auf den Tisch. Dann formst du Kipferl.\nIm Ofen 10 Minuten backen.' }));
+  assert.deepEqual(r.steps.map((s) => s.text), ['Zuerst verknetest du alles zu einem Mürbteig.', 'Ist die Stunde vorbei, kommt der Teig wieder auf den Tisch. Dann formst du Kipferl.', 'Im Ofen 10 Minuten backen.']);
+  const zwei = readSource('Ingredients:\n200 g flour\n100 ml milk\n\nInstructions:\nMix the flour with the milk.\nBake it for 20 minutes.\n\nZutaten:\n200 g Mehl\n100 ml Milch\n\nZubereitung:\nDas Mehl mit der Milch verrühren.\nIn der Form 20 Minuten backen.');
+  assert.deepEqual(zeige(recipeFromSource(zwei, 'de')), ['200 g Mehl', '100 ml Milch']);
+  assert.deepEqual(zeige(recipeFromSource(zwei, 'en')), ['200 g Flour', '100 ml Milk']);
+});
+
+test('Ohne KI: Stehen nur Zutaten da, kommen wenigstens sie an', () => {
+  const r = recipeFromSource(readSource('Toffifee-Schnitten\n20 x 20cm Form\n350 g Butterkekse\n150 g Butter\n200 g Kondensmilch'));
+  assert.deepEqual([zeige(r), r.steps], [['350 g Butterkekse', '150 g Butter', '200 g Kondensmilch'], []]);
+});
+
+test('Größe der Backform', () => {
+  const form = (text) => tinIn(readSource(text));
+  assert.deepEqual(['20 x 20cm Form', 'Eine 26er Springform fetten.', 'Den Boden einer Springform (Ø 24 oder 26 cm) auslegen.', 'Kastenform 30cm', '3 cm große Würfel schneiden'].map(form), ['Form 20 x 20 cm', 'Springform 26 cm', 'Springform 24 oder 26 cm', 'Kastenform 30 cm', '']);
+});
+
+test('Text ohne Zeilenumbrüche: Zutaten, Überschriften und Schritte werden getrennt', () => {
+  const src = readSource('Cremige Tomatennudeln Zutaten: 300g Nudeln 1 Zwiebel 2-3 EL Öl 150 g Sahne Zubereitung: Nudeln kochen. Zwiebel im Öl anbraten und mit der Sahne ablöschen. Alles 10 Minuten köcheln lassen. #pasta #rezept');
+  assert.deepEqual(src.lines.filter((l) => l.kind === 'ingr').map((l) => l.text), ['300g Nudeln', '1 Zwiebel', '2-3 EL Öl', '150 g Sahne']);
+  assert.equal(src.lines.filter((l) => l.kind === 'step' && l.must).length, 3);
+  assert.ok(isWhole(src));
+});
+
+test('Aufzählung mit Kochwörtern bleibt eine Zutatenliste, „Servieren mit“ ist eine Überschrift', () => {
+  const src = readSource('ZUTATEN\n- 500 g Hackfleisch\n- Würzen mit: Salz und Pfeffer\n- Mozzarella und Gouda mixen\n\nServieren mit:\n- 200 g Reis\n\nZUBEREITUNG\nHackfleisch 10 Minuten anbraten.');
+  assert.deepEqual(arten(src).filter((x) => /Würzen|mixen|Servieren|Reis/.test(x)), ['ingr: - Würzen mit: Salz und Pfeffer', 'ingr: - Mozzarella und Gouda mixen', 'head[Servieren mit]: Servieren mit:', 'ingr[Servieren mit]: - 200 g Reis']);
+});
+
+test('Nummerierte Sätze sind Schritte, Musik und Lizenzen sind Werbung', () => {
+  const src = readSource('Zutaten:\n200 g Mehl\n1 Ei\n\nZubereitung:\n1. Den Teig in 8 Stücke teilen.\n2. Die Stücke ausrollen und in der Pfanne goldbraun braten.\n\n"Beachfront" Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 3.0\n© 2012 Kevin MacLeod');
+  assert.deepEqual(src.lines.filter((l) => l.must).map((l) => l.kind), ['ingr', 'ingr', 'step', 'step']);
+  assert.equal(src.lines.filter((l) => l.kind === 'noise').length, 3);
+});
+
+test('Fehlt mitten in einem Schritt ein Satz, kommt er dort hinein', () => {
+  const src = readSource('Zutaten:\n200 g Mehl\n1 Ei\n\nZubereitung:\nMehl und Ei in eine Schüssel geben. Den Teig 30 Minuten ruhen lassen. Danach dünn ausrollen.');
+  const r = checkRecipe({ ingredients: [{ line: 2, name: 'Mehl', amount: 200, unit: 'g' }, { line: 3, name: 'Ei', amount: 1, unit: '' }], steps: [{ lines: [5, 7], text: 'Mehl und Ei in eine Schüssel geben. Danach dünn ausrollen.', minutes: 0 }] }, src);
+  assert.deepEqual(r.steps.map((s) => s.text), ['Mehl und Ei in eine Schüssel geben. Den Teig 30 Minuten ruhen lassen. Danach dünn ausrollen.']);
+});
+
+test('Dieselbe Zutat in zwei Gruppen: jede behält ihre Zeile, auch wenn die KI zweimal dieselbe nennt', () => {
+  const src = readSource('Zutaten:\nFür die Füllung:\n3 Äpfel\netwas Zimt\n\nZum Wenden:\nca. 200g Zucker, Zimt\n\nZubereitung:\nÄpfel schälen und mit Zimt mischen.\nIn Zucker und Zimt wenden.');
+  const zimt = nr(src, 'etwas Zimt');
+  const r = checkRecipe({ ingredients: [{ line: zimt - 1, amount: 3, name: 'Äpfel', group: 'Füllung' }, { line: zimt, name: 'Zimt', group: 'Füllung' }, { line: zimt + 2, amount: 200, unit: 'g', name: 'Zucker', group: 'Zum Wenden' }, { line: zimt, name: 'Zimt', group: 'Zum Wenden' }], steps: [{ lines: [nr(src, 'schälen')], text: 'Äpfel schälen und mit Zimt mischen.' }, { lines: [nr(src, 'In Zucker')], text: 'In Zucker und Zimt wenden.' }] }, src);
+  assert.deepEqual(r.ingredients.map((i) => `${i.group}: ${i.name}`), ['Für die Füllung: Äpfel', 'Für die Füllung: Zimt', 'Zum Wenden: Zucker', 'Zum Wenden: Zimt']);
+});
+
+// Englische Vorlage, deutsche Antwort
+const CURRY = readSource('INGREDIENTS\n600 g chicken thighs\n1 tsp each salt, cumin and paprika\n2 (14 ounce) cans tomatoes\n1-2 tbsp oil\n1 onion\nBasmati rice\n\nINSTRUCTIONS\nCut the chicken into cubes and mix it with the spices.\nHeat the oil and fry the onion for 5-7 minutes.\nAdd the tomatoes and simmer for 15 minutes.\nServe with rice.');
+const curry = () => ({
+  language: 'en',
+  ingredients: [[2, 'Hähnchenschenkel', 600, 'g'], [3, 'Salz', 1, 'TL'], [3, 'Kreuzkümmel', 1, 'TL'], [3, 'Paprikapulver', 1, 'TL'], [4, 'Tomaten', 2, 'Dosen'], [5, 'Öl', 1.5, 'EL'], [6, 'Zwiebel', 1, ''], [7, 'Basmatireis', 0, '']].map(([line, name, amount, unit]) => ({ line, name, amount, unit })),
+  steps: [[[9], 'Hähnchen würfeln und mit den Gewürzen mischen.'], [[10], 'Öl erhitzen und die Zwiebel 6 Minuten braten.'], [[11], 'Tomaten zugeben und 15 Minuten köcheln lassen.'], [[12], 'Mit Reis servieren.']].map(([lines, text]) => ({ lines, text, minutes: 0 })),
+});
+const alsDeutsch = (x) => checkRecipe(x, CURRY, { lang: 'de', language: languageOf(CURRY, x, 'de') });
+
+test('Fremdsprachige Vorlage: Bereiche und Zeiten kommen zurück, nichts wird doppelt nachgefragt', () => {
+  const r = alsDeutsch(curry());
+  assert.deepEqual(zeige(r), ['600 g Hähnchenschenkel', '1 TL Salz', '1 TL Kreuzkümmel', '1 TL Paprikapulver', '2 Dosen Tomaten', '1–2 EL Öl', '1 Zwiebel', 'Basmatireis']);
+  assert.match(r.steps[1].text, /5–7 Minuten/);
+  assert.deepEqual(r.missing, []);
+});
+
+test('Fremdsprachige Vorlage: falsche Zeilennummern und falsche Mengen', () => {
+  const schief = curry();
+  schief.ingredients.forEach((i) => { i.line += 1; });
+  schief.steps.forEach((s) => { s.lines = s.lines.map((n) => n + 1); });
+  assert.deepEqual(zeige(alsDeutsch(schief)), zeige(alsDeutsch(curry())));
+  const falsch = curry();
+  falsch.ingredients[0].amount = 500;
+  assert.equal(zeige(alsDeutsch(falsch))[0], '600 g Hähnchenschenkel');
+  const luecke = curry();
+  luecke.ingredients.splice(6, 1);
+  luecke.steps.splice(2, 1);
+  assert.deepEqual(alsDeutsch(luecke).missing.map((l) => l.text), ['1 onion', 'Add the tomatoes and simmer for 15 minutes.']);
+});
+
+test('Sprache der Vorlage: Was da steht, zählt mehr als die Angabe der KI', () => {
+  assert.equal(languageOf(CURRY, { language: 'de' }, 'de'), 'en');
+  assert.equal(languageOf(readSource(PASTA), { language: 'en' }, 'de'), 'de');
+  assert.equal(languageOf(readSource('Ингредиенты:\n200 г муки\n2 яйца\nПриготовление:\nСмешать муку и яйца.'), {}, 'de'), 'ru');
+  assert.equal(languageOf(readSource('Malzemeler:\n6 patlıcan\n2 soğan'), { language: 'tr' }, 'de'), 'tr');
+});
+
+test('Portionen als Zahl, als Wort und in anderen Sprachen', () => {
+  const zahl = (text) => servingsIn(readSource(text))[0];
+  assert.deepEqual(['Rezept für vier Personen', 'Serves 4', '6 kişilik', 'Dosi per 4 persone', 'На 8 порций'].map(zahl), [4, 4, 6, 4, 8]);
 });

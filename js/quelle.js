@@ -353,7 +353,8 @@ function core(lines) {
     runs(start ? steps.filter((l) => l.n > start.n) : steps, 4).forEach((run) => {
       // Werbung mitten im Rezept: Danach geht es nur weiter, wenn wieder von den Zutaten die Rede ist
       if (end ? run[0].n - end > 14 || run.length < 2 || run.filter(about).length < run.length / 2 : run.length < 2 && !about(run[0])) return;
-      run.forEach((l) => keep.add(l));
+      // „Neue Regeln für Heizungen kommen“ dazwischen ist eine Schlagzeile: ohne Punkt und ohne eine Zutat
+      run.filter((l) => /[.!…:)]$/.test(l.text) || TIMED.test(l.text) || about(l)).forEach((l) => keep.add(l));
       end = run[run.length - 1].n;
     });
   });
@@ -1101,7 +1102,7 @@ export function recipeFromSource(src, lang = 'de') {
   const blocks = [...new Set(src.lines.filter((l) => l.must).map((l) => l.block))].map((block) => {
     const own = src.lines.filter((l) => l.must && l.block === block);
     const steps = own.filter((l) => l.kind === 'step');
-    return { block, amounts: own.filter((l) => l.kind === 'ingr' && l.item.amount).length, steps, mine: steps.filter((l) => tongue(l.text) === lang).length > steps.length / 2 };
+    return { block, amounts: own.filter((l) => l.kind === 'ingr' && l.item.amount).length, steps, mine: steps.reduce((n, l) => { const x = tongue(l.text); return n + (x === lang ? 1 : x ? -1 : 0); }, 0) > 0 };
   }).filter((x) => x.amounts >= (x.steps.length ? 2 : 3));
   const best = blocks.find((x) => x.mine) || blocks.find((x) => x.steps.length) || blocks[0];
   if (!best) return null;

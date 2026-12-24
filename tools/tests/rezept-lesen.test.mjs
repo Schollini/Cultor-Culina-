@@ -73,6 +73,21 @@ test('Ungültiger Schlüssel wird gemeldet und nicht mit einem Ersatz überspiel
   await assert.rejects(recipeFromText(TEXT), /Schlüssel ist ungültig/);
 });
 
+test('Backform: Vergisst die KI sie, kommt sie aus der Vorlage', async () => {
+  dienste((v) => rezept(v, { yield: '' }));
+  const { recipe } = await recipeFromText(`${TEXT}\nAlles in eine Auflaufform (20x30 cm) geben.`);
+  assert.equal(recipe.yield, 'Auflaufform 20 x 30 cm');
+});
+
+test('TikTok: Beschreibung und geteilter Text sind derselbe, die KI bekommt ihn einmal', async () => {
+  let gesehen = [];
+  dienste((v) => { gesehen = v.lines.map((l) => l.text); return rezept(v); });
+  // Beim Teilen gehen die Zeilenumbrüche verloren und der Link hängt hinten dran
+  const { recipe } = await recipeFromLink('https://www.tiktok.com/@koch/video/1', { meta: { desc: TEXT }, extraText: `${TEXT.replace(/\n+/g, ' ')} https://vm.tiktok.com/abc/` });
+  assert.equal(gesehen.filter((x) => /300 g Nudeln/.test(x)).length, 1);
+  assert.equal(recipe.ingredients.length, 4);
+});
+
 test('Rezeptseite: Nährwerte der Seite, „1 Portion“ für ein ganzes Blech wird aufgeteilt', async () => {
   const page = { ok: true, title: 'Tomatennudeln', text: TEXT, recipe: { name: 'Tomatennudeln', yield: '1 Portion', ingredients: ['300 g Nudeln', '2-3 EL Tomatenmark', '150 g Sahne', '1 Zwiebel'], steps: ['Nudeln kochen.', 'Zwiebel 3-4 Min. anbraten.', 'Tomatenmark und Sahne dazugeben und servieren.'], nutrition: { calories: '3600 kcal', proteinContent: '60 g' }, images: [] } };
   const rufe = dienste((v) => rezept(v, { servings: 12, nutrition: { per100g: { kcal: 200 }, perServing: { kcal: 250, grams: 150 }, note: '' } }), { '/page': page });
