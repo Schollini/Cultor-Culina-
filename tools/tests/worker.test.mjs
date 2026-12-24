@@ -65,6 +65,101 @@ test('Rezeptseite: Vorschaubild der Seite wird mitgeliefert', async () => {
   } finally { globalThis.fetch = vorher; }
 });
 
+// Antwortet auf jeden Abruf des Dienstes mit diesen Seiten: { 'Teil der Adresse': Antwort }
+async function mit(seiten, lauf) {
+  const vorher = globalThis.fetch;
+  globalThis.fetch = async (url) => { const k = Object.keys(seiten).find((x) => String(url).includes(x)); return k ? seiten[k]() : new Response('', { status: 404 }); };
+  try { return await lauf(); } finally { globalThis.fetch = vorher; }
+}
+const html = (text, typ = 'text/html; charset=utf-8') => () => new Response(text, { headers: { 'content-type': typ } });
+const seite = async (text, typ) => mit({ 'rezepte.example.org': html(text, typ) }, async () => (await get('/page?url=' + encodeURIComponent('https://rezepte.example.org/r'))).json());
+const ld = (x) => `<script type="application/ld+json">${typeof x === 'string' ? x : JSON.stringify(x)}</script>`;
+
+// ---------- TikTok: große Seite in vielen kleinen Stücken, Text mit Zeilen
+const tiktok = (detail) => `<html><body>${'<i>x</i>'.repeat(20000)}<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.app-context":{"a":"}{\\""},"webapp.video-detail":${JSON.stringify(detail)},"webapp.x":{"b":1}}}</script>${'<i>y</i>'.repeat(20000)}</body></html>`;
+const stuecke = (text, groesse) => () => {
+  const bytes = new TextEncoder().encode(text);
+  let i = 0;
+  return new Response(new ReadableStream({ pull(c) { if (i >= bytes.length) c.close(); else { c.enqueue(bytes.slice(i, i + groesse)); i += groesse; } } }), { headers: { 'content-type': 'text/html' } });
+};
+const beitrag = (item) => ({ statusCode: 0, itemInfo: { itemStruct: { id: '123', author: { uniqueId: 'koch' }, video: {}, ...item } } });
+const tt = (detail, groesse = 1000) => mit({ 'tiktok.com': stuecke(tiktok(detail), groesse) }, async () => { const r = await get('/?url=' + encodeURIComponent('https://www.tiktok.com/@koch/video/123')); return { status: r.status, ...(await r.json()) }; });
+
+test('TikTok: Die Beschreibung kommt mit ihren Zeilen an, auch wenn die Seite in kleinen Stücken lädt', async () => {
+  const zeilen = ['Käsespätzle 🧀', 'Zutaten:', '300 g Spätzle', '200 g Bergkäse', '', 'Zubereitung:', 'Schichten & überbacken.'];
+  const item = { desc: zeilen.filter(Boolean).join(' '), contents: zeilen.map((desc) => ({ desc })) };
+  for (const groesse of [7, 1000, 65536]) assert.equal((await tt(beitrag(item), groesse)).desc, zeilen.join('\n'), `Stücke zu ${groesse}`);
+  // Fehlt in den Zeilen etwas, zählt der einzeilige Text
+  assert.equal((await tt(beitrag({ desc: 'Alles in einer Zeile mit viel Text', contents: [{ desc: 'Alles' }] }))).desc, 'Alles in einer Zeile mit viel Text');
+});
+
+test('TikTok: private und gelöschte Beiträge werden als solche gemeldet', async () => {
+  const privat = await tt({ statusCode: 10222, statusMsg: 'author_secret' });
+  assert.deepEqual([privat.status, privat.ok, privat.gone], [404, false, true]);
+  assert.match(privat.error, /gelöscht oder privat/);
+  const leer = await tt({ statusCode: 0 });
+  assert.deepEqual([leer.status, leer.gone], [404, false]);
+});
+
+// ---------- Rezeptseiten
+test('Rezeptseite: Sonderzeichen, HTML in Zutaten und verschachtelte Schritte', async () => {
+  const { recipe } = await seite(`<html><head>${ld({ '@graph': [{ '@type': 'WebPage' }, {
+    '@type': ['Recipe', 'NewsArticle'], name: 'Käse&shy;kuchen &amp;amp; Co', recipeYield: ['12', '12 Stücke'], recipeCategory: 'Kuchen',
+    recipeIngredient: ['&frac12; TL&nbsp;Salz', '<a href="/x">250 g Quark</a><br>3 Eier', 'Cr&egrave;me fra&icirc;che', '1&#8211;2 EL Öl', ''],
+    nutrition: { '@type': 'NutritionInformation', calories: '320 kcal', fatContent: '12 g' },
+    recipeInstructions: [{ '@type': 'HowToSection', name: 'Teig', itemListElement: [{ '@type': 'HowToStep', name: 'Schritt 1', itemListElement: [{ '@type': 'HowToDirection', text: 'Mehl sieben.' }] }, { '@type': 'HowToStep', text: '<p>Kneten.</p><p>Ruhen lassen.</p>' }] }, 'Backen.'],
+  }] })}</head><body></body></html>`);
+  assert.deepEqual(recipe.ingredients, ['½ TL Salz', '250 g Quark', '3 Eier', 'Crème fraîche', '1–2 EL Öl']);
+  assert.deepEqual(recipe.steps, ['## Teig', 'Mehl sieben.', 'Kneten.', 'Ruhen lassen.', 'Backen.']);
+  assert.deepEqual([recipe.name, recipe.yield, recipe.kind, recipe.nutrition], ['Käsekuchen & Co', '12 Stücke', 'Kuchen', { calories: '320 kcal', fatContent: '12 g' }]);
+});
+
+test('Rezeptseite: kaputter Rezept-Block wird repariert, der vollständigste Block zählt', async () => {
+  const { recipe } = await seite(ld({ '@type': 'Recipe', name: 'Teaser' })
+    + ld('{"@type":"Recipe","name":"Oma\\\'s Suppe","recipeIngredient":["1 Zwiebel","2 Möhren",],"recipeInstructions":"Schneiden.\n\tKochen.",}'));
+  assert.deepEqual([recipe.name, recipe.ingredients, recipe.steps], ["Oma's Suppe", ['1 Zwiebel', '2 Möhren'], ['Schneiden. Kochen.']]);
+});
+
+test('Rezeptseite: Text mit Überschriften, ohne Menüs und Skripte', async () => {
+  const { text, recipe } = await seite('<html><body><nav><li>Menü</li></nav><script>var a = "<p>nein</p>";</script><!-- weg --><h2>Zutaten</h2><h3><span>Für den Teig</span></h3><ul><li><span>300</span><span>g</span> Mehl</li><li><b>1</b> Ei</li></ul><p><strong>Tipp:</strong> Kalt stellen.</p><table><tr><td data-x="a > b">200 g</td><td>Butter</td></tr></table><footer>Impressum</footer></body></html>');
+  assert.equal(recipe, null);
+  assert.deepEqual(text.split('\n'), ['## Zutaten', '## Für den Teig', '300 g Mehl', '1 Ei', 'Tipp: Kalt stellen.', '200 g Butter']);
+});
+
+test('Rezeptseite: Aus einer sehr langen Seite kommt der Teil mit dem Rezept', async () => {
+  const geplauder = (n) => Array.from({ length: n }, (_, i) => `<p>Absatz ${i}: Im Urlaub an der See war es wunderschön, und das Wetter hat auch mitgespielt.</p>`).join('');
+  const { text } = await seite(`<body>${geplauder(500)}<p>Für 4 Portionen</p><h2>Zutaten</h2>${Array.from({ length: 12 }, (_, i) => `<li>${i + 1}00 g Zutat ${i}</li>`).join('')}<h2>Zubereitung</h2><p>Alles verrühren.</p>${'<p>Dann eine Weile köcheln lassen und dabei gut umrühren, damit nichts ansetzt.</p><p>Weiter rühren.</p>'.repeat(30)}<p>Zum Schluss servieren.</p>${geplauder(2000)}</body>`);
+  assert.ok(text.length <= 15000);
+  for (const teil of ['Für 4 Portionen', '100 g Zutat 0', '1200 g Zutat 11', 'Alles verrühren.', 'Zum Schluss servieren.']) assert.ok(text.includes(teil), teil);
+});
+
+test('Rezeptseite: ältere russische Seite in windows-1251 bleibt lesbar', async () => {
+  const kyrillisch = (s) => Uint8Array.from([...s].map((c) => { const n = c.charCodeAt(0); return n < 128 ? n : n - 848; }));
+  const { title } = await seite(kyrillisch('<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1251"><title>Борщ</title></head><body></body></html>'), 'text/html');
+  assert.equal(title, 'Борщ');
+});
+
+test('Merkzettel (Pinterest): Adresse der eigentlichen Rezeptseite kommt mit', async () => {
+  const pin = '<head><meta property="og:description" content="Mein liebster Kuchen"></head><body><script>{"link":"https:\\u002F\\u002Fwww.pinterest.com\\u002Fx","a":1},{"link":"https://backblog.example.org/kuchen"}</script></body>';
+  const r = await mit({ 'pinterest.com': html(pin) }, async () => (await get('/page?url=' + encodeURIComponent('https://www.pinterest.com/pin/1/'))).json());
+  assert.deepEqual([r.link, r.summary], ['https://backblog.example.org/kuchen', 'Mein liebster Kuchen']);
+  assert.equal((await seite(pin)).link, '');
+});
+
+// ---------- YouTube
+test('YouTube: Fehlt das Rezept in der Beschreibung, kommt der Kommentar des Kanals mit, kein fremder', async () => {
+  const video = (description) => () => Response.json({ items: [{ snippet: { title: 'Kuchen', description, channelId: 'K1', channelTitle: 'Koch' }, contentDetails: { duration: 'PT1M5S' } }] });
+  const kommentar = (kanal, textOriginal) => ({ snippet: { topLevelComment: { snippet: { authorChannelId: { value: kanal }, textOriginal } } } });
+  let abrufe = 0;
+  const kommentare = () => { abrufe += 1; return Response.json({ items: [kommentar('K2', 'Ich nehme 500 g Zucker und 3 EL Öl'), kommentar('K1', 'Danke!'), kommentar('K1', 'Zutaten: 200 g Mehl, 100 g Zucker')] }); };
+  const yt = (beschreibung) => mit({ '/videos?': video(beschreibung), '/commentThreads?': kommentare }, async () => (await worker.fetch(new Request('https://worker.test/yt?id=abcdefghijk', { headers: { Origin: APP } }), { YOUTUBE_API_KEY: 'geheim' })).json());
+  const ohne = await yt('Rezept in den Kommentaren!');
+  assert.deepEqual([ohne.comment, ohne.lengthSeconds, ohne.author], ['Zutaten: 200 g Mehl, 100 g Zucker', 65, 'Koch']);
+  assert.ok(!JSON.stringify(ohne).includes('geheim'));
+  const mitRezept = await yt('200 g Mehl\n100 ml Milch\n2 EL Zucker');
+  assert.deepEqual([mitRezept.comment, abrufe], [undefined, 1]);
+});
+
 // ---------- Bild-KI
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const malt = (felder, bilder = 1) => { const f = new FormData(); for (const [k, v] of Object.entries(felder)) f.append(k, v); for (let i = 0; i < bilder; i += 1) f.append('bild', new Blob([JPG], { type: 'image/jpeg' }), 'a.jpg'); return f; };
