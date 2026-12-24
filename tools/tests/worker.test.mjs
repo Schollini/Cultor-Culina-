@@ -146,7 +146,37 @@ test('Merkzettel (Pinterest): Adresse der eigentlichen Rezeptseite kommt mit', a
   assert.equal((await seite(pin)).link, '');
 });
 
+test('Rezeptseite: ohne Rezept-Block zählen die Kennzeichnungen im HTML (Microdata)', async () => {
+  // 1000.menu: Die Einheit steckt in einem Auswahlfeld, vollständig ist nur die Kennzeichnung
+  const zeile = (name, menge, einheit) => `<div class="ingredient"><a class="name">${name}</a><meta itemprop="recipeIngredient" content="${name} - ${menge} ${einheit}" /><span>${menge}</span><select><option value="1" selected>${einheit}</option></select></div>`;
+  const russisch = (await seite(`<body><h1>Борщ</h1><form>${zeile('Говядина', 500, 'гр')}${zeile('Вода', 2, 'л')}</form></body>`)).recipe;
+  assert.deepEqual([russisch.ingredients, russisch.steps], [['Говядина - 500 гр', 'Вода - 2 л'], []]);
+  // Älterer Blog: verschachtelte Tags, Schritte in einem Kasten, dazu dieselbe Liste noch einmal zum Drucken
+  const liste = '<ul><li itemprop="ingredients"><span>300</span> <span>g</span> Mehl</li><li itemprop="ingredients">2 Eier</li><li itemprop="ingredients">Salz</li></ul>';
+  const blog = `<body>${liste}<span itemprop="recipeYield">12 Stück</span><div itemprop="recipeInstructions"><div><p>Mehl sieben.</p></div><p>Eier unterrühren.</p></div>${liste}<p>Kommentare</p></body>`;
+  const { recipe } = await seite(blog);
+  assert.deepEqual([recipe.ingredients, recipe.steps, recipe.yield], [['300 g Mehl', '2 Eier', 'Salz'], ['Mehl sieben.', 'Eier unterrühren.'], '12 Stück']);
+  // Ein Rezept-Block ohne Zutaten wird ergänzt, ein vollständiger bleibt, wie er ist
+  const halb = (await seite(ld({ '@type': 'Recipe', name: 'Pfannkuchen', recipeInstructions: 'Verrühren.' }) + blog)).recipe;
+  assert.deepEqual([halb.name, halb.ingredients.length, halb.steps], ['Pfannkuchen', 3, ['Verrühren.']]);
+  assert.deepEqual((await seite(ld({ '@type': 'Recipe', name: 'Suppe', recipeIngredient: ['1 Zwiebel'] }) + blog)).recipe.ingredients, ['1 Zwiebel']);
+});
+
+test('Rezeptseite: Viele Kommentare mit Datum („2010 г.“) verdrängen die Zutatenliste nicht', async () => {
+  const zutaten = ['Говядина - 500 г', 'Картофель - 500 г', 'Капуста - 500 г', 'Свекла - 300 г', 'Морковь - 300 г', 'Лук - 2 шт.', 'Соль'];
+  const kommentar = (i) => `<p>Ольга</p><p>Четверг, ${10 + (i % 18)} Апреля 20${10 + (i % 9)} г. 22:07 #</p><p>Очень вкусный борщ, спасибо!</p>`;
+  const { text } = await seite(`<body><table>${zutaten.map((z) => `<tr><td>${z}</td></tr>`).join('')}</table>${'<p>Мясо нарезают небольшими кусочками и варят на маленьком огне под крышкой до готовности.</p><p>Затем добавляют овощи.</p>'.repeat(12)}${Array.from({ length: 400 }, (_, i) => kommentar(i)).join('')}</body>`);
+  for (const z of zutaten) assert.ok(text.includes(z), z);
+});
+
 // ---------- YouTube
+test('YouTube: ein gelöschtes oder privates Video wird als solches gemeldet', async () => {
+  const yt = (seiten) => mit(seiten, async () => { const r = await get('/yt?id=abcdefghijk', { YOUTUBE_API_KEY: 'k' }); return [r.status, !!(await r.json()).gone]; });
+  assert.deepEqual(await yt({ 'youtube/v3/videos': () => Response.json({ items: [] }) }), [404, true]);
+  // Nur die Schnittstelle ist gestört: Das heißt nicht, dass das Video weg ist
+  assert.deepEqual(await yt({ 'youtube/v3/videos': () => new Response('{}', { status: 403 }) }), [404, false]);
+});
+
 test('YouTube: Fehlt das Rezept in der Beschreibung, kommt der Kommentar des Kanals mit, kein fremder', async () => {
   const video = (description) => () => Response.json({ items: [{ snippet: { title: 'Kuchen', description, channelId: 'K1', channelTitle: 'Koch' }, contentDetails: { duration: 'PT1M5S' } }] });
   const kommentar = (kanal, textOriginal) => ({ snippet: { topLevelComment: { snippet: { authorChannelId: { value: kanal }, textOriginal } } } });

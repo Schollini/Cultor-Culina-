@@ -299,6 +299,7 @@ const ENTITY = {
   frac12: '½', frac14: '¼', frac34: '¾', frac13: '⅓', frac23: '⅔', frac15: '⅕', frac18: '⅛', frasl: '⁄', times: '×', deg: '°', ordm: 'º', ordf: 'ª',
   ndash: '–', mdash: '—', minus: '−', hellip: '…', bull: '•', middot: '·', lsquo: '‘', rsquo: '’', sbquo: '‚', ldquo: '“', rdquo: '”', bdquo: '„',
   laquo: '«', raquo: '»', lsaquo: '‹', rsaquo: '›', euro: '€', pound: '£', cent: '¢', sect: '§', copy: '©', reg: '®', trade: '™', micro: 'µ',
+  rarr: '→', larr: '←', uarr: '↑', darr: '↓', check: '✓', asymp: '≈',
   plusmn: '±', sup1: '¹', sup2: '²', sup3: '³', iexcl: '¡', iquest: '¿', prime: '′', Prime: '″', ouml: 'ö',
 };
 const CP1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
@@ -416,6 +417,37 @@ function findLdRecipe(html) {
   };
 }
 
+// Ältere Rezeptseiten kennzeichnen Zutaten und Schritte direkt im HTML (Microdata), etwa <li itemprop="recipeIngredient">300 g
+// Mehl</li> oder <meta itemprop="recipeIngredient" content="Mehl - 300 гр">. Ergänzt den Rezept-Block, wenn ihm die Zutaten fehlen.
+const withoutCopy = (list) => { const n = list.length / 2; return n && list.slice(0, n).join('\n') === list.slice(n).join('\n') ? list.slice(0, n) : list; }; // Druckfassung auf derselben Seite
+function withMicrodata(html, recipe) {
+  const found = { recipeingredient: [], ingredients: [], recipeinstructions: [], recipeyield: [] };
+  for (let at = html.indexOf('itemprop'); at >= 0; at = html.indexOf('itemprop', at + 8)) {
+    const list = found[(/^\s*=\s*["']?([a-z]+)/i.exec(html.slice(at + 8, at + 40)) || [])[1]?.toLowerCase()];
+    if (!list || list.length >= 120) continue;
+    TAG.lastIndex = html.lastIndexOf('<', at);
+    const tag = TAG.exec(html);
+    if (!tag || tag[1]) continue;
+    const given = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag[0]);
+    const from = TAG.lastIndex;
+    let value = given ? given[1] ?? given[2] : '';
+    if (!given) {
+      // Bis zum passenden Ende, auch wenn gleiche Tags darin stecken
+      const same = new RegExp(`<(/?)${tag[2]}\\b`, 'gi');
+      same.lastIndex = from;
+      for (let open = 1, m = same.exec(html); m && m.index - from < 30000; m = same.exec(html)) {
+        open += m[1] ? -1 : 1;
+        if (!open) { value = html.slice(from, m.index); break; }
+      }
+    }
+    list.push(...textLines(value));
+  }
+  const ingredients = withoutCopy(found.recipeingredient.length ? found.recipeingredient : found.ingredients).slice(0, 120);
+  if (!ingredients.length) return recipe;
+  const steps = recipe?.steps.length ? recipe.steps : withoutCopy(found.recipeinstructions).slice(0, 80);
+  return { name: '', description: '', prepTime: '', cookTime: '', totalTime: '', nutrition: {}, kind: '', image: '', images: [], ...recipe, yield: recipe?.yield || (found.recipeyield[0] || '').slice(0, 60), ingredients, steps };
+}
+
 // Angaben im Kopf der Seite: Vorschaubilder (og:image, twitter:image), Titel und Kurztext
 function headInfo(html, base) {
   const stop = html.indexOf('</head');
@@ -459,10 +491,11 @@ const TAG = /<(\/?)([a-z][a-z0-9]*)(?:[^>"']*(?:"[^"]{0,5000}"[^>"']*|'[^']{0,50
 const RECIPE_WORDS = new Set(['zutaten', 'zubereitung', 'zutatenliste', 'ingredients', 'directions', 'instructions', 'method', 'preparation', 'ингредиенты', 'приготовление', 'способ', 'продукты', 'ingredienti', 'preparazione', 'procedimento', 'ingrédients', 'préparation', 'ingredientes', 'preparación', 'elaboración', 'malzemeler', 'yapılışı', 'hazırlanışı', 'składniki', 'przygotowanie']);
 const WITH_UNIT = /(?:\d|[½¼¾⅓⅔⅛])\s?(?:g|kg|ml|cl|dl|l|el|tl|prisen?|zehen?|dosen?|pck|oz|cups?|tbsp|tsp|cloves?|г|кг|мл|л|шт|стакана?|зубчика?|ст|ч)(?![\p{L}\d])/iu;
 const COUNTED = /^[^\p{L}\d]{0,4}(?:\d+(?:[.,/]\d+)?|[½¼¾⅓⅔⅛])\s+(?!min|std|stund|sek|hour|kcal|kommentar|comment|bewertung|review|rezept|recipe|portion|person|stern|star|мин|час)\p{L}/iu;
+const DATED = /(?:19|20)\d\d\s?г(?![\p{L}\d])/iu; // „Суббота, 04 Декабря 2010 г.“ über einem Kommentar ist keine Menge
 function lineWorth(line) {
   if (line.length > 160) return 0;
   if (line.length < 60 && RECIPE_WORDS.has(line.replace(/^\W*## /, '').toLowerCase().split(/[\s:(]/, 1)[0])) return 5;
-  return WITH_UNIT.test(line) ? 3 : COUNTED.test(line) ? 1 : 0;
+  return WITH_UNIT.test(line) && !DATED.test(line) ? 3 : COUNTED.test(line) ? 1 : 0;
 }
 
 // Lange Seiten: Gesucht ist die dichteste Stelle mit Mengen, also die Zutatenliste. Davor kommt etwas Vorlauf
@@ -495,7 +528,7 @@ function pageText(html, max) {
   const flush = () => {
     if (VISIBLE.test(line)) {
       const text = squash(decodeEntities(line));
-      if (text.length > 1 && lines[lines.length - 1] !== text) {
+      if ((text.length > 1 || /[½¼¾⅓⅔⅛]/.test(text)) && lines[lines.length - 1] !== text) {
         add(heading && text.length < 120 && !/[\p{L}\p{N}]/u.test(beside) ? `## ${text}` : text);
       }
     }
@@ -567,7 +600,8 @@ async function handlePage(request, rawUrl) {
     }
     const html = decodePage(await readBytes(res, MAX_HTML_BYTES), ct);
     const base = res.url || u.toString();
-    const recipe = findLdRecipe(html);
+    const block = findLdRecipe(html);
+    const recipe = block?.ingredients.length ? block : withMicrodata(html, block);
     // Der Text der Seite kommt immer mit: Er ergänzt, was dem Rezept-Block fehlt (Gruppen, Schritte, Tipps)
     const complete = recipe?.ingredients.length && recipe.steps.length;
     return json({ ok: true, url: base, recipe, text: pageText(html, complete ? 9000 : 15000), ...headInfo(html, base) }, request);
@@ -599,8 +633,9 @@ async function ytApi(path, key, signal) {
 }
 const AMOUNTS = /\d\s?(?:g|kg|ml|l|EL|TL|cups?|tbsp|tsp|oz|г|кг|мл|л|ст|ч)(?![\wа-яё])/gi;
 async function ytFromApi(id, key, signal) {
-  const v = (await ytApi(`videos?part=snippet,contentDetails&id=${id}`, key, signal))?.items?.[0];
-  if (!v?.snippet) return null;
+  const found = await ytApi(`videos?part=snippet,contentDetails&id=${id}`, key, signal);
+  const v = found?.items?.[0];
+  if (!v?.snippet) return Array.isArray(found?.items) && !found.items.length ? { gone: true } : null; // YouTube kennt das Video nicht (mehr)
   const desc = String(v.snippet.description || '');
   const d = String(v.contentDetails?.duration || '').match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
   // „Rezept in den Kommentaren“: Fehlen Mengen in der Beschreibung, zählt der Kommentar des Kanals selbst
@@ -633,6 +668,7 @@ async function handleYouTube(request, id, env) {
     if (key) {
       try { info = await ytFromApi(id, key, controller.signal); } catch { /* Rückfall unten */ }
     }
+    if (info?.gone) return json({ ok: false, gone: true, error: 'Dieses Video ist privat oder gelöscht.' }, request, 404);
     // Ohne Schlüssel (oder wenn die Schnittstelle ausfällt): bisheriger Weg
     if (!info) try {
       const r = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
