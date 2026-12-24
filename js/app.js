@@ -1062,7 +1062,8 @@ async function addCover(id, photoList) {
   if (imagePending.has(id) || !byId(id)) return;
   imagePending.add(id);
   let cover;
-  try { cover = await Cover.makeCover(await photoList, byId(id)); } catch { cover = { failed: true }; }
+  const last = (byId(id).coverTodo?.n || 1) > COVER_WAIT.length;
+  try { cover = await Cover.makeCover(await photoList, byId(id), { last }); } catch { cover = { failed: true }; }
   imagePending.delete(id);
   // Inzwischen gelöscht oder selbst ein Bild gewählt: nichts überschreiben
   const r = byId(id);
@@ -1091,7 +1092,7 @@ async function resumeCovers() {
       if (!r?.coverTodo || r.imageId || imagePending.has(id) || Date.now() - at < COVER_WAIT[n - 1]) continue;
       if (n > COVER_WAIT.length) delete r.coverTodo; else r.coverTodo = { n: n + 1, at: Date.now() };
       await DB.putRecipe(r);
-      if (r.coverTodo) await addCover(id, sourcePhotos(r));
+      if (r.coverTodo) await addCover(id, sourcePhotos(r, { must: n < COVER_WAIT.length }));
     }
   } catch { /* beim nächsten Öffnen wieder */ } finally { coversRunning = false; }
 }
@@ -1110,9 +1111,12 @@ async function storeDishImage(r, blob, { credit = null, ai = '' } = {}) {
   if (credit) r.imageCredit = credit; else delete r.imageCredit;
   if (ai) r.imageAi = ai; else delete r.imageAi;
 }
-const siteShots = async (url, images) => Cover.sitePhotos(images || AI.pageImages(await AI.fetchRecipePage(url)), url);
-// Alle Bilder aus dem Original eines Rezepts: Video, Beitrag, Rezeptseite, eingelesene Screenshots
-async function sourcePhotos(r) {
+const siteShots = async (url, images) => {
+  try { return await Cover.sitePhotos(images || AI.pageImages(await AI.fetchRecipePage(url)), url); } catch { return []; }
+};
+// Alle Bilder aus dem Original eines Rezepts: Video, Beitrag, Rezeptseite, eingelesene Screenshots.
+// must: Lässt sich vom Original gerade nichts laden, ist das ein Fehler (dann später noch einmal)
+async function sourcePhotos(r, { must = false } = {}) {
   const url = Exchange.webUrl(r.source?.url);
   const yt = AI.youTubeId(url);
   const tiktok = AI.isTikTokUrl(url);
@@ -1122,10 +1126,16 @@ async function sourcePhotos(r) {
     site ? siteShots(site) : [],
   ])).flat();
   if (list.length) return list;
+  if (must && url) throw new Error('Original nicht erreichbar');
   const ids = r.source?.pageIds?.length ? r.source.pageIds : [r.imageId].filter(Boolean);
   return (await Promise.all(ids.slice(0, 6).map((id) => DB.getPhoto(id)))).filter(Boolean).map((blob) => ({ blob }));
 }
 const coverTag = (c, r) => t(c.credit?.symbol ? 'cover_tag_web' : c.ai === 'new' ? 'cover_tag_new' : c.ai ? 'cover_tag_clean' : c.credit || !(AI.youTubeId(r.source?.url) || AI.isTikTokUrl(r.source?.url) || r.source?.kind === 'video') ? 'cover_tag_photo' : 'cover_tag_video');
+// Rezepte, für die gerade Vorschläge entstehen (der Knopf zeigt das auch nach einem Seitenwechsel)
+const coverBusy = new Set();
+const coverButton = (r, style, label) => (coverBusy.has(r.id)
+  ? `<button class="btn ${style} block" type="button" disabled><span class="spinner sm" aria-hidden="true"></span>${esc(t('cover_busy'))}</button>`
+  : `<button class="btn ${style} block" type="button" data-act="other-cover">${icon.sparkle}${esc(t(label))}</button>`);
 // Auswahl: fertige, geprüfte Titelbilder zum Antippen, dazu Screenshot und Video aus der Galerie
 let pickerUrls = [];
 function openCoverPicker(r, covers, { failed = false } = {}) {
@@ -1349,6 +1359,7 @@ function viewRecipe(id) {
   return `
     <div class="hero ${img ? '' : 'no-img'}"${img && r.imageAspect ? ` style="aspect-ratio:${heroAspect(r.imageAspect)}"` : ''}>
       ${img ? `<img src="${esc(img)}" alt="" data-hero-img>` : `<span class="hero-ph">${icon.pot}</span>`}
+      ${img && r.imageAi === 'new' ? `<span class="frame-tag hero-tag">${esc(t('cover_tag_new'))}</span>` : ''}
       <div class="hero-bar"><a class="glass-btn" href="#/" aria-label="${esc(t('book_prev'))}">${icon.back}</a>
         <span class="hero-tools">${img && r.imageId ? `<button class="glass-btn" type="button" data-act="rotate-image" aria-label="${esc(t('btn_rotate'))}" title="${esc(t('btn_rotate'))}">${icon.rotate}</button>` : ''}
         <a class="glass-btn" href="#/bearbeiten/${esc(r.id)}" aria-label="${esc(t('edit_title'))}">${icon.edit}</a></span></div>
@@ -1362,7 +1373,7 @@ function viewRecipe(id) {
       ${translateBanner}
       ${steps.length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
       ${!img && !imagePending.has(r.id) && (['link', 'video'].includes(src.kind) || r.coverTodo) ? `<p class="hint">${icon.image}<span>${esc(t(r.coverTodo ? 'cover_later' : imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
-      <div class="btn-col"><button class="btn confirm block" type="button" data-act="other-cover">${icon.sparkle}${esc(t('btn_make_cover'))}</button></div>` : ''}
+      <div class="btn-col">${coverButton(r, 'confirm', 'btn_make_cover')}</div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
 
@@ -1409,7 +1420,7 @@ function viewRecipe(id) {
 
       <div class="btn-col">
         <button class="btn outline block" type="button" data-act="own-photo">${icon.image}${esc(img ? t('btn_own_photo_replace') : t('btn_own_photo_add'))}</button>
-        <button class="btn outline block" type="button" data-act="other-cover">${icon.sparkle}${esc(t(img ? 'btn_other_cover' : 'btn_make_cover'))}</button>
+        ${coverButton(r, 'outline', img ? 'btn_other_cover' : 'btn_make_cover')}
         ${['link', 'video'].includes(src.kind) ? `<button class="btn outline block" type="button" data-act="shot-image">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>` : ''}
         <button class="btn outline block" type="button" data-act="share-recipe">${icon.share}${esc(t('btn_share_recipe'))}</button>
         <button class="link-btn danger" type="button" data-act="delete">${icon.trash}${esc(t('btn_delete_recipe'))}</button>
@@ -3540,16 +3551,17 @@ document.addEventListener('click', async (e) => {
     }
     case 'shot-image': if (r) { if (!AI.hasKey()) { openKeySheet(); break; } pickScreenshot(r); } break;
     case 'other-cover': {
-      if (!r) break;
+      if (!r || coverBusy.has(r.id)) break;
       if (!AI.hasKey()) { openKeySheet(); break; }
-      el.disabled = true;
-      el.innerHTML = `<span class="spinner sm" aria-hidden="true"></span>${esc(t('cover_busy'))}`;
+      coverBusy.add(r.id);
+      render();
       let covers = [];
       let failed = false;
       try { covers = await Cover.coverChoices(await sourcePhotos(r), r); } catch { failed = true; }
-      el.disabled = false;
-      el.innerHTML = `${icon.sparkle}${esc(t(r.imageId ? 'btn_other_cover' : 'btn_make_cover'))}`;
-      if (route().page === 'r' && route().arg === r.id) openCoverPicker(r, covers, { failed });
+      coverBusy.delete(r.id);
+      if (route().page !== 'r' || route().arg !== r.id) break;
+      render();
+      openCoverPicker(r, covers, { failed });
       break;
     }
     case 'nutr-mode':

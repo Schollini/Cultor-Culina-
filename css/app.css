@@ -275,6 +275,7 @@ h2 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 12px; }
 .sheet .btn:disabled { opacity: .45; }
 .persons { margin: 0 0 10px; }
 .hero-tools { display: flex; gap: 10px; }
+.hero-tag { left: 20px; bottom: 18px; z-index: 2; }
 .pages { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 6px; }
 .pages img { height: 200px; width: auto; border-radius: 12px; box-shadow: var(--shadow); }
 .link-box { display: flex; gap: 8px; align-items: center; padding: 12px 14px; border-radius: 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow-wrap: anywhere; font-size: 14px; }

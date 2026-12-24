@@ -456,9 +456,9 @@ const LOOK = 'Realistic food photography, natural light, sharp focus on the food
 // auf einem Teller · neu: Bild nur nach dem Rezept, wenn es gar keine brauchbare Vorlage gibt
 function paintPrompt(task, dish, extra, second) {
   const view = VIEW[second ? 1 : 0];
-  if (task === 'neu') return `Professional food photo of ${dish}.${extra ? ` Main ingredients: ${extra}.` : ''} The finished dish is served in a simple bowl, plate or baking dish that stands on a wooden table. ${view} ${WHOLE} ${LOOK}`;
+  if (task === 'neu') return `Professional food photo of ${dish}.${extra ? ` Main ingredients: ${extra}.` : ''} The finished dish is served in whatever fits it best, a simple plate, bowl, baking dish or drinking glass, and stands on a wooden table. ${view} ${WHOLE} ${LOOK}`;
   if (task === 'anrichten') return `Professional food photo of ${dish}. Use the food from the reference photo: same ingredients, same colors, same crust and sauce. It is now a full, generous serving on a simple plate or in a bowl that stands on a wooden table; if the reference photo shows only one piece, there are several of them. Nothing is held up and nothing floats. ${view} ${WHOLE} ${LOOK}`;
-  return `Edit this photo into a professional food photo of ${dish}. Remove every person completely: no face, no body, no clothing, no arms, no hands, no fingers. Remove all captions, subtitles, numbers, stickers, logos, icons and app buttons. Keep the food exactly as it is: same dish, same shape, same ingredients, same colors, same plate or pan. Zoom out: the dish takes up only about 60 percent of the picture width. ${view} ${WHOLE} Keep the original table and the original light. ${LOOK}`;
+  return `Edit this photo into a professional food photo of ${dish}. Remove every person completely: no face, no body, no clothing, no arms, no hands, no fingers. Remove all captions, subtitles, numbers, stickers, logos, icons and app buttons. Keep the food exactly as it is: same dish, same shape, same ingredients, same colors, same plate, bowl, pan or glass. Zoom out: the dish takes up only about 60 percent of the picture width. ${view} ${WHOLE} Keep the original table and the original light. ${LOOK}`;
 }
 
 // Tageskontingent aufgebraucht (die App nimmt dann ein anderes Bild)

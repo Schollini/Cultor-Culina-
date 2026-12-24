@@ -1,7 +1,9 @@
 // Titelbild im Browser: vom TikTok-Link bis zum fertigen Bild, Auswahl, Screenshot, KI-Ausfall und Nachholen.
 // Gemini, die Bild-KI und TikTok sind nachgestellt. BILDER=<Ordner> speichert Bildschirmfotos.
+// Ohne Angabe läuft alles; „import“ oder „auswahl“ dahinter prüft nur diesen Teil.
 import { starte } from './browser.mjs';
 
+const teil = process.argv[2] || '';
 const { handy, ok, fehler, ende } = await starte();
 const foto = (p, n) => (process.env.BILDER ? p.screenshot({ path: `${process.env.BILDER}/${n}.png` }) : null);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
@@ -21,7 +23,7 @@ try {
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
   const mitHand = { ...teller, things: [{ label: 'text', box_2d: [500, 200, 560, 800] }, { label: 'face', box_2d: [0, 200, 300, 800] }] };
   const gut = { people: false, writing: false, cut: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
-  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let gemaltes = 'gemalt';
+  let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = false; let gemaltes = 'gemalt';
   let rufe = [];
   const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s) }; };
   const ctx = p.context();
@@ -39,7 +41,7 @@ try {
   });
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
-    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: 502, headers: cors, json: { ok: false, used: false } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
     return route.fulfill({ headers: cors, json: { ok: true, desc: 'Zutaten: 200 g Käse, 4 Tortillas. Zubereitung: Tortillas braten.', videoId: '1', canonicalUrl: 'https://www.tiktok.com/@koch/video/1234567890123456789', frames: [['https://p16.tiktokcdn.com/fehlt.jpg', 'https://p16.tiktokcdn.com/person.jpg'], ['https://p16.tiktokcdn.com/anfang.jpg']] } });
   });
@@ -59,89 +61,110 @@ try {
   const bildDa = () => p.waitForSelector('[data-hero-img]', { timeout: 30000 });
   const farbeMitte = () => p.evaluate(async () => { const im = document.querySelector('[data-hero-img]'); await im.decode(); const c = document.createElement('canvas'); c.width = 1; c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.naturalWidth / 2, im.naturalHeight / 2, 1, 1, 0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); });
 
-  // 1. Gutes Foto: bleibt echt, keine Bild-KI
-  await importiere();
-  ok('Hinweis, solange das Bild entsteht', (await p.textContent('.recipe')).includes('Titelbild entsteht') || await p.locator('[data-hero-img]').count() === 1);
-  await bildDa();
-  let r = await rezept();
-  ok('gutes Foto bleibt das echte Foto', !r.ai && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), rufe.join(','));
-  ok('nur zwei KI-Anfragen für das Bild', rufe.filter((x) => /sehen|prüfen/.test(x)).length === 2, rufe.join(','));
-  ok('Ausschnitt in guter Größe', Math.min(r.w, r.h) >= 640 && r.aspect >= 0.79 && r.aspect <= 1.56, `${r.w}x${r.h}`);
-  ok('keine offene Aufgabe mehr', !r.todo);
+  let r;
+  const auswahlOffen = async () => { await p.waitForFunction(() => document.querySelector('.sheet-title')?.textContent === 'Titelbild wählen', null, { timeout: 60000 }); await p.waitForTimeout(400); return p.textContent('.sheet-sub'); };
+  if (teil !== 'auswahl') {
+    // 1. Gutes Foto: bleibt echt, keine Bild-KI
+    await importiere();
+    ok('Hinweis, solange das Bild entsteht', (await p.textContent('.recipe')).includes('Titelbild entsteht') || await p.locator('[data-hero-img]').count() === 1);
+    await bildDa();
+    r = await rezept();
+    ok('gutes Foto bleibt das echte Foto', !r.ai && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), rufe.join(','));
+    ok('nur zwei KI-Anfragen für das Bild', rufe.filter((x) => /sehen|prüfen/.test(x)).length === 2, rufe.join(','));
+    ok('Ausschnitt in guter Größe', Math.min(r.w, r.h) >= 640 && r.aspect >= 0.79 && r.aspect <= 1.56, `${r.w}x${r.h}`);
+    ok('keine offene Aufgabe mehr', !r.todo);
 
-  // 2. Schrift und Person im Bild: Die Bild-KI bereinigt, das Ergebnis wird geprüft und gekennzeichnet
-  sehen = [mitHand];
-  await importiere(); await bildDa();
-  r = await rezept();
-  ok('Störendes entfernt die Bild-KI', r.ai === 'clean' && rufe.includes('putzen1+Bild'), `${r.ai} ${rufe.join(',')}`);
-  ok('gezeigt wird die bereinigte Fassung', (await farbeMitte())[2] > 150, String(await farbeMitte()));
-  ok('Kennzeichnung bei der Quelle', (await p.textContent('.recipe')).includes('mit KI bereinigt'));
-  await foto(p, 'rezept-bereinigt');
+    // 2. Schrift und Person im Bild: Die Bild-KI bereinigt, das Ergebnis wird geprüft und gekennzeichnet
+    sehen = [mitHand];
+    await importiere(); await bildDa();
+    r = await rezept();
+    ok('Störendes entfernt die Bild-KI', r.ai === 'clean' && rufe.includes('putzen1+Bild'), `${r.ai} ${rufe.join(',')}`);
+    ok('gezeigt wird die bereinigte Fassung', (await farbeMitte())[2] > 150, String(await farbeMitte()));
+    ok('Kennzeichnung bei der Quelle', (await p.textContent('.recipe')).includes('mit KI bereinigt'));
+    await foto(p, 'rezept-bereinigt');
 
-  // 3. Erste Fassung fällt durch: zweiter Versuch, das durchgefallene Bild kommt nie in die App
-  pruefen = (i, n, mal) => (mal === 1 ? { ...gut, people: true } : gut);
-  await importiere(); await bildDa();
-  ok('zweiter Versuch nach strenger Prüfung', rufe.includes('putzen1+Bild') && rufe.includes('putzen2+Bild'), rufe.join(','));
+    // 3. Erste Fassung fällt durch: zweiter Versuch, das durchgefallene Bild kommt nie in die App
+    pruefen = (i, n, mal) => (mal === 1 ? { ...gut, people: true } : gut);
+    await importiere(); await bildDa();
+    ok('zweiter Versuch nach strenger Prüfung', rufe.includes('putzen1+Bild') && rufe.includes('putzen2+Bild'), rufe.join(','));
 
-  // 4. Kein fertiges Gericht im Video: KI-Bild nach dem Rezept
-  pruefen = () => gut; sehen = [{ ...teller, stage: 'raw' }]; gemaltes = 'gemalt2';
-  await importiere(); await bildDa();
-  r = await rezept();
-  ok('KI-Bild nach dem Rezept', r.ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), `${r.ai} ${rufe.join(',')}`);
-  ok('KI-Bild ist gekennzeichnet', (await p.textContent('.recipe')).includes('KI-Bild nach dem Rezept'));
+    // 4. Kein fertiges Gericht im Video: KI-Bild nach dem Rezept
+    pruefen = () => gut; sehen = [{ ...teller, stage: 'raw' }]; gemaltes = 'gemalt2';
+    await importiere(); await bildDa();
+    r = await rezept();
+    ok('KI-Bild nach dem Rezept', r.ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), `${r.ai} ${rufe.join(',')}`);
+    ok('KI-Bild ist gekennzeichnet', (await p.textContent('.hero')).includes('KI-Bild') && (await p.textContent('.recipe')).includes('KI-Bild nach dem Rezept'));
 
-  // 5. KI nicht erreichbar: Hinweis, Aufgabe bleibt gemerkt und wird beim nächsten Öffnen nachgeholt
-  kiAus = true; sehen = [teller];
-  await importiere();
-  await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
-  r = await rezept();
-  ok('ohne KI: ehrlicher Hinweis und gemerkte Aufgabe', !r.imageId && r.todo?.n === 1, JSON.stringify(r));
-  await foto(p, 'rezept-spaeter');
-  kiAus = false;
-  await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.at -= 3600000; await DB.putRecipe(x); }, r.id);
-  await p.reload(); await bildDa();
-  r = await rezept();
-  ok('nach dem Neustart holt Culina das Bild nach', !!r.imageId && !r.todo, JSON.stringify(r));
+    // 5. KI nicht erreichbar: Hinweis, Aufgabe bleibt gemerkt und wird beim nächsten Öffnen nachgeholt
+    kiAus = true; sehen = [teller];
+    await importiere();
+    await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
+    r = await rezept();
+    ok('ohne KI: ehrlicher Hinweis und gemerkte Aufgabe', !r.imageId && r.todo?.n === 1, JSON.stringify(r));
+    await foto(p, 'rezept-spaeter');
+    kiAus = false;
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.at -= 3600000; await DB.putRecipe(x); }, r.id);
+    await p.reload(); await bildDa();
+    r = await rezept();
+    ok('nach dem Neustart holt Culina das Bild nach', !!r.imageId && !r.todo, JSON.stringify(r));
 
-  // 6. Auswahl „Anderes Titelbild“: nur geprüfte Bilder, jedes beschriftet
-  sehen = [teller, mitHand]; gemaltes = 'gemalt'; rufe = [];
-  pruefen = (i) => (i === 1 ? { ...gut, writing: true } : gut);
-  await p.click('[data-act="other-cover"]');
-  await p.waitForSelector('.frame-grid', { timeout: 30000 });
-  await p.waitForTimeout(400);
-  const schilder = await p.locator('.frame-tag').allTextContents();
-  const gemacht = 1 + rufe.filter((x) => /putzen|neu/.test(x)).length;
-  ok('Auswahl zeigt Foto, bereinigte Fassung und KI-Bild', schilder.includes('aus dem Video') && schilder.includes('mit KI bereinigt') && schilder.includes('KI-Bild'), schilder.join(' | '));
-  ok('durchgefallene Bilder fehlen in der Auswahl', schilder.length === gemacht - 1, `${schilder.length} von ${gemacht}`);
-  ok('Auswahl ohne Überbreite', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await foto(p, 'auswahl');
-  await p.locator('.frame-opt', { hasText: 'KI-Bild' }).first().click();
-  await p.waitForTimeout(500);
-  ok('gewähltes Bild ist gespeichert', (await rezept()).ai === 'new');
+    // Bild-KI kurz gestört: nicht zum Internetfoto greifen, sondern später noch einmal
+    sehen = [mitHand]; malenAus = true;
+    await importiere();
+    await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
+    r = await rezept();
+    ok('Bild-KI gestört: Aufgabe bleibt gemerkt', !r.imageId && r.todo?.n === 1, JSON.stringify(r));
+    await p.click('[data-act="other-cover"]');
+    const meldung = await auswahlOffen();
+    ok('Bild-KI gestört: Auswahl sagt es', meldung.includes('nicht erreichbar'), meldung);
+    malenAus = false;
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.at -= 3600000; await DB.putRecipe(x); }, r.id);
+    await p.reload(); await bildDa();
+    ok('danach entsteht das Bild von allein', (await rezept()).ai === 'clean');
+  }
 
-  // 7. Screenshot als Titelbild
-  pruefen = () => gut; sehen = [{ ...mitHand, things: [...mitHand.things, { label: 'app', box_2d: [400, 860, 800, 1000] }] }]; rufe = [];
-  const waehle = async () => { const w = p.waitForEvent('filechooser'); await p.click('[data-act="shot-image"]'); await (await w).setFiles({ name: 's.jpg', mimeType: 'image/jpeg', buffer: bilder.person }); };
-  await waehle();
-  await p.waitForSelector('.shot-preview', { timeout: 30000 });
-  ok('Screenshot wird bereinigt', rufe.includes('putzen1+Bild'), rufe.join(','));
-  await p.waitForTimeout(400); await foto(p, 'screenshot-vorschau');
-  await p.click('[data-shot="again"]');
-  for (let n = 0; n < 100 && !rufe.includes('putzen3+Bild'); n += 1) await p.waitForTimeout(100);
-  await p.waitForSelector('.shot-preview', { timeout: 30000 });
-  ok('andere Fassung auf Wunsch', rufe.includes('putzen3+Bild'), rufe.join(','));
-  await p.click('[data-shot="use"]'); await p.waitForTimeout(600);
-  ok('als Titelbild gespeichert', (await rezept()).ai === 'clean');
-  sehen = [{ stage: 'none' }];
-  await waehle();
-  await p.waitForFunction(() => document.querySelector('.toast')?.textContent.includes('kein Gericht'), null, { timeout: 30000 });
-  ok('Screenshot ohne Gericht: klare Meldung', true);
+  if (teil !== 'import') {
+    if (teil) { await importiere(); await bildDa(); }
+    // 6. Auswahl „Anderes Titelbild“: nur geprüfte Bilder, jedes beschriftet
+    sehen = [teller, mitHand]; gemaltes = 'gemalt'; rufe = [];
+    pruefen = (i) => (i === 1 ? { ...gut, writing: true } : gut);
+    await p.click('[data-act="other-cover"]');
+    ok('Knopf zeigt, dass Vorschläge entstehen', await p.locator('.recipe button[disabled] .spinner').count() > 0);
+    await auswahlOffen();
+    const schilder = await p.locator('.frame-tag').allTextContents();
+    const gemacht = 1 + rufe.filter((x) => /putzen|neu/.test(x)).length;
+    ok('Auswahl zeigt Foto, bereinigte Fassung und KI-Bild', schilder.includes('aus dem Video') && schilder.includes('mit KI bereinigt') && schilder.includes('KI-Bild'), schilder.join(' | '));
+    ok('durchgefallene Bilder fehlen in der Auswahl', schilder.length === gemacht - 1, `${schilder.length} von ${gemacht}`);
+    ok('Auswahl ohne Überbreite', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await foto(p, 'auswahl');
+    await p.locator('.frame-opt', { hasText: 'KI-Bild' }).first().click();
+    await p.waitForTimeout(500);
+    ok('gewähltes Bild ist gespeichert', (await rezept()).ai === 'new');
 
-  // 8. Auswahl bei KI-Ausfall
-  kiAus = true;
-  await p.click('[data-act="other-cover"]');
-  await p.waitForSelector('.sheet-sub', { timeout: 60000 });
-  ok('Meldung bei KI-Ausfall', (await p.textContent('.sheet-sub')).includes('nicht erreichbar'), await p.textContent('.sheet-sub'));
+    // 7. Screenshot als Titelbild
+    pruefen = () => gut; sehen = [{ ...mitHand, things: [...mitHand.things, { label: 'app', box_2d: [400, 860, 800, 1000] }] }]; rufe = [];
+    const waehle = async () => { const w = p.waitForEvent('filechooser'); await p.click('[data-act="shot-image"]'); await (await w).setFiles({ name: 's.jpg', mimeType: 'image/jpeg', buffer: bilder.person }); };
+    await waehle();
+    await p.waitForSelector('.shot-preview', { timeout: 30000 });
+    ok('Screenshot wird bereinigt', rufe.includes('putzen1+Bild'), rufe.join(','));
+    await p.waitForTimeout(400); await foto(p, 'screenshot-vorschau');
+    await p.click('[data-shot="again"]');
+    for (let n = 0; n < 100 && !rufe.includes('putzen3+Bild'); n += 1) await p.waitForTimeout(100);
+    await p.waitForSelector('.shot-preview', { timeout: 30000 });
+    ok('andere Fassung auf Wunsch', rufe.includes('putzen3+Bild'), rufe.join(','));
+    await p.click('[data-shot="use"]'); await p.waitForTimeout(600);
+    ok('als Titelbild gespeichert', (await rezept()).ai === 'clean');
+    sehen = [{ stage: 'none' }];
+    await waehle();
+    await p.waitForFunction(() => document.querySelector('.toast')?.textContent.includes('kein Gericht'), null, { timeout: 30000 });
+    ok('Screenshot ohne Gericht: klare Meldung', true);
+
+    // 8. Auswahl bei KI-Ausfall
+    kiAus = true;
+    await p.click('[data-act="other-cover"]');
+    const ausfall = await auswahlOffen();
+    ok('Meldung bei KI-Ausfall', ausfall.includes('nicht erreichbar'), ausfall);
+  }
   ok('keine Fehler in der App', !fehler.length, fehler.join(' | '));
 } catch (ex) { ok('Ablauf', false, ex.stack); }
 await ende();
