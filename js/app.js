@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.23.0';
+export const APP_VERSION = '0.23.1';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -937,6 +937,7 @@ async function runImportPackage(token, pkg) {
 const MAX_SLIDES = 8;
 async function runJob(token) {
   const j = jobs.get(token);
+  setTimeout(AI.warmUp, 0); // während der Link abgerufen wird
   try {
     let res;
     let pages = [];
@@ -2970,6 +2971,7 @@ function openLinkSheet(prefill = '') {
     <p class="sheet-sub">${esc(t('link_privacy'))}</p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
     if (typeof prefill === 'string' && prefill) f.u.value = prefill;
+    setTimeout(AI.warmUp, 400); // während der Link eingefügt wird, erst nach dem Aufklappen
     // Kein automatisches Lesen der Zwischenablage: Das Fenster soll sofort ohne "Einsetzen"-Blase aufgehen.
     f.querySelector('[data-link-paste]').addEventListener('click', async () => {
       try {

@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -954,4 +954,9 @@ test('Zutaten mit eigener Anweisung, Pfeffer aus der Mühle und Leerzeilen zwisc
   assert.deepEqual([zeige(suppe).length, zeige(suppe)[3]], [6, 'Pfeffer']);
   const gans = ohneKi('Zutaten für die Gans:\n1 Gans küchenfertig\n5 bis 5,5 Kilo mit Innereien\n100 ml Malzbier\n\nfür die Sauce\n1 Bund Suppengemüse\n\nFlügelspitzen von der Gans\n2 mittelgroße Zwiebeln\n\nfür die Klösse:\n4 kleinere Kartoffeln\n1 Brötchen vom Vortag\n\n1 EL Butter');
   assert.deepEqual([[...new Set(gans.ingredients.map((i) => i.group))], gans.ingredients[0].note], [['Für die Gans', 'Für die Sauce', 'Für die Klösse'], '5 bis 5,5 Kilo mit Innereien']);
+});
+
+test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {
+  assert.equal(warmUp(), warmUp());
+  assert.equal(await warmUp(), true);
 });
