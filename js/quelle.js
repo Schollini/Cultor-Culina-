@@ -1134,8 +1134,8 @@ function withoutApp(text) {
 }
 // Fettschrift, Überschriften und Kästchen aus Chats, Notizen und Antworten einer KI: „*Zutaten:*“, „**Penne**“, „### Teig“, „- [x] Eier“
 // Notizen aus Obsidian oder Notion: „tags: …“ über dem Text, „[[Quark|Magerquark]]“, „==160 °C==“, „> [!tip] Tipp“
-const NOTE_TOP = /^\s*---[ \t]*\n(?:[^\n]*\n){0,25}?---[ \t]*\n/;
-const copied = (text) => tables(withoutApp(chat(text.replace(/\r\n?/g, '\n').replace(NOTE_TOP, '')).replace(CHAT_HEAD, ''))
+const NOTE_TOP = /^\s*---[ \t]*\n(?=[\w-]+:)((?:(?:[\w-]+:|[ \t]+|-[ \t])[^\n]*\n){1,25}?)---[ \t]*\n/;
+const copied = (text) => tables(withoutApp(chat(text.replace(/\r\n?/g, '\n').replace(NOTE_TOP, (all, top) => (measuresIn(top).length || HEADING_RE.some(([, re]) => top.split('\n').some((x) => re.test(x))) ? all : ''))).replace(CHAT_HEAD, ''))
   .replace(/!?\[\[(?:[^\]|\n]*\|)?([^\]\n]+)\]\]/g, '$1').replace(/==(\S(?:[^=\n]*\S)?)==/g, '$1').replace(/^([ \t]*>[ \t]*)\[!\w+\][+-]?[ \t]*(\S[^\n]*)?$/gm, (_, a, b) => (b ? `${a}${b.replace(/:$/, '')}:` : ''))
   .replace(/\*\*(\S(?:[^*\n]*[^\s*])?)\*\*|__(\S(?:[^_\n]*[^\s_])?)__/g, (_, a, b) => a ?? b)
   .replace(/(^|[\s(„"«])([*_])(\S(?:[^*_\n]*[^\s*_])?)\2(?=$|[\s.,;:!?)“"»])/gm, '$1$3')
