@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -300,8 +300,10 @@ test('Name des Gerichts ohne KI: der Name, kein halber Satz', () => {
   assert.equal(name('Gesund zu backen ist kompliziert?\nDann teste diesen Raw Cake, denn dafür brauchst du nur einen Mixer.'), 'Raw Cake');
   // Steht der Name nur in den Hashtags, kommt er von dort
   assert.equal(name('Eins meiner Favoriten 🤤', '#nudelauflauf #einfacherezepte #foodtok'), 'Nudelauflauf');
-  // Kein Name zu finden: der Anfang des Satzes, aber nie mitten im Wort abgeschnitten
-  assert.match(name('Was sind eure Lieblingsgerichte aus der Kindheit, die heute wirklich viel zu wenig Aufmerksamkeit bekommen?'), /^Was sind eure Lieblingsgerichte aus der Kindheit, .*\p{L}…$/u);
+  // Kein Name zu finden: nichts statt eines halben Satzes, dann nennt die App die wichtigsten Zutaten
+  assert.equal(name('Was sind eure Lieblingsgerichte aus der Kindheit, die heute wirklich viel zu wenig Aufmerksamkeit bekommen?'), '');
+  // Lange Namen werden nie mitten im Wort abgeschnitten
+  assert.match(name('Kartoffelauflauf mit Hackfleisch Brokkoli Möhren Paprika Zucchini Mais Erbsen und ganz viel geschmolzenem Käse'), /^Kartoffelauflauf mit Hackfleisch .* \p{L}{4,}…$/u);
   // Titel von Videos und Rezeptseiten ohne Beiwerk
   const titel = (title) => titleIn({ lines: readSource(liste).lines, facts: { title } });
   assert.equal(titel('Rezept für Rinderrouladen wie bei Oma – so gelingen sie garantiert'), 'Rinderrouladen wie bei Oma');
@@ -817,4 +819,101 @@ test('Umlaute aus zwei Zeichen, „Zubereitung“ mit dem Namen dahinter und Sch
   const r = recipeFromSource(src, 'de');
   assert.deepEqual([titleIn(src), servingsIn(src), r.ingredients.map((i) => i.name)], ['Pfeffi-Kuchen', [10], ['Eier', 'Zucker', 'Milch']]);
   assert.deepEqual(saetze(r), ['Eier mit Zucker dickcremig schlagen. Auf einem Blech backen.', 'Aus Milch einen Pudding kochen.', 'Backzeit: 10 - 15 Minuten bei 180 °C']);
+});
+
+test('Das Fleisch steht nur in der Überschrift, darüber oder in einem Satz: Es fehlt trotzdem nicht', () => {
+  const zeilen = (text) => zeige(ohneKi(text));
+  assert.deepEqual(zeilen('Hähnchenaufschnitt\nZutaten für 1 kg Hähnchenbrust📝\n👉2 TL Salz\n👉3 EL Sojasoße\nZubereitung\n1. Hähnchenbrust in einen Beutel legen.\n2. Bei 160°C 40 Minuten garen.'), ['1 kg Hähnchenbrust', '2 TL Salz', '3 EL Sojasoße']);
+  assert.deepEqual(zeilen('Zutaten für 1 kg Hähnchenbrust\n1 kg Hähnchenbrust\n2 TL Salz\n3 EL Sojasoße'), ['1 kg Hähnchenbrust', '2 TL Salz', '3 EL Sojasoße']); // steht schon in der Liste
+  assert.deepEqual(zeilen('Zutaten für 1 kg Brot\n700 g Mehl\n400 ml Wasser\n10 g Salz'), ['700 g Mehl', '400 ml Wasser', '10 g Salz']); // so viel wird es
+  const huhn = ohneKi('Ganzes Huhn aus dem Airfryer.\n\n1,5 kg Huhn\n\nZutaten für die Marinade:\n5 EL Olivenöl\n2 TL Paprikapulver\n\n1. Mische die Marinade und bestreiche das Huhn.\n2. Bei 160 Grad 55 Minuten garen.');
+  assert.deepEqual(huhn.ingredients.map((i) => [i.group, i.amount, i.name]), [['', 1.5, 'Huhn'], ['Für die Marinade', 5, 'Olivenöl'], ['Für die Marinade', 2, 'Paprikapulver']]);
+  const gyros = ohneKi('Hähnchen Gyros Rezept‼️\nSooo, ihr braucht ca 800g entbeinte Hähnchenkeulen. Olivenöl, Salz, Pfeffer und Knoblauch für die Marinade. Das Hähnchen marinieren und aufspießen. Bei 180° 15 Minuten garen.');
+  assert.deepEqual(gyros.ingredients.map((i) => [i.amount, i.name, i.note]), [[800, 'Entbeinte Hähnchenkeulen', ''], ...['Olivenöl', 'Salz', 'Pfeffer', 'Knoblauch'].map((x) => [0, x, 'für die Marinade'])]);
+  assert.equal(ohneKi('Ihr braucht nur 4 Zutaten und 10 Minuten. Mehr gibt es im Video!'), null);
+});
+
+test('Kurze Schreibweisen in TikTok-Texten: „od.“, „n.B.“, Salz /Pfeffer, Klammern, Schmuckschrift', () => {
+  const r = ohneKi('Rocher-Torte\nZutaten:\n500gr Mascarpone\n6 TL Sanapart od. 3 Sahnesteif\nn.B. Süße\n3 Sprühstöße Öl\n* (100 g Erdbeeren 🍓)\nSalz /Pfeffer (sonstige Gewürze deiner Wahl)\n1 Hähnchen ca 2,8kg\nZubereitung: Alles verrühren und 2 Stunden kühlen.');
+  assert.deepEqual(r.ingredients.map((i) => [i.amount, i.unit, i.name, i.note]), [[500, 'g', 'Mascarpone', ''], [6, 'TL', 'Sanapart', 'oder 3 Sahnesteif'], [0, '', 'Süße', 'nach Belieben'], [3, 'Sprühstöße', 'Öl', ''], [100, 'g', 'Erdbeeren', ''], [0, '', 'Salz', ''], [0, '', 'Pfeffer', 'sonstige Gewürze deiner Wahl'], [1, '', 'Hähnchen', 'ca 2,8kg']]);
+  const src = readSource('ᕼIGᕼ ᑭᖇOTᗴIᑎ Kᖇᗩ̈ᑌTᗴᖇQᑌᗩᖇK\n…mit nur 95 kcal pro Portion!\nᴢᴜᴛᴀᴛᴇɴ (für 6 Portionen):\n500 g Magerquark\nSaft einer Limette\nSalz, Pfeffer, Chili\nDie Zubereitung seht ihr im Video 📹\nNach der Zubereitung eine Stunde im Kühlschrank ziehen lassen.');
+  assert.deepEqual([titleIn(src), servingsIn(src), zeige(recipeFromSource(src, 'de'))], ['High Protein Kräuterquark', [6], ['500 g Magerquark', '1 Limette', 'Salz', 'Pfeffer', 'Chili']]);
+  assert.deepEqual(zeige(recipeFromSource(readSource('Суп\n✔️ вода - 3 л\n✔️ картопля - 500 гр\n✔️ морква - 2 шт\n✔️ сіль/перець'), 'ru')), ['3 л Вода', '500 г Картопля', '2 шт. Морква', 'Сіль', 'Перець']);
+  assert.deepEqual(recipeFromSource(readSource('Dinner\n1-2 tbs Mexican seasoning - I used fajita\n3tsp garlic purée - or 3 cloves\n300g pasta'), 'en').ingredients.map((i) => [i.name, i.note]), [['Mexican seasoning', 'I used fajita'], ['Garlic purée', 'or 3 cloves'], ['Pasta', '']]);
+});
+
+test('Überschriften ohne Doppelpunkt mitten in der Liste, Geräte mit ihrer Größe, kleine Anweisungen', () => {
+  const huhn = recipeFromSource(readSource('Chicken Oreganata\n6 boneless skinless chicken thighs, cut up\nmarinade\nOlive oil\nOregano\nSalt and pepper\nJuice of 1 lemon\n\nTopping\nOregano\nGrated cheese\n1/2 stick melted butter\nRoast at 400 degrees for 45 minutes.'), 'en');
+  assert.deepEqual([...new Set(huhn.ingredients.map((i) => i.group))], ['', 'Marinade', 'Topping']);
+  const keks = ohneKi('Frankfurter Kranz Plätzchen\nZutaten:\nFür das Backblech:\nBackpapier\nAusstecher mit welligem Rand (4-5 cm)\nMürbeteig\n250 g Weizenmehl\n75 g Puderzucker\n1 Ei (Größe M)');
+  assert.deepEqual(keks.ingredients.map((i) => [i.group, i.amount, i.name, i.note]), [['Für das Backblech', 0, 'Ausstecher mit welligem Rand', '4-5 cm'], ['Mürbeteig', 250, 'Weizenmehl', ''], ['Mürbeteig', 75, 'Puderzucker', ''], ['Mürbeteig', 1, 'Ei', 'Größe M']]);
+  assert.deepEqual(zeige(ohneKi('Zutaten:\nBlätterteig\n200 g Käse\n2 Eier\n100 g Schinken')), ['Blätterteig', '200 g Käse', '2 Eier', '100 g Schinken']); // den gibt es fertig
+  const reis = ohneKi('Hähnchen mit Reis\nZutaten\n300g Hähnchenbrust\nLängs und quer einschlitzen\nSauce:\n150g Joghurt\n5g Honig\n1/3 von der Sauce als Marinade verwenden.\nReis:\n70g Reis\n1 Zwiebel\nzwiebel anbraten und 20 Minuten kochen');
+  assert.deepEqual(saetze(reis), ['Längs und quer einschlitzen', '1/3 von der Sauce als Marinade verwenden.', 'Zwiebel anbraten und 20 Minuten kochen']);
+  const brei = ohneKi('Grießbrei (für 3 Portionen)\n750ml Milch\n120g Grieß\n500g Quark\nMilch aufkochen und den Grieß einrühren.\nMit Quark vermengen und servieren.\nWer nur eine Portion machen will, teilt die Zutaten einfach durch 3.');
+  assert.deepEqual([brei.steps.length, brei.tips], [2, ['Wer nur eine Portion machen will, teilt die Zutaten einfach durch 3.']]);
+});
+
+test('Name des Gerichts: „Tag 3: …“, „Um … zu machen“, „208g Eiweiß“ und „Zum Rezept“ sind nicht der Name', () => {
+  const name = (text) => titleIn(readSource(text));
+  assert.equal(name('⬇️ zum Rezept ⬇️\nCheeseburger Woche 🍔 Tag 3: Cheeseburger Nudelauflauf\n\nZutaten (2 Portionen):\n150 g Nudeln\n250 g Rinderhack'), 'Cheeseburger Nudelauflauf');
+  assert.equal(name('208g Eiweiß - OFENREIS ONEPOT 🍚🔥\nNährwerte (1 Portion): 560 kcal\nZutaten (4 Portionen):\n300g Reis\n600g Hühnchen'), 'Ofenreis Onepot');
+  assert.deepEqual(servingsIn(readSource('OFENREIS\nNährwerte (1 Portion): 560 kcal\nZutaten (4 Portionen):\n300g Reis\n600g Hühnchen')), [4]);
+  assert.equal(name('Чтобы приготовить фрикадельки в супе, вам понадобятся следующие ингредиенты:\n- Мясо - 300 г\n- Лук - 1 шт.'), 'Фрикадельки в супе');
+  assert.equal(name('В этом видео мы будем готовить мясной пирог\n500 г муки\n300 г мяса'), 'Мясной пирог');
+  assert.equal(name('ZUM REZEPT ⬇️\nWenn euch meine Rezepte gefallen und ihr mich unterstützen wollt, dann benutzt den Code\n- 100g Mehl\n- 4 Eier'), '');
+});
+
+test('Verlorene Zeilenumbrüche: „Milch200 ml Wasser“, „ZwiebelFrische Petersilie“ und unsichtbare Zeilentrenner', () => {
+  const teig = ohneKi('Ich liebe saç Börek, das kennt jeder in der Türkei.Zutaten für den Teig:100 ml Milch200 ml Wasser 50 ml Öl 1 Würfel frische Hefe1 EL Zucker 1 TL SalzZutaten für die Füllung:400 g Hackfleisch1 ZwiebelFrische Petersilie Salz, Pfeffer #Essen #hausgemacht');
+  assert.deepEqual(mitGruppe(teig), [...['100 ml Milch', '200 ml Wasser', '50 ml Öl', '1 Würfel Frische Hefe', '1 EL Zucker', '1 TL Salz'].map((x) => `Für den Teig: ${x}`), ...['400 g Hackfleisch', '1 Zwiebel', 'Frische Petersilie', 'Salz', 'Pfeffer'].map((x) => `Für die Füllung: ${x}`)]);
+  assert.equal(titleIn(readSource('Ich liebe saç Börek, das kennt jeder in der Türkei.\nZutaten:\n100 ml Milch\n300 g Mehl')), 'Saç Börek');
+  assert.deepEqual(zeige(ohneKi('Brot\nZutaten:\n500 g Mehl Type405\n300 ml Wasser\n10 g Salz')), ['500 g Mehl Type405', '300 ml Wasser', '10 g Salz']); // nichts zu trennen
+  const mix = ohneKi('Schnelle Marmelade\nDas brauchst du:\u2028\u2028150 g Erdbeeren (geputzt)\u20281 Vanilleschote\u2028185 g Diamant Gelierzucker ohne Kochen\u2028\u20281. Erdbeeren waschen und putzen.\u20282. Insgesamt 250 g Früchte mit Gelierzucker mixen.');
+  assert.deepEqual([zeige(mix), mix.steps.length], [['150 g Erdbeeren', '1 Vanilleschote', '185 g Diamant Gelierzucker ohne Kochen'], 2]);
+});
+
+test('Umbrochene Zeilen in einer Aufzählung gehören zusammen', () => {
+  const r = recipeFromSource(readSource('Курица по-французски\nРецепт:\n• картофель 5 шт.\n• куриное филе 2-3 шт.(можно любое\nдругое мясо,но время\nвыпекания может меняться)\n• майонез 7 ст.л.\n• небольшой кусочек сливочного\nмасла\n• сыр'), 'ru');
+  assert.deepEqual([zeige(r), r.steps.length], [['5 шт. Картофель', '2–3 шт. Куриное филе', '7 ст. л. Майонез', 'Небольшой кусочек сливочного масла', 'Сыр'], 0]);
+  const oats = ohneKi('Overnight Joghurt\n• 400g Skyr\n• Chunky Flavor nach Wahl @shopname.de\nz. B. Vanille (oder Honig zum Süßen)\n• 30g Haferflocken\n• 1 EL Mandelmus @shop_name\n\nAlles vermengen und über Nacht kalt stellen.');
+  assert.deepEqual(zeige(oats), ['400 g Skyr', 'Chunky Flavor nach Wahl z. B. Vanille', '30 g Haferflocken', '1 EL Mandelmus']);
+});
+
+test('Gruppen und Angaben am Rand: „Pro Portion:“, „1 von 4 Portionen“, „Toppings“, „For Toppings:“ unter den Schritten', () => {
+  const salat = ohneKi('Pro Portion:\n• 1/4 kleiner Rotkohl\n• 1 Gurke\n• 2 Lauchzwiebeln\n• 3 EL Granatapfelkerne\n\nDressing:\n• 3 EL Olivenöl\n• 1 TL Honig\n\nZubereitung\n• Rotkohl und Gurke klein würfeln.\n• Das Dressing darüber gießen.');
+  assert.deepEqual(mitGruppe(salat), ['0.25 Kleiner Rotkohl', '1 Gurke', '2 Lauchzwiebeln', '3 EL Granatapfelkerne', 'Dressing: 3 EL Olivenöl', 'Dressing: 1 TL Honig']);
+  assert.deepEqual(mainFood(salat.ingredients), ['Rotkohl', 'Gurke', 'Lauchzwiebeln']); // im Text steht kein Name
+  assert.deepEqual(mainFood([{ name: 'Rote Linsen', unit: 'g' }, { name: 'Salz', unit: '' }, { name: 'Weizenmehl', unit: 'g' }, { name: 'Tomatenmark', unit: 'EL' }]), ['Linsen']);
+  const curry = readSource('Kichererbsen Curry\n178 kcal 18 Kohlenhydrate | 16 Protein | 3 Fett\n1 von 4 Portionen\n\n👩‍🍳 1 Dose Kichererbsen\n👩‍🍳 500ml passierte Tomaten\nKnoblauch, Gemüsebrühe, Curry, Kreuzkümmel, Prise Zucker(Ersatz)\n\nKnoblauch rösten. Kichererbsen dazugeben und 5 Min. kochen.');
+  assert.equal(servingsIn(curry)[0], 4);
+  assert.deepEqual(mitGruppe(recipeFromSource(curry, 'de')), ['1 Dose Kichererbsen', '500 ml Passierte Tomaten', 'Knoblauch', 'Gemüsebrühe', 'Curry', 'Kreuzkümmel', '1 Prise Zucker (Ersatz)']);
+  const oats = ohneKi('Overnight Oats\nDu brauchst: ( pro Glas)\n6 EL zarte Haferflocken\n2TL Chia Samen\n150ml Milch\n\nToppings\nZ.B. Blaubeeren, Kokosflocken, Granola\n\nAlle Zutaten vermischen und über Nacht kalt stellen.');
+  assert.deepEqual(oats.ingredients.map((i) => i.group), ['', '', '', 'Toppings']);
+  const chia = recipeFromSource(readSource('Overnight chia oats\nIngredients:\n1/3 cup oats\n1 tbsp chia seeds\n1/4 cup milk\nmix well.\ncover\nkeep in fridge 4 hours or overnight.\n\nFor Toppings:\nany fruit jam\ngranola\nblueberry\n\n#chia'), 'en');
+  assert.deepEqual([chia.ingredients.slice(3).map((i) => `${i.group}: ${i.name}`), chia.steps.length], [['For Toppings: Any fruit jam', 'For Toppings: Granola', 'For Toppings: Blueberry'], 3]);
+});
+
+test('Zusätze an der Zutat und Sätze in der Liste: Pfeile, Klammern, „vorgekocht, in Würfel geschnitten“, 💡', () => {
+  const braten = ohneKi('Omas Sauerbraten\n700ml trockener Rotwein\n(kann aber auch weggelassen werden. Dann mehr Essig verwenden)\n100 ml Rotweinessig\n1 1/2 Kg Rinderschulter -->5 Tage marinieren\n2 EL Öl\nAlles 2-3 Stunden köcheln lassen.');
+  assert.deepEqual([zeige(braten), braten.ingredients[2].note, braten.steps.length], [['700 ml Trockener Rotwein', '100 ml Rotweinessig', '1.5 kg Rinderschulter', '2 EL Öl'], '5 Tage marinieren', 1]);
+  const bete = ohneKi('Couscous-Salat\n🛒 Du brauchst: 👉 100 g Couscous, 150 g Rote Bete, vorgekocht, in Würfel geschnitten, 2 EL Zitronensaft, 100 g Feta, in Stücke gebrochen, Petersilie, nach Geschmack, grob gehackt');
+  assert.deepEqual(mitGruppe(bete), ['100 g Couscous', '150 g Rote Bete (vorgekocht, in Würfel geschnitten)', '2 EL Zitronensaft', '100 g Feta (in Stücke gebrochen)', 'Petersilie (nach Geschmack, grob gehackt)']);
+  const boerek = ohneKi('Balkan Börek\nZutaten für den Teig: 600gr Mehl, 300ml Wasser und 1EL Öl.\nZutaten für die Füllung: 400gr Rindfleisch, 2x Zwiebel, Salz, Pfeffer.\nZusätzlich hab Ich noch 50gr Butter zergehen lassen und mit Öl gemischt, ihr braucht aber um die 150gr insgesamt, also gibt da ruhig 100ml Öl zur 50gr zerlassenen Butter hinzu.\nBei 200 Grad 40 Minuten backen.');
+  assert.deepEqual([boerek.ingredients.length, boerek.steps.length], [7, 2]);
+  const oel = ohneKi('Kürbissuppe\nZutaten, die du brauchst:\n1 Hokkaido Kürbis\n300 g Möhren\nÖl zum Braten und Marinieren\n1 Zwiebel');
+  assert.deepEqual([mitGruppe(oel)[2], oel.steps.length], ['Öl (zum Braten und Marinieren)', 0]);
+  const tipp = ohneKi('Marmelade\n300 g Möhren\n333 g Gelierzucker\n\nAlles 5 Minuten sprudelnd kochen.\n\n💡 Ihr könnt auch eine ganze Packung nehmen. Dann müsst ihr die Zutaten anpassen.');
+  assert.deepEqual([tipp.steps.length, tipp.tips.join(' ')], [1, 'Ihr könnt auch eine ganze Packung nehmen. Dann müsst ihr die Zutaten anpassen.']);
+  assert.deepEqual(recipeFromSource(readSource('Ужин\nИнгредиенты:\nКартофель - 1 кг\nСыр - 200 гр. у меня сулугуни, он хорошо плавится\nСметана 100 г'), 'ru').ingredients.map((i) => [i.amount, i.name, i.note])[1], [200, 'Сыр', 'у меня сулугуни, он хорошо плавится']);
+});
+
+test('Name des Gerichts: zusammengesetzte Namen, das Gericht mitten im Satz, kein halber Satz als Name', () => {
+  const name = (text) => titleIn(readSource(text));
+  const list = '\nZutaten:\n600 g Aprikosen\n175 g Gelierzucker';
+  assert.equal(name(`Aprikosen - Holunderblüten - Marmelade (Konfitüre)${list}`), 'Aprikosen-Holunderblüten-Marmelade (Konfitüre)');
+  assert.equal(name(`Lara (3) zeigt wie man ganz einfach und schnell ein leckeres Tiramisu Dessert selber machen kann, ganz ohne Ei${list}`), 'Tiramisu');
+  assert.equal(name('Друзья, знаю, многие из вас просили меня приготовить суп из лукового сырка.\nЛук 3 шт\nСыр 200 г'), 'Суп из лукового сырка');
+  for (const x of ['45 Sekunden? 👀 Ja 45 Sekunden!', 'Dann ist das, was du dafür brauchst:', 'Буду рада вашим комментариям', 'Как вам такая идея на ужин?']) assert.equal(name(`${x}\n150 g Erdbeeren\n185 g Gelierzucker`), '', x);
+  assert.equal(name('Die Beste Kürbis Suppe mit knusprigen Kichererbsen 🧡\nZutaten:\n1 Hokkaido Kürbis\n265 g Kichererbsen\nDas ganze Rezept findest du auf meinem Blog unter „Kürbis Curry“'), 'Kürbis Suppe mit knusprigen Kichererbsen');
 });
