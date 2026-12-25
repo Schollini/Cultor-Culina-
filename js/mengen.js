@@ -90,9 +90,9 @@ const UNITS = [
   ['kg', 'kg|kilo|kilogramm|kilograms?', 'kg'], ['kg', 'кг|килограмм(?:а|ов)?', 'кг'], ['mg', 'mg', 'mg'],
   ['ml', 'ml|milliliter|millilit(?:er|re)s?', 'ml'], ['ml', 'мл|м[иі]лл?[иі]л[иі]тр(?:а|и|ов|ів)?', 'мл'], ['cl', 'cl', 'cl'], ['dl', 'dl', 'dl'],
   ['l', 'l|liter|lit(?:er|re)s?|litri|litros?|lt|ltr', 'l'], ['l', 'л|л[иі]тр(?:а|и|ов|ів)?', 'л'],
-  ['tbsp', 'el|e[sß]{1,2}l(?:öffel)?', 'EL'], ['tbsp', 'tbsps?|tbl?s?|tablespoo?ns?', 'tbsp'], ['tbsp', 'с(?:т(?:ол(?:ов\\p{L}*)?)?)?[./\\\\-]? ?(?:лож\\p{L}*|л)', 'ст. л.'],
+  ['tbsp', 'el|e[sß]{1,2}l(?:öffel)?', 'EL'], ['tbsp', 'tbsps?|tbsns?|tblsps?|tbl?s?|tablespoo?ns?', 'tbsp'], ['tbsp', 'с(?:т(?:ол(?:ов\\p{L}*)?)?)?[./\\\\-]? ?(?:лож\\p{L}*|л)', 'ст. л.'],
   ['tbsp', 'yemek kaşığı|kaşık|yk|cucchiai(?:o)?|cuill[eè]res? à soupe|c\\. ?à ?s|c ?à ?s|càs|cucharadas?|łyż(?:ka|ki|ek)|msk|spsk', 'EL'],
-  ['tsp', 'tl|teel|teelöffel|kaffeelöffel', 'TL'], ['tsp', 'tsps?|teaspoo?ns?', 'tsp'], ['tsp', 'ч(?:айн\\p{L}*)?[./\\\\-]? ?(?:лож\\p{L}*|л)', 'ч. л.'],
+  ['tsp', 'tl|teel|teelöffel|kaffeelöffel', 'TL'], ['tsp', 'tsps?|tspns?|teaspoo?ns?', 'tsp'], ['tsp', 'ч(?:айн\\p{L}*)?[./\\\\-]? ?(?:лож\\p{L}*|л)', 'ч. л.'],
   ['tsp', 'çay kaşığı|tatlı kaşığı|cucchiain[oi]|cuill[eè]res? à café|c\\. ?à ?c|c ?à ?c|càc|cucharaditas?|łyżecz(?:ka|ki|ek)|tsk', 'TL'],
   ['cup', 'cups?'], ['cup', 'große tassen?|kleine tassen?|tassen?|tas'], ['cup', 'стакан(?:а|ов|чик\\p{L}*)?|склянк\\p{L}+|стак|ст'], ['cup', 'su bardağı|çay bardağı|bardak|bicchier[ei]|tazas?|szklan(?:ka|ki|ek)'],
   ['pint', 'pints?|pt'], ['quart', 'quarts?|qts?'], ['gallon', 'gallons?|gal'],
@@ -100,7 +100,7 @@ const UNITS = [
   ['pinch', 'prisen?|pinch(?:es)?|щепот\\p{L}*|щеп|щіпк\\p{L}*|дрібк\\p{L}*|tutam|pizzic[oh]i?|pincées?|pizcas?|szczypt[ay]'],
   ['piece', 'nos', 'pcs'], ['piece', 'stücke?|stc?k|st|pcs?|pieces?|шт|штук[аи]?|кус(?:ок|к[аиу]|ков|оч\\p{L}+)|adet|sztuk[ai]?'],
   ['clove', 'zehen?|cloves?|зуб[чц]\\p{L}*|зубк\\p{L}+|зуб|diş|spicch(?:io|i)|gousses?|dientes?|ząb(?:ek|ki|ków)'],
-  ['tip', 'msp|messerspitzen?'], ['bunch', 'bd', 'Bund'], ['bunch', 'bunde?|haufen|sträuße|strauß|bunch(?:es)?|bushels?|пуч\\p{L}*|demet|mazzett[oi]|bouquets?|manojos?|pęcz\\p{L}+'],
+  ['tip', 'msp|messerspitzen?'], ['bunch', 'bdt?', 'Bund'], ['bunch', 'bunde?|haufen|sträuße|strauß|bunch(?:es)?|bushels?|пуч\\p{L}*|demet|mazzett[oi]|bouquets?|manojos?|pęcz\\p{L}+'],
   ['handful', 'handvoll|hand voll|hände voll|hv|handfuls?|горст\\p{L}+|avuç|manciat[ae]|poignées?|puñados?|garść'],
   ['dash', 'schuss|spritzer|kleckse?|hauch|stich|dash(?:es)?|splash(?:es)?|drizzles?|squeezes?'], ['drop', 'tropfen|drops?|капл\\p{L}+'],
   ['can', 'dosen?|döschen|cans?|tins?|банк\\p{L}*|баноч\\p{L}+|банок|lattin[ae]'], ['jar', 'gläser|glas|gläschen|gl|jars?|kavanoz'], ['tub', 'bechers?|tubs?|containers?|cartons?'],
@@ -224,7 +224,7 @@ const OR_ELSE = when(rx(/ (?:oder|bzw|or|или|або)(?!\p{L})/iu), `^([^()]*\
 // „Schokolade - kann mit 1 TL Vanille verfeinert werden“
 const HINT = rx(/^([^()]{3,70}?) [-–—] ((?:kann|können|könnt|kannst|am besten|gerne?|ideal\p{L}*|optional|alternativ|je nach|falls|wenn|ich (?:nehme|habe|verwende)|can be|preferably|i (?:use|used)|можно|лучше|я (?:беру|использую))(?!\p{L}).+)$/iu);
 // „Mehl + 2 EL für die Arbeitsfläche“, „Butter + etwas für die Form“
-const AND_MORE = when(/ \+/, `^([^()+]*\\p{L}{2}) (\\+ ?(?:(?:etwas|mehr|extra|more)(?!\\p{L})|${NUM} ?(?:${UNIT})\\.?(?= (?:für|zum|zur|for|to|extra|mehr|more|для))).*)$`, 'iu');
+const AND_MORE = when(/ \+/, `^([^()+]*\\p{L}{2}) (\\+ ?(?:(?:etwas|mehr|extra|more)(?!\\p{L})|${NUM} ?(?:${UNIT})\\.?(?= (?:für|zum|zur|for|to|extra|mehr|more|noch|zusätzlich|для|ещ[её]))).*)$`, 'iu');
 // „Zwiebel - fein gehackt“, „onion - finely diced“
 const DASH_NOTE = when(rx(/ [-–—] \p{L}/u), `^([^()]{2,60}?) [-–—] ((?:(?:sehr|fast|fein|grob|frisch|klein|gut|leicht|dünn|finely|roughly|thinly|freshly|coarsely|мелко|крупно|тонко|очень) )*(?:${STATE}|minced|optional|\\p{L}{3,}(?:ig|isch)|nach \\p{L}+|(?:in|ohne|without|без) \\p{L}.{2,40})(?:(?:,| und| oder| and| or| и| или| in) .{2,40})?)$`, 'iu');
 // „500 g Skyr ich hab hier Vanille genommen“, „сыр у меня российский“
@@ -280,7 +280,7 @@ const SMOOTH = [
   [rx(/(\p{L}{2}) ?[~≈] ?(?=\d)/gu), '$1 - ca. '], // „Майонез ~ 100“
   [rx(/(\p{L})\s*[-–—]\s*(\d+) ?б\.?(?= ?\(|$)/iu), '$1 - $2 банка'], // „Вареная сгущенка-1б.(380г)“
   [rx(/([\p{L})]\s*(?:\.{2,}|…+|_{2,}|(?:[·.] ?){3,})|\d\s*(?:\.{3,}|_{3,}))\s*(?=\d)/gu), (all, x) => `${x[0]}${/\d/.test(x[0]) ? ':' : ' -'} `], [rx(`(\\p{L}{4})\\.(?=${NUM} ?(?:${UNIT})(?!\\p{L}))`, 'iu'), '$1 - ', /\D\.[\d¼-¾⅓-⅞]/], // „Мука ........ 1 кг“
-  [rx(/(\p{L}{2})&(?= \p{L})/gu), '$1 &'], // „Salz& Pfeffer“
+  [rx(/(\p{L}{2})&(?= \p{L})/gu), '$1 &'], [rx(/(\p{L}{3})&(?=\p{L}{3})/gu), '$1 & '], // „Salz& Pfeffer“, „Salz&Pfeffer“
   [/^(\d{1,2})[.,] (\d) (?=стакан|cups?|tassen?|kg|кг)/iu, '$1,$2 '], // „2. 5 стакана“
   [/^\d{1,2}(?:[.)]|\.\)) +(?=\S)/, ''], // „1. Quark — 1 Packung“: Das ist die Nummer der Zeile
   [rx(`^(?:und|sowie|plus|dazu|außerdem|zusätzlich|and|и|а также|плюс) (?=${NUM})`, 'iu'), ''], [rx(/(\p{L}{3}),(?=\p{L}{3})/gu), '$1, '],
@@ -304,11 +304,12 @@ const SMOOTH = [
   [rx(/^(?:(?:1|one|an?) )?(?:dozen|dutzend) (?=\p{L})/iu), '12 '], [rx(/^(?:1 )?десяток (?=\p{L})/iu), '10 '],
   // Zahlwörter nur vor Einheiten und Dingen, die man zählt: „Ein Klassiker aus Omas Küche“ ist keine Zutat
   [rx(`^(?:eine?n? halbe[nrs]?|half an?|a half) (?=(?:(?:${SIZE}) )?(?:${COUNTABLE}|${UNIT})(?!\\p{L}))`, 'iu'), '½ ', /^(?:eine?n? halbe|half an?|a half) ?/i],
-  [rx(/(^|[—–:-] ?)пол[- ]?кило(?:грамм\p{L}*)?(?!\p{L})/iu), '$1½ кг'], [rx(/(^|[—–:-] ?)(?:пол[- ]?(?=(?:стакан|литр|чайн|столов|ч\.|ст\.|луков|лимон|банк|пач))|половин[ау] (?=\p{L}))/iu), '$1½ '], [rx(/^полтор[аы] (?=\p{L})/iu), '1½ '], [rx(/^(?:anderthalb|eineinhalb) (?=\p{L})/iu), '1½ '],
+  [rx(/(^|[—–:-] ?)пол[- ]?кило(?:грамм\p{L}*)?(?!\p{L})/iu), '$1½ кг'], [rx(/(^|[—–:-] ?)(?:пол[- ]?(?=(?:стакан|литр|чайн|столов|ч\.|ст\.|луков|лимон|банк|пач|пуч|упак|кочан|чашк|огурц|морков|яблок|перц|кабач))|половин[ау] (?=\p{L}))/iu), '$1½ '], [rx(/^полтор[аы] (?=\p{L})/iu), '1½ '], [rx(/^(?:anderthalb|eineinhalb) (?=\p{L})/iu), '1½ '],
   [rx(`^(one|two|three|four|five|six|eine?|einen|zwei|drei|vier|fünf|sechs|один|одна|одно|два|две|три|четыре|пять) (?=(?:(?:${SIZE}) )?(?:${COUNTABLE})(?!\\p{L}))`, 'iu'), (all, w) => `${WORDS[w.toLowerCase()]} `],
   [rx(`^(?:eine?n?|one|an?|од(?:ин|на|ну|но)) (?=(?:(?:${SIZE}) )?(?:${ONE_OF})(?!\\p{L})\\.? \\p{L})`, 'iu'), '1 '], // „Ein Päckchen Vanillezucker“
   [rx(`(^|[—–:-] ?)(two|three|four|five|six|zwei|drei|vier|fünf|sechs|два|две|три|четыре|пять) (?=(?:${UNIT})(?!\\p{L}))`, 'iu'), (all, before, w) => `${before}${WORDS[w.toLowerCase()]} `],
   [rx(/(\d)\.(?=(?:чл|стл|ч\.л|ст\.л)(?!\p{L}))/iu), '$1 '], // „1.чл“
+  [rx(`^(\\p{L}[^\\d]{1,40}?)(?: [-–—] ?|[-–—] |[-–—](?=[а-яё]))(?=(?:${ALONE})(?!\\p{L})\\P{L}*$)`, 'iu'), '$1 - ', /[-–—]/], // „Кинза -пучок“
   [rx(/([—–:-]) ?(?=(?:ст|ч)\p{L}*\.? ?ложка(?: (?:с|без) гор|$))/iu), '$1 1 '], // „Сахар — ст. ложка с горкой“
   [rx(`^(${NUM} (?:${UNIT})\\.?) (?:plus|&|and|und) (?=${NUM} (?:${UNIT})\\.? \\p{L})`, 'iu'), '$1 + ', / (?:plus|&|and|und) [\d¼-¾⅓-⅞]/i], // „1 cup plus 2 tbsp flour“
   [rx(`(^|\\s)(${FR}|half|1/2|1/4) an? (?=\\p{L}{3})`, 'iu'), '$1$2 '], // „½ a lemon“

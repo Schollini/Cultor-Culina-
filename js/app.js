@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.23.4';
+export const APP_VERSION = '0.23.5';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1041,6 +1041,7 @@ async function runJob(token) {
     const r = { id: (isKept(byId(j.keepId)) && j.keepId) || uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [], ...(res.viaLink ? { via: res.viaLink } : {}) }, isNew: true };
     delete r.isRecipe;
     delete r.dishPhoto;
+    if (r.noAi && res.src) r.aiTodo = { n: 1, next: Date.now() + FINISH_WAIT[0], src: res.src };
     r.categories = Catalog.settleCategories(r);
     if (isPartialRecipe(r)) r.incomplete = true;
     // Seitenfotos als Quelle behalten, Bild des Gerichts ausschneiden
@@ -1057,7 +1058,8 @@ async function runJob(token) {
     if (wantsImage) r.coverTodo = { n: 1, next: Date.now() + COVER_WAIT[0] };
     await DB.putRecipe(r);
     await loadAll();
-    if (wantsImage) {
+    planFinish();
+    if (wantsImage && !r.aiTodo) { // sonst erst, wenn die KI das Rezept fertiggestellt hat
       if (j.kind === 'photo') shots = pages.map((blob) => ({ blob }));
       const siteUrl = res.viaLink || (AI.youTubeId(j.link) || AI.isTikTokUrl(j.link) ? '' : j.link || '');
       // Text, der zu einem Link eingefügt wurde: die Bilder dazu erst noch holen
@@ -1108,11 +1110,11 @@ async function finishWithAi(r) {
   const pages = later ? await Promise.all(r.source.pageIds.map((id) => DB.getPhoto(id))) : [];
   const blobs = pages.filter(Boolean);
   if (later && !blobs.length) throw new Error(t('keep_gone'));
-  const { recipe: { isRecipe, dishPhoto, ...recipe } } = later ? await AI.recipeFromPhotos(blobs) : await AI.finishRecipe(r);
+  const { recipe: { isRecipe, dishPhoto, ...recipe } } = later ? await AI.recipeFromPhotos(blobs) : await readAgain(r);
   if (later && !isRecipe) throw new Error(recipe.problem || t('ai_no_recipe'));
   const now = byId(r.id);
-  if (!now) return;
-  for (const k of ['noAi', 'i18n', 'incomplete']) delete now[k];
+  if (!now?.noAi) return; // inzwischen gelöscht oder selbst bearbeitet
+  for (const k of ['noAi', 'aiTodo', 'i18n', 'incomplete']) delete now[k];
   Object.assign(now, recipe);
   now.categories = Catalog.settleCategories(now);
   if (isPartialRecipe(now)) now.incomplete = true;
@@ -1123,8 +1125,55 @@ async function finishWithAi(r) {
     for (const [k, id] of now.source.pageIds.entries()) if (pages[k]) { await DB.putPhoto(id, await Img.shrink(pages[k], 1400, null, 0.8)); Img.forget(id); }
   }
   await DB.putRecipe(now);
-  if (now.coverTodo && later) addCover(now.id, sourcePhotos(now, { must: true }));
-  toast(t('finish_done'));
+  if (now.coverTodo && !now.imageId) addCover(now.id, sourcePhotos(now, { must: true }));
+  toast(t('finish_done'), route().arg === now.id ? null : { label: t('job_open'), run: () => { location.hash = `#/r/${now.id}`; } });
+}
+// Zum Fertigstellen liest die KI das Original. Gemerkt ist es nur auf diesem Gerät, sonst holt es die App noch einmal über den Link
+async function readAgain(r) {
+  if (r.aiTodo?.src) return AI.finishRecipe(r, r.aiTodo.src);
+  const url = r.source?.kind === 'link' ? r.source.url : '';
+  if (url) {
+    const yt = AI.youTubeId(url);
+    const meta = AI.isTikTokUrl(url) ? await AI.fetchTikTokMeta(url) : yt ? await AI.fetchYouTubeMeta(yt) : null;
+    const res = await AI.recipeFromLink(url, { meta }).catch(() => null);
+    if (res?.recipe.noAi) throw new Error(t('ai_none'));
+    if (res?.recipe.isRecipe) return res;
+  }
+  return AI.finishRecipe(r);
+}
+// Das geht auch von selbst: Wartezeit vor dem 1., 2., … Versuch. Danach bleibt der Knopf auf der Rezeptseite
+const FINISH_WAIT = [12000, 60000, 5 * 60000, 30 * 60000, 3 * 3600000, 12 * 3600000];
+let finishTimer = 0;
+let finishRuns = false;
+function planFinish() {
+  clearTimeout(finishTimer);
+  const next = Math.min(...recipes.filter((r) => r.noAi && r.aiTodo).map((r) => r.aiTodo.next));
+  if (next < Date.now() + 3600000) finishTimer = setTimeout(resumeFinish, Math.max(1000, next - Date.now()));
+}
+async function resumeFinish() {
+  if (finishRuns || document.hidden || !navigator.onLine || !AI.hasKey()) return;
+  finishRuns = true;
+  const shown = (id) => { const { page, arg } = route(); if (!document.querySelector('.sheet-wrap.open') && (page === 'home' || page === 'regal' || (page === 'r' && arg === id))) render(); };
+  try {
+    for (const { id } of recipes.filter((x) => x.noAi && x.aiTodo)) {
+      const r = byId(id);
+      const { page, arg } = route();
+      if (!r?.aiTodo || Date.now() < r.aiTodo.next || finishing.has(id)) continue;
+      if (arg === id && page !== 'r') { r.aiTodo.next = Date.now() + 60000; continue; } // wird gerade gekocht oder bearbeitet
+      r.aiTodo = { ...r.aiTodo, n: r.aiTodo.n + 1, next: Date.now() + (FINISH_WAIT[r.aiTodo.n] || 0) };
+      await DB.putRecipe(r);
+      finishing.add(id);
+      shown(id);
+      try {
+        await finishWithAi(r);
+      } catch {
+        const now = byId(id);
+        if (now?.aiTodo?.n > FINISH_WAIT.length) { delete now.aiTodo; await DB.putRecipe(now); if (now.coverTodo) resumeCovers(); }
+      }
+      finishing.delete(id);
+      shown(id);
+    }
+  } catch { /* Speicher nicht verfügbar: beim nächsten Öffnen wieder */ } finally { finishRuns = false; planFinish(); }
 }
 
 // ---------- Titelbild (wie es entsteht: js/titelbild.js)
@@ -1177,6 +1226,7 @@ async function resumeCovers() {
       const r = byId(id);
       const { n = 1, next = 0, used } = r?.coverTodo || {};
       if (!r?.coverTodo || r.imageId || imagePending.has(id) || Date.now() < next || (used && Cover.usedUp())) continue;
+      if (r.aiTodo?.n < 4) continue; // Die KI stellt das Rezept erst noch fertig, dann weiß das Bild, worum es geht
       r.coverTodo = { n: n + 1, next: Date.now() + COVER_WAIT[0] };
       await DB.putRecipe(r);
       await addCover(id, sourcePhotos(r, { must: n < 3 })); // ab dem 4. Versuch geht es auch ohne das Original
@@ -1388,6 +1438,8 @@ function nutritionSectionHtml(r) {
   const pPct = tot ? Math.round((pCal / tot) * 100) : 0;
   const cPct = tot ? Math.round((cCal / tot) * 100) : 0;
   const fPct = tot ? Math.max(0, 100 - pPct - cPct) : 0;
+  const stated = n.stated === mode; // so angegeben, nicht geschätzt: Was dort fehlt, bleibt offen
+  const macro = (v) => (stated && !v ? '–' : fmtMacro(v));
   const unitTxt = mode === 'serving'
     ? (cur.grams ? t('nutr_serving_grams', { g: cur.grams }) : t('nutr_serving'))
     : t('nutr_100g');
@@ -1401,7 +1453,7 @@ function nutritionSectionHtml(r) {
     </div>
     <div class="nutr-card">
       <div class="nutr-top">
-        <strong class="nutr-kcal">~${cur.kcal.toLocaleString(I18n.locale())} kcal</strong>
+        <strong class="nutr-kcal">${stated ? '' : '~'}${cur.kcal.toLocaleString(I18n.locale())} kcal</strong>
         <span class="nutr-unit">${esc(unitTxt)}</span>
       </div>
       ${tot > 0 ? `<div class="nutr-bar" aria-hidden="true">
@@ -1410,14 +1462,14 @@ function nutritionSectionHtml(r) {
         <span class="nb-f" style="width:${fPct}%"></span>
       </div>` : ''}
       <div class="nutr-grid">
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-p"></span>${esc(t('nutr_protein'))}</span><b>${esc(fmtMacro(cur.protein))}</b></div>
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-c"></span>${esc(t('nutr_carbs'))}</span><b>${esc(fmtMacro(cur.carbs))}</b></div>
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-f"></span>${esc(t('nutr_fat'))}</span><b>${esc(fmtMacro(cur.fat))}</b></div>
-        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-fb"></span>${esc(t('nutr_fiber'))}</span><b>${esc(fmtMacro(cur.fiber))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-p"></span>${esc(t('nutr_protein'))}</span><b>${esc(macro(cur.protein))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-c"></span>${esc(t('nutr_carbs'))}</span><b>${esc(macro(cur.carbs))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-f"></span>${esc(t('nutr_fat'))}</span><b>${esc(macro(cur.fat))}</b></div>
+        <div class="nutr-item"><span class="nutr-lbl"><span class="nutr-dot nb-fb"></span>${esc(t('nutr_fiber'))}</span><b>${esc(macro(cur.fiber))}</b></div>
       </div>
       ${cur.micros ? `<div class="nutr-micros">${Tracker.MICRO_DEFS.filter((d) => (cur.micros[d.id] || 0) > 0).map((d) => `${esc(t(`micro_${d.id}`))} ${Number(cur.micros[d.id]).toLocaleString(I18n.locale(), { maximumFractionDigits: d.dec })} ${d.unit}`).join(' · ')}</div>` : ''}
       <div class="nutr-foot">
-        <span class="muted small">${esc(t('nutr_disclaimer'))}${n.note ? ` · ${esc(n.note)}` : ''}</span>
+        <span class="muted small">${esc([stated ? '' : t('nutr_disclaimer'), n.stated && !stated ? '' : n.note].filter(Boolean).join(' · '))}</span>
         <div class="fit-foot-btns">
           <button class="btn primary sm" type="button" data-act="fit-log-open" data-id="${esc(r.id)}" style="min-height:36px;padding:0 13px;font-size:13px">${icon.flame}${esc(t('fit_btn_log_recipe'))}</button>
           <button class="link-btn sm" type="button" data-act="calc-nutrition">${icon.sparkle}${esc(t('nutr_recalc'))}</button>
@@ -3415,6 +3467,7 @@ document.addEventListener('submit', async (e) => {
     const editedContent = ['ingredients', 'steps'].some(name => el[name].value.trim() !== el[name].defaultValue.trim());
     if (!keepColumns) { delete r.servingOptions; delete r.servingsGuess; }
     if (editedContent) { r.problem = ''; delete r.noAi; } // Der Hinweis galt der eingelesenen Fassung
+    delete r.aiTodo; // Was du selbst änderst, überschreibt die KI nicht von allein
     const lines = (name) => el[name].value.split('\n').map((l) => l.trim()).filter(Boolean);
     for (const [name, value] of [['yield', el.yield.value.trim()], ['tips', lines('tips')]]) if (value.length) r[name] = value; else delete r[name];
     Object.assign(r, {
@@ -4449,6 +4502,7 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
   syncLibraryToLanguage(I18n.getLang(), { silentIfEmpty: true });
   startOnline();
   setTimeout(resumeCovers, 4000);
+  setTimeout(resumeFinish, 3000);
 })();
 // Freunde verbinden, wenn die App geöffnet oder wieder nach vorn geholt wird, höchstens einmal je Minute
 // Erst das Konto abgleichen, weil dabei die Freundesliste eines anderen eigenen Geräts ankommen kann
@@ -4461,5 +4515,4 @@ async function startOnline() {
   if (Account.signedIn()) await Account.syncNow().catch(() => { onlineAt = 0; });
   Friends.start().catch(() => { onlineAt = 0; });
 }
-document.addEventListener('visibilitychange', () => { startOnline(); resumeCovers(); });
-window.addEventListener('online', () => { startOnline(); resumeCovers(); });
+for (const [target, event] of [[document, 'visibilitychange'], [window, 'online']]) target.addEventListener(event, () => { startOnline(); resumeFinish(); resumeCovers(); });

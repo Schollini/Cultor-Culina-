@@ -199,7 +199,7 @@ function sameLang(x, apply) {
   return langs.length > 1 ? apply(x, langs[0])[apply === AI.applyBookTranslation ? 'book' : 'recipe'] : x;
 }
 const KINDS = {
-  r: { data: ({ isNew, ...r }) => r, hash: (r) => hash(sameLang(r, AI.applyRecipeTranslation)) },
+  r: { data: ({ isNew, aiTodo, ...r }) => r, hash: (r) => hash(sameLang(r, AI.applyRecipeTranslation)) },
   b: { data: (b) => b, hash: (b) => hash(sameLang(b, AI.applyBookTranslation)) },
   s: { data: (s) => s, hash },
   f: { data: (f) => f, hash: (f) => hash({ ...f, account: { ...f.account, uid: '' } }) },

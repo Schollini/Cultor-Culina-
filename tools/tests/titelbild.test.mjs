@@ -120,7 +120,7 @@ test('Ansehen: die wenigen Anfragen der großen Modelle bleiben für die Rezepte
   await assert.rejects(AI.viewPhotos([foto()], REZEPT), AI.AiError);
   const modelle = log.map((x) => x.modell);
   assert.ok(!modelle.includes('gemini-3.6-flash') && !modelle.includes('gemini-3.8-flash'), modelle.join(', '));
-  assert.equal(modelle.length, 6); // jedes der drei Modelle zweimal
+  assert.equal(modelle.length, 9); // jedes der drei Modelle dreimal, mit Pausen dazwischen
 });
 
 test('Prüfen: nur ein klares Nein zu Personen und Schrift zählt', async (t) => {

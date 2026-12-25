@@ -64,7 +64,7 @@ test('KI ganz ausgefallen: Das Rezept entsteht aus der Vorlage, mit Hinweis', as
   assert.equal(recipe.title, 'Tomatennudeln');
   assert.equal(recipe.ingredients.length, 4);
   assert.equal(recipe.steps.length, 3);
-  assert.match(recipe.problem, /nicht erreichbar/);
+  assert.match(recipe.problem, /KI hat gerade nicht geantwortet/);
   assert.equal(recipe.nutrition, null);
 });
 
