@@ -209,6 +209,20 @@ const NAMES = {
   en: { cup: 'cup', pinch: 'pinch', piece: 'piece', clove: 'clove', bunch: 'bunch', handful: 'handful', dash: 'dash', drop: 'drop', can: 'can', jar: 'jar', tub: 'tub', bag: 'bag', bottle: 'bottle', pack: 'pack', slice: 'slice', sprig: 'sprig', stalk: 'stalk', leaf: 'leaf', ball: 'ball', cube: 'cube', head: 'head', bulb: 'bulb', ladle: 'ladle', pfund: 'pound' },
   ru: { cup: 'стакан', pinch: 'щепотка', piece: 'шт.', clove: 'зубчик', bunch: 'пучок', handful: 'горсть', drop: 'капля', can: 'банка', jar: 'банка', bag: 'пакет', bottle: 'бутылка', pack: 'упаковка', slice: 'ломтик', sprig: 'веточка', stalk: 'стебель', leaf: 'лист', cube: 'кубик', head: 'кочан' },
 };
+// „2 Zehen“, „½ Dose“, „5 зубчиков“: Die Einheit richtet sich nach der Menge, auch nach dem Umrechnen auf andere Portionen
+const FORMS = [
+  ...'Zehe:n Knoblauchzehe:n Tasse:n Dose:n Prise:n Scheibe:n Stange:n Flasche:n Knolle:n Tüte:n Rolle:n Kelle:n Kugel:n Tafel:n Packung:en Portion:en Zweig:e Glas:Gläser Kopf:Köpfe Blatt:Blätter'.split(' '),
+  ...'clove:s cup:s can:s slice:s sprig:s piece:s pack:s jar:s bottle:s stick:s head:s stalk:s handful:s bunch:es pinch:es'.split(' '),
+].map((x) => x.split(':')).map(([one, end]) => [one, /^\p{Lu}/u.test(end) ? end : one + end]);
+const FORMS_RU = 'зубчик:зубчика:зубчиков стакан:стакана:стаканов щепотка:щепотки:щепоток банка:банки:банок пучок:пучка:пучков пакет:пакета:пакетов веточка:веточки:веточек ломтик:ломтика:ломтиков горсть:горсти:горстей лист:листа:листов'.split(' ').map((x) => x.split(':'));
+export function unitText(unit, n) {
+  const forms = [...FORMS, ...FORMS_RU].find((x) => x.includes(unit));
+  if (!forms || !(n > 0)) return unit || '';
+  if (forms.length === 2) return forms[n > 1 ? 1 : 0];
+  const [ten, hundred] = [n % 10, n % 100];
+  return forms[n === 1 || (Number.isInteger(n) && ten === 1 && hundred !== 11) ? 0 : !Number.isInteger(n) || (ten >= 2 && ten <= 4 && !(hundred >= 12 && hundred <= 14)) ? 1 : 2];
+}
+
 export const unitName = (id, lang) => unitLabel(id, lang) || (NAMES[lang] || NAMES.de)[id] || '';
 
 // Aufzählungszeichen, Emojis und unsichtbare Zeichen am Anfang gehören nicht zur Zeile

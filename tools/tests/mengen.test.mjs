@@ -1,7 +1,7 @@
 // Zutatenzeilen ohne KI lesen: so, wie sie in Beschreibungen, auf Rezeptseiten und in Kommentaren wirklich stehen
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { UNIT, byLetter, measuresIn, parseIngredient, rx, splitAmounts, tidy, unitLabel, unitName, unitOf } from '../../js/mengen.js';
+import { UNIT, byLetter, measuresIn, parseIngredient, rx, splitAmounts, tidy, unitLabel, unitName, unitOf, unitText } from '../../js/mengen.js';
 
 // Zeile → Menge, Obergrenze, Einheit, Name, Zusatz
 const lies = (zeile) => { const i = parseIngredient(zeile); return [i.amount, i.amountMax, i.unit, i.name, i.note]; };
@@ -403,4 +403,14 @@ test('Einzahl und Mehrzahl, zwei Angaben und vage Mengen in einer Zeile', () => 
   assert.deepEqual(kurz('Optional: ein paar Tropfen Vanillearoma'), [0, 0, '', 'Vanillearoma', 'optional, ein paar Tropfen']);
   assert.deepEqual(kurz('Paar Tropfen Zitronensaft'), [0, 0, '', 'Zitronensaft', 'ein paar Tropfen']);
   assert.deepEqual(kurz('Сливки 700-1000 гр. 20-25%'), [700, 1000, 'г', 'Сливки', '20-25%']);
+});
+
+test('Die Einheit richtet sich nach der Menge: „2 Zehen“, „½ Dose“, „5 зубчиков“', () => {
+  const zeige = (unit, ...n) => n.map((x) => unitText(unit, x));
+  assert.deepEqual(zeige('Zehe', 1, 2, 0), ['Zehe', 'Zehen', 'Zehe']);
+  assert.deepEqual(zeige('Dosen', 0.5, 1, 1.5), ['Dose', 'Dose', 'Dosen']);
+  assert.deepEqual(zeige('Glas', 1, 3), ['Glas', 'Gläser']);
+  assert.deepEqual(zeige('cups', 0.5, 2), ['cup', 'cups']);
+  assert.deepEqual(zeige('зубчик', 1, 2, 5, 11, 21, 0.5), ['зубчик', 'зубчика', 'зубчиков', 'зубчиков', 'зубчик', 'зубчика']);
+  assert.deepEqual(['EL', 'g', 'Stück', 'Bund', ''].map((x) => unitText(x, 3)), ['EL', 'g', 'Stück', 'Bund', '']);
 });

@@ -1175,13 +1175,13 @@ test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {
 });
 
 test('Amerikanische Tassen werden Gramm oder Milliliter, deutsche Tassen und Unbekanntes bleiben', () => {
-  const src = readSource('Easy Lasagna\nIngredients\n1 cup hot water\n½ cup minced onion\n2 cups all-purpose flour\n2 cups pasta shells\n2-3 cups shredded mozzarella cheese\nInstructions\nPreheat the oven to 375 F. Mix the flour with the water and bake for 25 minutes.');
+  const src = readSource('Easy Lasagna\nIngredients\n1 cup hot water\n½ cup minced onion\n2 cups all-purpose flour\n2 cups baby shells\n2-3 cups shredded mozzarella cheese\nInstructions\nPreheat the oven to 375 F. Mix the flour with the water and bake for 25 minutes.');
   const zeile = (re) => src.lines.find((l) => re.test(l.text)).n;
   const kurz = (list) => list.map((i) => [i.about ? 'ca.' : '', i.amount, i.amountMax || '', i.unit, i.name, i.note].filter(Boolean).join(' '));
-  const ingredients = [[/hot/, 1, 0, 'Tasse', 'heißes Wasser', ''], [/onion/, 120, 0, 'ml', 'Zwiebel', 'gehackt, entspricht 0,5 Tassen'], [/flour/, 240, 0, 'g', 'Mehl', '2 cups'], [/shells/, 2, 0, 'Tassen', 'Muschelnudeln', ''], [/mozza/, 2, 3, 'Tasse', 'Mozzarella', 'gerieben']]
+  const ingredients = [[/hot/, 1, 0, 'Tasse', 'heißes Wasser', ''], [/onion/, 120, 0, 'ml', 'Zwiebel', 'gehackt, entspricht 0,5 Tassen'], [/flour/, 240, 0, 'g', 'Mehl', '2 cups'], [/shells/, 2, 0, 'Tassen', 'Muscheln', ''], [/mozza/, 2, 3, 'Tasse', 'Mozzarella', 'gerieben']]
     .map(([re, amount, amountMax, unit, name, note]) => ({ line: zeile(re), amount, amountMax, unit, name, note }));
   const steps = [{ lines: [zeile(/Preheat/), zeile(/Mix/)], text: 'Den Ofen auf 190 °C vorheizen. Mehl mit Wasser mischen und 25 Minuten backen.' }];
-  assert.deepEqual(kurz(checkRecipe({ ingredients, steps }, src, { lang: 'de', language: 'en' }).ingredients), ['ca. 240 ml heißes Wasser', 'ca. 75 g Zwiebel gehackt', 'ca. 240 g Mehl', '2 Tassen Muschelnudeln', 'ca. 220 330 g Mozzarella gerieben']);
+  assert.deepEqual(kurz(checkRecipe({ ingredients, steps }, src, { lang: 'de', language: 'en' }).ingredients), ['ca. 240 ml heißes Wasser', 'ca. 75 g Zwiebel gehackt', 'ca. 240 g Mehl', '2 Tassen Muscheln', 'ca. 220 330 g Mozzarella gerieben']);
   assert.deepEqual(kurz(recipeFromSource(src, 'de').ingredients).slice(0, 3), ['ca. 240 ml Hot water', 'ca. 75 g Minced onion', 'ca. 250 g All-purpose flour']);
   assert.equal(recipeFromSource(src, 'en').ingredients[0].unit, 'cup');
   assert.deepEqual(kurz(recipeFromSource(readSource('Zutaten:\n1 Tasse Milch\n2 Tassen Mehl\n1 Ei\nZubereitung:\nAlles verrühren und 45 Minuten bei 180 Grad backen.'), 'de').ingredients), ['1 Tasse Milch', '2 Tassen Mehl', '1 Ei']);

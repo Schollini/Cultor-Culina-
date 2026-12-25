@@ -14,7 +14,7 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
-import { parseIngredient } from './mengen.js';
+import { parseIngredient, unitText } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
 export const APP_VERSION = '0.23.6';
@@ -81,8 +81,9 @@ const servingText = (r, n = r.servings) => (n ? pl(n, r.pieces ? 'piece' : 'port
 function amountText(r, i, want = r.servings || 0) {
   const a = amountFor(r, i, want);
   const from = fmtAmount(a);
-  const to = a && i.amountMax > i.amount && !i.amounts ? fmtAmount(scaleAmount({ ...i, amount: i.amountMax }, a / i.amount)) : '';
-  return [i.about && from ? t('about_short') : '', to && to !== from ? `${from}–${to}` : from, i.unit].filter(Boolean).join(' ');
+  const most = a && i.amountMax > i.amount && !i.amounts ? scaleAmount({ ...i, amount: i.amountMax }, a / i.amount) : 0;
+  const to = fmtAmount(most);
+  return [i.about && from ? t('about_short') : '', to && to !== from ? `${from}–${to}` : from, unitText(i.unit, most || a)].filter(Boolean).join(' ');
 }
 // {1 TL|1,5 TL|2 TL} in Schritten → Wert der gewählten Spalte
 const stepText = (s, column = 0) => String(s.text || '').replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => {
@@ -1890,7 +1891,7 @@ function viewShopping() {
   const done = list.filter((x) => x.done);
   const row = (x) => `<li><button type="button" class="ing ${x.done ? 'have' : ''}" data-act="shop-toggle" data-id="${esc(x.id)}" aria-pressed="${!!x.done}">
       <span class="tick" aria-hidden="true">${icon.check}</span>
-      <span class="amt">${esc([fmtAmount(x.amount), x.unit].filter(Boolean).join(' '))}</span>
+      <span class="amt">${esc([fmtAmount(x.amount), unitText(x.unit, x.amount)].filter(Boolean).join(' '))}</span>
       <span class="nm">${esc(x.name)}${x.from?.length ? `<small>${esc(x.from.join(', '))}</small>` : ''}</span></button></li>`;
   const pct = list.length ? Math.round((done.length / list.length) * 100) : 0;
   const sub = list.length
@@ -1928,7 +1929,7 @@ function addToShopping(r, want, skip) {
   return added;
 }
 function shoppingText() {
-  return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), x.unit, x.name].filter(Boolean).join(' ')}`).join('\n');
+  return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), unitText(x.unit, x.amount), x.name].filter(Boolean).join(' ')}`).join('\n');
 }
 
 // ---------- Erscheinungsbild (Hell / Dunkel / System)

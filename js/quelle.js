@@ -1938,7 +1938,7 @@ const METRIC = { oz: ['g', 28.35], lb: ['g', 453.6], floz: ['ml', 29.57], pint: 
 const US_CUP = rx(/(?:^|[^\p{L}])cups?(?!\p{L})/iu);
 const PER_CUP = [
   ['g', 120, 'puderzucker|(?:powdered|icing|confectioners?’?s?\'?) sugar'], ['g', 200, '\\p{L}*zucker|sugar'],
-  ['g', 100, 'mandelmehl|gemahlene mandeln|almond flour|almond meal|ground almonds'], ['g', 125, '\\p{L}*mehl|flour|\\p{L}*stärke|(?:corn|potato )?starch'],
+  ['g', 100, 'mandelmehl|gemahlene mandeln|almond flour|almond meal|ground almonds|pasta|\\p{L}*nudeln|penne|fusilli|ma[ck]+aroni|noodles'], ['g', 125, '\\p{L}*mehl|flour|\\p{L}*stärke|(?:corn|potato )?starch'],
   ['g', 90, 'kakao(?:pulver)?|backkakao|cocoa(?: powder)?|\\p{L}*flocken|oats?|oatmeal'], ['g', 60, 'panko\\p{L}*'], ['g', 110, 'semmelbrösel|paniermehl|bread ?crumbs'],
   ['g', 250, 'erdnussbutter|erdnussmus|mandelmus|nussmus|tahini?|(?:peanut|almond) butter'], ['ml', 240, 'buttermilch|buttermilk'], ['g', 225, '\\p{L}*butter|margarine'],
   ['g', 330, '\\p{L}*honig|\\p{L}*sirup|honey|\\p{L}*syrup|molasses|melasse'],
