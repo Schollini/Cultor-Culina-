@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -655,8 +655,10 @@ const SOURCE_RULES = [
   'Auch ein Teilrezept (nur Zutaten oder nur Schritte) ist ein Rezept: isRecipe true. Stehen keine Schritte da, bleibt steps leer.',
 ];
 
+const BETWEEN = 'Die Anweisungen stehen hier jeweils unter den Zutaten, um die es geht („2 Zwiebeln“, „1 Chili“, darunter „Pürieren“). Nenne diese Zutaten im Schritt.';
 const sourcePrompt = (src, rules) => [
   ...rules,
+  ...(stepsBetween(src) ? [BETWEEN] : []),
   ...rulesForLang(),
   '',
   src.facts.title ? `Titel: ${src.facts.title}` : '',
@@ -846,7 +848,7 @@ const TRACKING_PARAM = /^(?:utm_[a-z0-9_]+|fbclid|gclid|msclkid|ttclid|igshid)$/
 const SIGNATURE_PARAM = /^(?:signature|sig|x-amz-signature|x-goog-signature)$/;
 const SHARE_PARAMS = [
   [/(?:^|\.)(?:youtube\.com|youtu\.be)$/, /^(?:si|pp|feature)$/],
-  [/(?:^|\.)instagram\.com$/, /^igsh$/],
+  [/(?:^|\.)instagram\.com$/, /^(?:igsh|igshid|ig_\w+|img_index|hl|dmpr|knvt|xmt|rcm|e|g)$/],
   [/(?:^|\.)tiktok\.com$/, /^(?:_r|_t|is_from_webapp|sender_device|web_id|share_app_id|share_link_id|share_iid|social_share_type|u_code|user_id|sec_user_id|timestamp)$/],
 ];
 

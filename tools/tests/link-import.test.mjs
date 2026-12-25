@@ -16,6 +16,7 @@ test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist 
 
 test('Instagram- und TikTok-Teilen-Kennungen werden auf ihren Plattformen entfernt', () => {
   assert.equal(cleanRecipeLink('https://www.instagram.com/reel/ABC/?igsh=test'), 'https://www.instagram.com/reel/ABC/');
+  assert.equal(cleanRecipeLink('https://www.instagram.com/p/ABC/?img_index=2&igsh=x&hl=de'), 'https://www.instagram.com/p/ABC/');
   assert.equal(
     cleanRecipeLink('https://www.tiktok.com/@koch/photo/123?is_from_webapp=1&sender_device=pc&web_id=7777&lang=de'),
     'https://www.tiktok.com/@koch/photo/123?lang=de',

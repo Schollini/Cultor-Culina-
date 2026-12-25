@@ -168,7 +168,8 @@ export const unitName = (id, lang) => unitLabel(id, lang) || (NAMES[lang] || NAM
 // Aufzählungszeichen, Emojis und unsichtbare Zeichen am Anfang gehören nicht zur Zeile
 // „1-1/2 cups“ sind anderthalb, kein Bereich
 const MIXED = /(^|[^\d/⁄.,])(\d{1,2}) ?[-–] ?(\d ?[/⁄] ?\d)(?![\d/⁄])/g;
-export const tidy = (s) => String(s ?? '').replace(/[\u00ad\u200b-\u200f\u2060\ufeff\ufe0f\u2800]/g, '').replace(/[\s\u00a0]+/g, ' ').replace(MIXED, '$1$2 $3').trim();
+const PLUS_HALF = /^([^\p{L}\d]*\d{1,2}) ?(?:[+&]|und |and ) ?(\d ?[/⁄] ?\d(?![\d/⁄])|[½¼¾⅓⅔⅛])/u; // „1 + 1/2 lbs“, „1 & ½ cups“
+export const tidy = (s) => String(s ?? '').replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff\ufe0f\u2800]/g, '').replace(/[\s\u00a0]+/g, ' ').replace(MIXED, '$1$2 $3').replace(PLUS_HALF, '$1 $2').trim();
 export const bare = (s) => tidy(s).replace(new RegExp(`^(?:(?!${FR})[^\\p{L}\\p{N}(„“"'~≈#])+`, 'u'), '').trim();
 
 // „Trockenhefe oder 8 g frische Hefe“

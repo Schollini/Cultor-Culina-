@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -694,4 +694,68 @@ test('Mehrere Rezepte in einer Vorlage: Das übernommene heißt wie über seinen
   // Dasselbe Rezept in zwei Sprachen ist eines
   const gleich = ohneKi('Lachsnudeln\nZutaten:\n250 g Nudeln\n300 g Lachs\n150 g Frischkäse\n200 ml Milch\n\nNudeln kochen und mit dem Lachs mischen.\n\nMalzemeler:\n250 g makarna\n300 g somon\n150 g krem peynir\n200 ml süt\n\nMakarnayı haşlayın ve somonla karıştırın.');
   assert.deepEqual([gleich.others, gleich.dish], [0, '']);
+});
+
+test('Zweisprachiger Beitrag, Anweisungen zwischen den Zutaten: Die Fassung in der Sprache der App zählt', () => {
+  const src = readSource(`SMOKY BEAN STEW 🍲
+So good for cold days!
+RECIPE (4 servings, 30min prep time):
+-1 onion
+-3 cloves garlic
+Fry in oil 3-4mins
+-2 Tbsp tomato paste
+-1 can (400ml) coconut milk
+Stir and let it simmer 5-10mins
+-400g beans
+-salt to taste
+Add and heat through until soft
+
+RAUCHIGER BOHNENTOPF 🍲
+So gut an kalten Tagen!
+REZEPT (4 Portionen, 30min Zubereitungszeit):
+-1 Zwiebel
+-3 Zehen Knoblauch
+In Öl 3-4min anbraten
+-2 El Tomatenmark
+-1 Dose (400ml) Kokosmilch
+Verrühren und 5-10min köcheln
+-400g Bohnen
+-Salz nach Geschmack
+Dazugeben und erhitzen, bis sie weich sind`);
+  const r = recipeFromSource(src, 'de');
+  assert.deepEqual([r.dish, servingsIn(src), stepsBetween(src)], ['Rauchiger Bohnentopf', [4], true]);
+  assert.deepEqual(r.ingredients.map((i) => i.name), ['Zwiebel', 'Knoblauch', 'Tomatenmark', 'Kokosmilch', 'Bohnen', 'Salz']);
+  assert.deepEqual(saetze(r), ['Zwiebel, Knoblauch: In Öl 3-4min anbraten', 'Tomatenmark, Kokosmilch: Verrühren und 5-10min köcheln', 'Bohnen, Salz: Dazugeben und erhitzen, bis sie weich sind']);
+  assert.equal(stepsBetween(readSource(PASTA)), false);
+});
+
+test('Überschriften, wie sie in kurzen Beiträgen stehen: „Rezept (3-4 Portionen, …)“, „SAUCE“, „To make the tofu;“', () => {
+  const r = ohneKi('Curry für jeden Tag\nRezept (3-4 Portionen, je nach Beilage)\n1 Zwiebel\n200 g Linsen\n400 ml Kokosmilch\nOptional: 2 Limettenblätter ( hab ich mal im Laden um die Ecke gekauft, geben eine schöne Note und kommen nach dem Kochen wieder raus)\nAlles 20 Minuten köcheln.');
+  assert.deepEqual(r.ingredients.map((i) => [i.amount, i.name]), [[1, 'Zwiebel'], [200, 'Linsen'], [400, 'Kokosmilch'], [2, 'Limettenblätter']]);
+  const en = readSource('INGREDIENTS:\n1 lb potatoes\n1 tbsp butter\n1 + 1/2 tsp salt\nSAUCE\n1/2 cup mayo\n2 tbsp chili paste\nTo top\n1 handful chives\nToasted sesame seeds\n\nTo make the potatoes;\nBoil the potatoes for 15 minutes.\nMix with the butter.\nTo serve;\nDrizzle with the sauce.\n7️⃣ Enjoy!');
+  const e = recipeFromSource(en, 'en');
+  assert.deepEqual(e.ingredients.map((i) => i.group), ['', '', '', 'SAUCE', 'SAUCE', 'To top', 'To top']);
+  assert.deepEqual([e.ingredients[2].amount, saetze(e)], [1.5, ['Boil the potatoes for 15 minutes.', 'Mix with the butter.', 'Drizzle with the sauce.']]);
+});
+
+test('Lange Zeile in einer Aufzählung, Zutat hinter „+“, lauter Gewürze ohne Menge', () => {
+  const pt = ohneKi('Ingredientes:\n* 500 g de filé de peito de frango cru cortado em cubos bem médios\n* 40 g de amido\n* 60 ml de água\n\nModo de preparo:\nMisture tudo e asse por 20 minutos.');
+  assert.deepEqual(pt.ingredients.map((i) => i.amount), [500, 40, 60]);
+  const ru = recipeFromSource(readSource('Ингредиенты:\nТыква 1,2-1,5 кг, лук 1 головка, шампиньоны 200 г, 10 г сальсы (можно заменить на соль)+масло оливковое 20 мл.\nСоль, перец и раст. масло\nКак готовить?\n1 Из тыквы вырезать мякоть и нарезать её кубиками.\n2 На масле обжарить лук 5 минут.\nБУДЕТЕ ГОТОВИТЬ?\nЭто классный подарок для тех, кто любит готовить! Скидка 10%.'), 'ru');
+  assert.deepEqual(ru.ingredients.map((i) => [i.amount, i.name]), [[1.2, 'Тыква'], [1, 'Лук'], [200, 'Шампиньоны'], [10, 'Сальсы'], [20, 'Масло оливковое'], [0, 'Соль'], [0, 'Перец'], [0, 'Раст. масло']]);
+  assert.deepEqual(saetze(ru), ['Из тыквы вырезать мякоть и нарезать её кубиками.', 'На масле обжарить лук 5 минут.']);
+  const de = ohneKi('Zutaten:\n300 g Hackfleisch\n1 Zwiebel\nSalz, Pfeffer, Paprika nach Geschmack\nZubereitung:\nAlles 10 Minuten anbraten.');
+  assert.deepEqual(de.ingredients.slice(2).map((i) => [i.name, i.note]), [['Salz', 'nach Geschmack'], ['Pfeffer', 'nach Geschmack'], ['Paprika', 'nach Geschmack']]);
+});
+
+test('Name des Gerichts aus kurzen Beiträgen: Bilder im Namen, Hashtags, „These … will …“, keine Bitten', () => {
+  const titel = (kopf, fuss = '') => titleIn(readSource(`${kopf}\nZutaten:\n500 g Kartoffeln\n2 Eier\n100 ml Milch\n\nAlles verrühren und 20 Minuten backen.\n${fuss}`));
+  assert.equal(titel('Куриные ножки 🍗 в тыкве с трюфелем\nЯ всегда говорю, что еда может быть простой!'), 'Куриные ножки в тыкве с трюфелем');
+  assert.equal(titel('Ein Augenschmaus sind diese Schoko Krüstchen. 😋 Die bekommt jeder hin.', '#plätzchen #backen'), 'Schoko Krüstchen');
+  assert.equal(titel('#ad These crispy chili smash potatoes will make you question everything 😋', '#ad'), 'Crispy chili smash potatoes');
+  assert.equal(titel('Мои любимые рецепты такие: минимум времени и максимум вкуса! Например, картошка-гармошка.', '#картошкагармошка #рецепты'), 'Картошка-гармошка');
+  assert.equal(titel('Мальчишки и девчонки, я нашла идеальный рецепт!', '#carrotcake #морковныйторт #морковныйтортрецепт'), 'Морковный торт');
+  assert.equal(titel('Очень вкусные и лёгкие в приготовлении сырники с изюмом'), 'Сырники с изюмом');
+  assert.equal(titel('Good for busy days ✨\nServes 4', '#ofenkartoffelauflauf'), 'Ofenkartoffelauflauf');
+  assert.equal(titel('Pesto Salmon and Potatoes with @firma! 🤤'), 'Pesto Salmon and Potatoes');
 });
