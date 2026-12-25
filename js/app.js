@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.23.1';
+export const APP_VERSION = '0.23.2';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -2977,22 +2977,22 @@ function openLinkSheet(prefill = '') {
       try {
         const txt = (await navigator.clipboard.readText()) || '';
         if (txt.trim()) f.u.value = txt.trim();
-        if (AI.extractLinkInput(f.u.value).url) f.u.blur();
+        if (AI.sortInput(f.u.value).link) f.u.blur();
       } catch { f.u.focus(); }
     });
     // Mehrzeilig, damit eingefügter Text seine Zeilen behält. Die Eingabetaste schickt trotzdem ab
     f.u.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.querySelector('[type=submit]').click(); } });
     f.u.addEventListener('paste', () => {
       setTimeout(() => {
-        if (AI.extractLinkInput(f.u.value).url) f.u.blur();
+        if (AI.sortInput(f.u.value).link) f.u.blur();
       }, 0);
     });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const parsed = AI.extractLinkInput(f.u.value);
-      if (!parsed.url) { toast(t('link_invalid')); return; }
+      const { link, text } = AI.sortInput(f.u.value);
+      if (!link && !text) { toast(t('link_invalid')); return; }
       closeSheet();
-      startJob('link', { link: parsed.url, extraText: parsed.extraText });
+      if (link) startJob('link', { link, extraText: text }); else startJob('text', { text });
     });
   });
 }
@@ -3001,7 +3001,14 @@ function openTextSheet() {
     <p class="sheet-sub">${esc(t('text_sheet_sub'))}</p>
     <textarea name="t" rows="10" required></textarea>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>${esc(t('btn_cancel'))}</button><button class="btn primary" type="submit">${esc(t('link_submit'))}</button></div>`, (f) => {
-    f.addEventListener('submit', (e) => { e.preventDefault(); const txt = f.t.value.trim(); if (!txt) return; closeSheet(); startJob('text', { text: txt }); });
+    setTimeout(AI.warmUp, 400);
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const { link, text, source } = AI.sortInput(f.t.value, { textFirst: true });
+      if (!link && !text) return;
+      closeSheet();
+      if (link) startJob('link', { link, extraText: text }); else startJob('text', source ? { text, source, link: source } : { text });
+    });
   });
 }
 function openKeySheet(then) {
