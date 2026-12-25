@@ -1070,6 +1070,46 @@ export function recipeSiteLink(text) {
   return '';
 }
 
+// Unter einem Video stehen oft viele Links: Musik, Lizenz, Shop, Kochbuch, Gruppe, Küchengeräte, andere Rezepte. Welcher führt zu
+// diesem Rezept? Das zeigen die Worte davor („Das ganze Rezept zum Nachlesen:“), die Adresse und der Titel. '' = keiner davon
+const NOT_A_PAGE = /(?:^|\.)(?:creativecommons\.org|incompetech\.com|freepd\.com|epidemicsound\.com|artlist\.io|bensound\.com|soundcloud\.com|ncs\.io|audiojungle\.net|musicbed\.com|soundstripe\.com|uppbeat\.io|pixabay\.com|buymeacoffee\.com|ko-fi\.com|paypal\.(?:com|me)|steadyhq\.com|gofundme\.com|typeform\.com|linktr\.ee|beacons\.ai|linkin\.bio|whatsapp\.com|geni\.us|tidd\.ly|awin1\.com|ebay\.[a-z.]+|etsy\.com|thalia\.(?:de|at)|hugendubel\.\w+|weltbild\.\w+|buchhaus\.ch|podigee\.io|google\.[a-z.]+|gmail\.com|donationalerts\.com|boosty\.to|air\.io|pinter\w*\.com)$/i;
+const RU_PAGES = /(?:^|\.)(?:vk\.com|vk\.ru|ok\.ru|dzen\.ru|zen\.yandex\.[a-z]+|rutube\.ru|livejournal\.com)$/i;
+const SHORT_LINK = /^(?:bit\.ly|goo\.gl|tinyurl\.com|cutt\.ly|clck\.ru|t1p\.de|ow\.ly|is\.gd|rebrand\.ly|vk\.cc|link\.\w+|lnk\.\w+)$/i;
+const THE_RECIPE = /rezept(?!e|ideen)|recipe(?!s)|рецепт(?!ы|ов|ами)|nachlesen|(?:aus)?drucken|ausdruck|printable|print(?:\s|:|$)|anleitung|zubereitung|instructions|schriftlich|written|(?:ganze[nr]?|full) (?:artikel|beitrag|article)|blog(?:artikel|beitrag|post)|распечатать|пошагов/iu;
+const MORE_RECIPES = /(?:^|[^\p{L}])(?:mehr|weitere|andere|alle|neue|noch|unsere|meine|more|other|all|new|my|our|другие|ещ[её]|все|больше|новые)(?!\p{L})[^:]{0,40}(?:rezepte|rezeptideen|recipes|рецепты|рецептов)/iu;
+const FOR_SALE = /(?:^|[^\p{L}])(?:musi[ck]|songs?|sound|tracks?|lizenz|licen[cs]e\p{L}*|quelle|künstler|interpret|artist|stream|download|\p{L}*shop|store|bestell\p{L}*|\p{L}*kauf\p{L}*|buy|order|rabatt\p{L}*|codes?|gutschein\p{L}*|coupon|discount|werbung|anzeige|affiliate|sponsor\p{L}*|\p{L}*buch|\p{L}*bücher|\p{L}*books?|abonn\p{L}*|abo|subscribe|follow|folg\p{L}*|kanal|channel|gruppe|group|podcast|newsletter|app|ios|android|kamera|camera|equipment|donat\p{L}*|spende\p{L}*|\p{L}*heft|\p{L}*kurse?|support|unterstütz\p{L}*|zubehör|музыка|лицензия|исполнитель|канал|группа|подпи\p{L}*|магазин|курс\p{L}*|книг\p{L}*|купить|заказать|зарабатыва\p{L}*|донат\p{L}*|поддерж\p{L}*)(?!\p{L})/iu;
+export function recipeLinkIn(text, title = '') {
+  const all = String(text || '').replace(/\\u0026/g, '&');
+  const plainWords = (s) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').match(/[a-z]{4,}/g) || [];
+  const about = new Set(plainWords(title).filter((w) => !/^(?:rezept|recipe|einfach|easy|with|from|ohne|oder)/.test(w)));
+  let best = null;
+  for (const m of all.matchAll(/https?:\/\/[^\s<>"'）)\]]+/gi)) {
+    const link = recipeSiteLink(m[0]);
+    if (!link) continue;
+    const url = new URL(link);
+    const start = all.lastIndexOf('\n', m.index - 1) + 1;
+    const above = all.slice(0, start).split('\n').filter((l) => l.trim()).pop() || '';
+    const own = all.slice(start, m.index).replace(/https?:\/\/\S+/g, '').trim();
+    const said = /\p{L}/u.test(own) ? own.slice(-140) : /https?:\/\//.test(above) ? '' : above.slice(-140);
+    const parts = decodeURIComponent(url.pathname.replace(/%(?![\da-f]{2})/gi, '')).split('/').filter((x) => x && !/^(?:de|en|ru|at|ch|index\.\w+)$/i.test(x));
+    const slug = parts[parts.length - 1] || '';
+    const hint = THE_RECIPE.test(said) && !MORE_RECIPES.test(said);
+    if (NOT_A_PAGE.test(url.hostname) || (RU_PAGES.test(url.hostname) && !/^\/(?:a|b|suite|video)\/|\/topic\/|^\/@[\w.]+-|^\/wall/i.test(url.pathname))) continue;
+    let points = 0;
+    if (hint) points += 4;
+    if (/rezept|recipe|recept|retsept|рецепт/i.test(parts.join('/')) && parts.length > 1) points += 2;
+    if (plainWords(slug).some((w) => about.has(w) || [...about].some((x) => x.length > 5 && (x.includes(w) || w.includes(x))))) points += 2;
+    if (/\p{L}{2,}[-_]\p{L}{2,}|\.html?$/iu.test(slug)) points += 1;
+    if (!parts.length) points -= 4;
+    if (SHORT_LINK.test(url.hostname) && !hint) points -= 6;
+    if (!hint && FOR_SALE.test(said)) points -= 4;
+    if (MORE_RECIPES.test(said)) points -= 4;
+    if (/(?:^|\/)(?:p|products?|produkte?|produktkategorie|shop|store|cart|collections?|cookbooks?|buch|kochbuch|book|ratgeber)(?:\/|$)|probeheft|kochkurs|newsletter/i.test(url.pathname) || /[?&](?:sca_)?ref=\w+|[?&](?:aff|tag|coupon)=/i.test(m[0])) points -= hint ? 2 : 6;
+    if (points > 0 && (!best || points > best.points)) best = { link, points };
+  }
+  return best?.link || '';
+}
+
 // Prüft schnell lokal, ob mitgesendeter Text wahrscheinlich bereits Zutaten/Mengen enthält
 const AMOUNT_RE = /(?:^|[^\p{L}\p{N}])\d+(?:[.,/½¼¾]\d*)?\s*(?:g|kg|ml|l|el|tl|prise|stück|stk|cup|cups|tbsp|tsp|oz|lb|г|кг|мл|л|ст\.?\s*л|ч\.?\s*л|шт\.?)(?=$|[^\p{L}\p{N}])/iu;
 // Enthält der Text echte Mengenangaben (200 g, 2 EL …)?
@@ -1355,7 +1395,7 @@ async function readYouTube(id, meta, extraText, { onStage, signal }) {
       return null;
     }
   };
-  const site = recipeSiteLink(text);
+  const site = recipeLinkIn(text, meta?.title);
   const fromSite = () => (site ? attempt('recipe-site', async () => ({ viaLink: site, ...(await readPage(site, { signal })) })) : null);
   const early = amounts >= 2 || isWhole(src);
   const found = (!early && await fromSite()) || (early && await attempt('fast-text', () => readSourceText(src, { timeoutMs: 25000, signal }))) || (early && await fromSite());

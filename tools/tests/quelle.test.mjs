@@ -917,3 +917,41 @@ test('Name des Gerichts: zusammengesetzte Namen, das Gericht mitten im Satz, kei
   for (const x of ['45 Sekunden? 👀 Ja 45 Sekunden!', 'Dann ist das, was du dafür brauchst:', 'Буду рада вашим комментариям', 'Как вам такая идея на ужин?']) assert.equal(name(`${x}\n150 g Erdbeeren\n185 g Gelierzucker`), '', x);
   assert.equal(name('Die Beste Kürbis Suppe mit knusprigen Kichererbsen 🧡\nZutaten:\n1 Hokkaido Kürbis\n265 g Kichererbsen\nDas ganze Rezept findest du auf meinem Blog unter „Kürbis Curry“'), 'Kürbis Suppe mit knusprigen Kichererbsen');
 });
+
+test('Mehrere Gerichte ohne „Zutaten“ darüber: „FALAFEL 2-3 Personen“, ein zweites Gericht nach den Schritten, eine Beilage', () => {
+  const drei = ohneKi('Naan, Falafel und Hummus ganz einfach selber machen!\n\nBEZUGSQUELLEN\nMeine Mehle & Getreide shop.example.de - Code: KOCH10\n\nFALAFEL 2-3 Personen\n220g Kichererbsen, abgetropft\n1 Handvoll Petersilie, gehackt\n3-4 EL Mehl\nSalz, Pfeffer, Kreuzkümmel\n\nKichererbsen grob pürieren und in eine Schüssel geben. Teig zugedeckt ca. 45min kühl ruhen lassen.\n\nHUMMUS 3-4 Personen\n220g Kichererbsen, abgegossen\n2 EL Tahini (Sesammus)\n2 EL Zitronensaft\n4 EL Olivenöl\n\nAlle Zutaten pürieren und mit Gewürzen abschmecken.\n\nNAAN Pfannenbrot 4-5 Personen\n320g Weizenmehl 405 oder 550\n1 TL Zucker\n100 ml Milch\n130 g Naturjoghurt\n\nMehl und Zucker in eine Schüssel geben. 30 min zugedeckt ruhen lassen.');
+  assert.deepEqual([drei.dish, drei.others, zeige(drei), drei.steps.length], ['Falafel', 2, ['220 g Kichererbsen', '1 Handvoll Petersilie', '3–4 EL Mehl', 'Salz', 'Pfeffer', 'Kreuzkümmel'], 1]);
+  const keto = readSource('Кето салаты на праздник\n\nКето Селедка под шубой:\nСеледка - 200 гр.\nМорковь - 100 - 120 гр.\nАвокадо - 1шт.(240-260 гр.)\nМайонез - 150-200 гр.\n\nКБЖУ 100 гр:\n541/б 20/ж 60/у18\n\nИнсрукции:\n1) Отварить яйца, морковь отправляем в духовку\n3) Смешиваем тертый хрен с желатином и разливаем по формам\n4) Нарезаем селедку, лук\n5) отправляем в холодильник на ночь\n\nКето оливье:\nЗапеченное мясо - 200 гр.\nКреветки - 100 гр.\nЯйца - 2 шт.\nМайонез - 150 гр.\n\n1) отвариваем яйца, креветки\n2) запекаем мясо в духовке 20 минут\n3) Нарезаем все ингредиенты');
+  const r = recipeFromSource(keto, 'ru');
+  assert.deepEqual([r.dish, r.others, r.ingredients.length, r.steps.length], ['Кето Селедка под шубой', 1, 4, 4]);
+  const gulasch = ohneKi('Gulasch. Ein Klassiker.\n\nZutaten für 2-4 Personen\n1kg Rindsschulter\n1kg Zwiebeln\n900ml Wasser\n\nKartoffelpüree (für 2 Personen)\n1kg Kartoffeln (mehligkochend)\n50g Butter\n300ml Milch\nSalz');
+  assert.deepEqual(mitGruppe(gulasch).slice(2), ['900 ml Wasser', 'Kartoffelpüree: 1 kg Kartoffeln (mehligkochend)', 'Kartoffelpüree: 50 g Butter', 'Kartoffelpüree: 300 ml Milch', 'Kartoffelpüree: Salz']);
+});
+
+test('Überschriften: „Grocery list:“, „REZEPT:“, „What’s inside:“, „PESTO INGREDIENTS: …“, „Коржи“, „Ingredients“ mitten in der Liste', () => {
+  const zwei = ohneKi('Maultaschen\nEinkaufsliste:\n1 kg Hackfleisch\n6 Zwiebeln\n4 Eier\nZubereitung:\n6 Zwiebeln in Würfel schneiden\nAlles gut vermischen\n\nGrocery list:\n1 kg minced meat\n6 onions\n4 eggs\nPreparation:\nCut 6 onions into cubes\nMix everything well');
+  assert.deepEqual([zeige(zwei), zwei.steps.length], [['1 kg Hackfleisch', '6 Zwiebeln', '4 Eier'], 2]);
+  const ei = ohneKi('Die perfekten Käsespätzle 🧀\nREZEPT:\n400 g Mehl\n3-4 Eier\nSalz\n150 ml Sprudelwasser\nMuskat\n\nEmmentaler\nBergkäse\nSchnittlauch\n\n🛒 Meine Pfannen-Empfehlungen\nhttps://example.org/pfanne');
+  assert.deepEqual(zeige(ei), ['400 g Mehl', '3–4 Eier', 'Salz', '150 ml Sprudelwasser', 'Muskat', 'Emmentaler', 'Bergkäse', 'Schnittlauch']);
+  const orzo = recipeFromSource(readSource('Creamy Chicken & Orzo\n\nWhat’s inside:\n• Juicy chicken thighs\n• Tender orzo pasta\n• Fresh baby spinach\n• Crumbled feta\n\nHow to make it:\n– Sauté onion + chicken till golden\n– Simmer covered 12–13 mins'), 'en');
+  assert.deepEqual([orzo.ingredients.length, orzo.steps.length], [4, 2]);
+  const pesto = recipeFromSource(readSource('RECIPE!\n\nIngredients:\n- 7 to 8 bone in chicken thighs that have been pat down and seasoned with pepper and a generous amount of salt\n- 4 Tbsp butter divided. 2 Tbsp to cook the chicken and 2 Tbsp to add when cooking the orzo\n- 3 Tbsp pesto\n\nPESTO INGREDIENTS: 3 garlic cloves, 4 cups basil, 1/2 tsp salt'), 'en');
+  assert.deepEqual([pesto.ingredients.map((i) => i.group), pesto.ingredients[0].amount, pesto.ingredients[1].note], [['', '', '', 'Pesto', 'Pesto', 'Pesto'], 7, 'divided, 2 Tbsp to cook the chicken, 2 Tbsp to add when cooking the orzo']);
+  const torte = recipeFromSource(readSource('Торт Медовик\nИнгредиенты:\n\nКоржи\n\n500 г муки\n200 г сахара\n3 яйца\n\nКрем\n\n400 мл молока\n3 яйца\nВареная сгущенка-1б.(380г)'), 'ru');
+  assert.deepEqual([[...new Set(torte.ingredients.map((i) => i.group))], torte.ingredients[5].amount, torte.ingredients[5].unit], [['Коржи', 'Крем'], 1, 'банка']);
+  const naan = ohneKi('Naan\nZUTATEN FÜR 8 NAAN:\nFür den Teig\n300 g Weizenmehl\nIngredients\n3 EL Joghurt\n1 EL Öl\n130 ml Milch');
+  assert.deepEqual(zeige(naan), ['300 g Weizenmehl', '3 EL Joghurt', '1 EL Öl', '130 ml Milch']);
+});
+
+test('Links, Werbung und Vorstellung des Kanals unter dem Rezept sind weder Zutat noch Schritt noch Tipp', () => {
+  const r = ohneKi('Käsespätzle\nZutaten:\n200 g Weizenmehl\n2 Eier\n1/2 Bund Schnittlauch\n\nEigen Werbung\n\nMeine Backutensilien (*Amazon Links)\n\nKnoblauchpresse mit Abstreifer: https://example.org/a\nBackstein: https://example.org/b\n\nDelicate OREO Cheesecake in 30 minutes\n💖 Just melts in your mouth\nhttps://youtu.be/zwE6U11NlNg\n\nMein Name ist Thomas und ich bin gelernter Koch seit jetzt schon 20 Jahren.\nIn meinen Youtube Videos möchte ich mein Wissen und meine Freude an gutem Essen mit euch teilen und auch immer ein paar Tipps und Tricks verraten.\n\nLinks die mit einem Sternchen (*) gekennzeichnet sind führen zu amazon.de. Am Preis ändert sich für dich nichts.');
+  assert.deepEqual([zeige(r), r.steps, r.tips], [['200 g Weizenmehl', '2 Eier', '0.5 Bund Schnittlauch'], [], []]);
+});
+
+test('Zutaten mit eigener Anweisung, Pfeffer aus der Mühle und Leerzeilen zwischen allen Zeilen', () => {
+  assert.deepEqual(zeige(ohneKi('Spätzle\nZutaten:\n200 g Mehl\n2 Eier\nPfeffer aus der Mühle, Salz\n1 TL Butter')), ['200 g Mehl', '2 Eier', 'Pfeffer', 'Salz', '1 TL Butter']);
+  const suppe = ohneKi('400 g Hähnchenfleisch (in mundgerechten Stücken)\n\n1000 g Wasser\n\n1 TL Chinagewürz\n\netwas Pfeffer\n\n1 TL Sambal Oelek\n\n20 g Sojasoße\n\nAlles 15 Minuten kochen.');
+  assert.deepEqual([zeige(suppe).length, zeige(suppe)[3]], [6, 'Pfeffer']);
+  const gans = ohneKi('Zutaten für die Gans:\n1 Gans küchenfertig\n5 bis 5,5 Kilo mit Innereien\n100 ml Malzbier\n\nfür die Sauce\n1 Bund Suppengemüse\n\nFlügelspitzen von der Gans\n2 mittelgroße Zwiebeln\n\nfür die Klösse:\n4 kleinere Kartoffeln\n1 Brötchen vom Vortag\n\n1 EL Butter');
+  assert.deepEqual([[...new Set(gans.ingredients.map((i) => i.group))], gans.ingredients[0].note], [['Für die Gans', 'Für die Sauce', 'Für die Klösse'], '5 bis 5,5 Kilo mit Innereien']);
+});
