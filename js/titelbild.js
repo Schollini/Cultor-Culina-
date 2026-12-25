@@ -164,6 +164,7 @@ export async function tikTokPhotos(meta) {
   if (!meta) throw unreachable();
   let frames = (meta.isPhoto ? meta.images || [] : []).slice(0, 8).map((u) => [u]);
   if (!frames.length) frames = meta.frames?.length ? meta.frames : [[...(meta.covers || []), meta.cover].filter(Boolean)].filter((x) => x.length);
+  if (!frames.length) throw unreachable(); // Jeder Beitrag hat Bilder: Hier fehlen nur die Angaben
   return loaded(frames.map((urls) => twice(async () => {
     const blob = await firstOf(urls, viaWorker);
     if (!blob) throw unreachable();
@@ -227,6 +228,7 @@ async function look(photos, recipe, opts) {
     const [size, bars] = await Promise.all([Img.info(p.blob), Img.bars(p.blob)]).catch(() => []);
     return size && Math.min(size.w, size.h) >= 200 ? { ...p, size, bars } : null;
   }))).filter(Boolean).sort((a, b) => (b.size.w * b.size.h) - (a.size.w * a.size.h));
+  if (photos.length && !all.length && !opts?.web) throw unreachable();
   // Dasselbe Bild in kleiner nicht noch einmal ansehen
   const list = all.filter((p, i) => !all.slice(0, i).some((o) => Img.unlike(o.size.print, p.size.print) < 6)).slice(0, 12);
   const small = await Promise.all(list.map((p) => Img.shrink(p.blob, VIEW_PX, null, 0.88)));
@@ -268,6 +270,17 @@ const templates = (seen) => {
     ...good.filter((v) => v.stage === 'cooking' && v.appeal >= 7).sort(byWorth((v) => v.appeal)),
   ];
 };
+// Wie das Gericht aussieht: in Worten für die Bild-KI (dishName, looks), als Bild für die Endkontrolle (like). Daran misst
+// sie, ob ein gemaltes Bild wirklich dieses Gericht zeigt. Ein Bild von der Zubereitung taugt dafür nicht
+async function model(seen, recipe) {
+  const { dishName, looks } = seen.find((v) => finished(v) && v.looks) || await AI.dishLooks(recipe);
+  const [best] = seen.filter((v) => finished(v) && v.wide).sort(byWorth((v) => v.appeal * 1.5 - v.wide.cost * 0.15));
+  return {
+    dishName,
+    looks,
+    like: best ? await Img.shrink(best.blob, 768, inside(best.wide.box, best.size), 0.85) : null,
+  };
+}
 // Vorlage für die zweite Fassung: ein anderes Bild nur, wenn es das fertige Gericht fast genauso gut zeigt
 const nextTemplate = ([a, b]) => (b && finished(b) && fit(b) >= fit(a) - 1.5 ? b : a);
 
@@ -279,14 +292,15 @@ const inside = (box, { rim }) => box.map((v, i) => (i < 2 ? Math.max(v, rim[i]) 
 export const PAINT_WAIT = 3600000;
 let paintPause = 0;
 export const usedUp = () => Date.now() < paintPause;
-// job merkt sich, warum kein Bild kam: trouble = Störung der Bild-KI, used = aufgebraucht. Später lohnt ein neuer Versuch
+// job enthält, wie das Gericht aussieht (model). Es merkt sich auch, warum kein Bild kam: trouble = Störung der Bild-KI,
+// used = aufgebraucht. Später lohnt ein neuer Versuch
 async function paint(job, recipe, v, attempt) {
   if (usedUp()) { job.used = true; return null; }
   const task = !v ? 'neu' : v.held || v.stage === 'cooking' ? 'anrichten' : 'putzen';
   try {
     const photo = v ? await Img.shrink(v.blob, PAINT_PX, inside(v.wide.box, v.size), 0.9) : null;
     const cutlery = !!v && v.things.some((t) => t.label === 'cutlery' && overlap(t.box, v.wide.box));
-    const blob = await AI.paintCover(task, recipe, photo, { attempt, cutlery });
+    const blob = await AI.paintCover(task, recipe, photo, { attempt, cutlery, dishName: job.dishName, looks: job.looks });
     // Aus noch nicht fertigem Essen wird ein neues Bild: Das ist kein Bild aus dem Original mehr
     return { blob, ai: v?.stage === 'finished' ? 'clean' : 'new', credit: v?.credit };
   } catch (ex) {
@@ -310,21 +324,23 @@ async function cutDoubt(v) {
 }
 
 // ---------- Prüfen
-async function check(covers, recipe) {
+async function check(covers, recipe, { like = null, looks = '' } = {}) {
   const list = covers.filter(Boolean);
   if (!list.length) return [];
   const small = await Promise.all(list.map((c) => Img.shrink(c.blob, VIEW_PX, null, 0.88)));
-  const answer = await twice(() => AI.checkCovers([...small, ...list.flatMap((c) => c.spots || [])], recipe));
+  const answer = await twice(() => AI.checkCovers([...small, ...list.flatMap((c) => c.spots || [])], recipe, { like, looks }));
   let next = list.length;
   return list.map((c, i) => {
     const spots = (c.spots || []).map(() => { next += 1; return answer[next - 1]; });
-    return { ...c, ...answer[i], clean: answer[i].clean && spots.every((x) => x.clean) };
+    return { ...c, ...answer[i], clean: answer[i].clean && spots.every((x) => x.clean), free: c.ai === 'new' && !!like };
   });
 }
+// Ohne Vorlage gemalt (free), obwohl das Original das Gericht zeigt: Dann muss es ihm wirklich gleichen
+const untrue = (c) => c.free && c.match < 8;
 // Ob das Gericht ganz im Bild ist, weiß die App bei einem guten echten Foto (rank 2) selbst, und „unnatürlich“
 // kann nur Gemaltes sein: Fallendes Basilikum auf einem echten Foto ist kein Fehler.
-// Internetfotos zeigen ein fremdes Gericht: Von allein kommt nur ein sehr gutes und sehr ähnliches ins Rezept
-const passed = (c) => c.clean && (!c.cut || (c.rank === 2 && !c.web)) && !(c.ai && c.odd) && Math.min(c.match, c.appeal) >= (c.web ? 8 : 6);
+// Internetfotos zeigen ein fremdes Gericht: Von allein kommt nur ein sehr gutes und sehr ähnliches ins Rezept.
+const passed = (c) => c.clean && (!c.cut || (c.rank === 2 && !c.web)) && !(c.ai && c.odd) && Math.min(c.match, c.appeal) >= (c.web ? 8 : 6) && !untrue(c);
 // Bei ähnlich schönen Bildern gewinnt das gute echte Foto, danach das aufbereitete aus dem Original. Zu nahe oder
 // kleine echte Fotos, nur nach dem Rezept Gemaltes und Internetfotos müssen deutlich schöner sein
 const lead = (c) => (c.ai === 'clean' ? 0 : c.rank === 2 && !c.web ? 4 : -1.5);
@@ -356,10 +372,13 @@ async function webPhotos(recipe, max) {
 }
 
 // ---------- Titelbild von allein
-// Gibt { blob, ai, credit } zurück, null ohne passendes Bild und { failed: true }, wenn die KI nicht erreichbar war
-// (used: die kostenlosen KI-Bilder sind aufgebraucht).
+// Gibt { blob, ai, credit, why } zurück, null ohne passendes Bild und { failed: true }, wenn die KI nicht erreichbar war
+// (used: die kostenlosen KI-Bilder sind aufgebraucht). why, nur bei einem Bild nach dem Rezept: none = das Original hat
+// kein Bild, unseen = das fertige Gericht ist darauf nicht zu sehen, trouble = sein Bild ließ sich gerade nicht
+// aufbereiten, plain = es wurde nicht schön genug.
 // last: letzter Versuch, dann lieber ein Internetfoto als weiter auf die Bild-KI warten
-export async function makeCover(photos, recipe, { last = false } = {}) {
+// original: nur, wenn das Original das fertige Gericht zeigt, sonst null
+export async function makeCover(photos, recipe, { last = false, original = false } = {}) {
   const job = {};
   const failed = () => ({ failed: true, used: !!job.used });
   let seen;
@@ -369,6 +388,9 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
   const doubt = doubtful(seen).find((v) => !solid || v.doubt.cost < real.real.cost - 3);
   const from = templates(seen);
   const shown = !!real || from.some(finished); // das fertige Gericht ist brauchbar zu sehen
+  if (original && !shown) return null;
+  try { Object.assign(job, await model(seen, recipe)); } catch { return failed(); }
+  const done = async (c) => ({ ...await finish(c), ...(c.ai === 'new' ? { why: !photos.length ? 'none' : !shown ? 'unseen' : job.trouble ? 'trouble' : 'plain' } : {}) });
   const rounds = [
     // Ein gutes echtes Foto allein; ein mäßiges zusammen mit der aufbereiteten Fassung; ohne fertiges
     // Gericht auch gleich das Bild nach dem Rezept
@@ -382,14 +404,14 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
   for (const round of rounds) {
     try {
       const made = await Promise.all(await round());
-      tried.push(...await check(made, recipe));
+      tried.push(...await check(made, recipe, job));
       const best = bestOf(tried);
-      if (best) return await finish(best);
+      if (best) return await done(best);
     } catch { job.trouble = true; break; }
   }
   // Nichts war rundum gut: das beste Bild ohne Personen und Schrift, auf dem das Gericht ganz zu sehen ist
-  const rest = tried.filter((c) => c.clean && !c.cut && !c.web && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
-  if (rest) return finish(rest);
+  const rest = tried.filter((c) => c.clean && !c.cut && !c.web && !untrue(c) && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
+  if (rest) return done(rest);
   return job.trouble || job.used ? failed() : null;
 }
 
@@ -399,6 +421,7 @@ export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
   const job = {};
   const nr = 1 + Math.floor(Math.random() * 90); // jedes Mal andere Fassungen
   const seen = photos.length ? await look(photos, recipe) : [];
+  Object.assign(job, await model(seen, recipe));
   const from = templates(seen);
   const made = await Promise.all([
     ...seen.filter((v) => finished(v) && v.real && v.real.seen >= 0.8 && v.real.side >= 360).sort(byWorth((v) => v.appeal - v.real.cost * 0.3)).slice(0, 3).map((v) => cut(v)),
@@ -408,7 +431,7 @@ export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
     ...(fromVideo && from.length ? [] : [paint(job, recipe, null, nr), webPhotos(recipe, 2).catch(() => [])]),
     ...(from.length ? [] : [paint(job, recipe, null, nr + 1)]),
   ]);
-  const good = (await check(made.flat(), recipe)).filter((c) => c.clean && c.match >= 5 && (!c.web || c.appeal >= 7));
+  const good = (await check(made.flat(), recipe, job)).filter((c) => c.clean && c.match >= 5 && (!c.web || c.appeal >= 7));
   if (!good.length && (job.trouble || job.used)) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
   return Promise.all(good.sort(byWorth(worth)).slice(0, 8).map(finish));
 }
@@ -418,11 +441,11 @@ export async function coverChoices(photos, recipe, { fromVideo = false } = {}) {
 export async function coverFromPhoto(blob, recipe, attempt = 1) {
   const [v] = await look([{ blob }], recipe);
   if (!v || v.stage === 'none' || !v.wide) return null;
-  const job = {};
+  const job = await model([v], recipe);
   const good = v.stage === 'finished' && realRank(v, v.real);
   const made = [good && cut(v), good !== 2 && paint(job, recipe, v, attempt)];
-  let tried = await check(await Promise.all(made), recipe);
-  if (!bestOf(tried)) tried = [...tried, ...await check([await paint(job, recipe, v, attempt + 1)], recipe)];
+  let tried = await check(await Promise.all(made), recipe, job);
+  if (!bestOf(tried)) tried = [...tried, ...await check([await paint(job, recipe, v, attempt + 1)], recipe, job)];
   const best = bestOf(tried) || tried.filter((c) => c.clean && !c.cut).sort(byWorth(worth))[0];
   if (!best && (job.trouble || job.used)) throw new AI.AiError('Die Bild-KI ist gerade nicht erreichbar.');
   return best ? finish(best) : null;

@@ -85,7 +85,7 @@ function gemini(t, antwort) {
   AI.setKey('lokaler-testschluessel');
   const log = [];
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
-    log.push({ modell: decodeURIComponent(String(url).match(/models\/([^:]+):/)?.[1] || ''), body: opts?.body && typeof opts.body === 'string' ? JSON.parse(opts.body) : opts?.body, url: String(url) });
+    log.push({ modell: decodeURIComponent(String(url).match(/models\/([^:]+):/)?.[1] || ''), body: opts?.body && typeof opts.body === 'string' ? JSON.parse(opts.body) : opts?.body, headers: opts?.headers, url: String(url) });
     const a = antwort(log.length);
     return a instanceof Response ? a : Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(a) }] } }] });
   });
@@ -123,6 +123,33 @@ test('Ansehen: die wenigen Anfragen der großen Modelle bleiben für die Rezepte
   assert.equal(modelle.length, 9); // jedes der drei Modelle dreimal, mit Pausen dazwischen
 });
 
+test('Ansehen: Die Bild-KI bekommt eine Beschreibung nach Bild, Zutaten und Schritten, auch wenn der Name nicht stimmt', async (t) => {
+  const log = gemini(t, () => ({ images: [{ index: 0, stage: 'none' }], dishName: 'rice paper rolls.', looks: ' golden baked rice paper rolls: "chicken" ' }));
+  const rezept = { title: 'Bei ESN und Oace den', ingredients: [{ name: 'Reispapier' }], steps: [{ text: 'Reispapier füllen und rollen.' }] };
+  const [v] = await AI.viewPhotos([foto()], rezept);
+  assert.deepEqual([v.dishName, v.looks], ['rice paper rolls', 'golden baked rice paper rolls chicken']);
+  const text = log[0].body.contents[0].parts.at(-1).text;
+  assert.match(text, /Zutaten: Reispapier\. Zubereitung: Reispapier füllen und rollen\./);
+  assert.match(text, /Name des Rezepts kann unpassend sein/);
+  assert.deepEqual(await AI.dishLooks(rezept), { dishName: 'rice paper rolls', looks: 'golden baked rice paper rolls chicken' }); // ohne Bild
+  assert.equal(log[1].body.contents[0].parts.length, 1);
+  // Internetfotos brauchen das nicht
+  await AI.viewPhotos([foto()], rezept, { web: true });
+  assert.ok(!log[2].body.generationConfig.responseJsonSchema.properties.looks);
+});
+
+test('Prüfen: Das Bild aus dem Original geht als Vergleich mit, geprüft wird es nicht', async (t) => {
+  const log = gemini(t, () => ({ images: [{ index: 0, people: false, writing: false, icons: false, cropped: false, odd: false, match: 2, appeal: 9, dish: [1, 1, 900, 900] }] }));
+  const [c, ...rest] = await AI.checkCovers([foto()], REZEPT, { like: foto(), looks: 'rice paper rolls' });
+  assert.deepEqual([c.match, rest.length], [2, 0]);
+  const { parts } = log[0].body.contents[0];
+  assert.deepEqual(parts.filter((x) => x.text).slice(0, 2).map((x) => x.text), ['Bild 0:', 'Vergleichsbild:']);
+  assert.equal(parts.filter((x) => x.inline_data).length, 2);
+  assert.match(parts.at(-1).text, /1 mögliche Titelbilder[\s\S]*so sieht das fertige Gericht aus: rice paper rolls[\s\S]*Vergleichsbild ist kein Titelbild/);
+  await AI.checkCovers([foto()], REZEPT);
+  assert.doesNotMatch(log[1].body.contents[0].parts.at(-1).text, /Vergleichsbild/);
+});
+
 test('Prüfen: nur ein klares Nein zu Personen und Schrift zählt', async (t) => {
   const gut = { people: false, writing: false, icons: false, cropped: false, odd: false, match: 9, appeal: 8, dish: [100, 100, 900, 900] };
   gemini(t, () => ({ images: [{ index: 0, ...gut }, { index: 1, ...gut, people: true }, { index: 2, ...gut, writing: true }, { index: 3, ...gut, icons: true }, { index: 4, ...gut, people: undefined }] }));
@@ -131,21 +158,38 @@ test('Prüfen: nur ein klares Nein zu Personen und Schrift zählt', async (t) =>
   assert.deepEqual([r[0].cut, r[0].odd, r[5].cut, r[5].odd], [false, false, true, true]);
 });
 
+// Das Formular geht als fertige Bytes hinaus (Safari verschickt Dateien in Formularen manchmal leer)
+const formular = ({ body, headers }) => new Response(body, { headers }).formData();
 test('Bild-KI: schickt Titel, Hauptzutaten und Vorlage an den eigenen Dienst', async (t) => {
   const log = gemini(t, () => new Response(foto(), { headers: { 'content-type': 'image/jpeg' } }));
   const b = await AI.paintCover('putzen', REZEPT, foto(), { attempt: 2 });
   assert.ok(b.type.startsWith('image/'));
   assert.equal(log[0].url, `${AI.TIKTOK_WORKER}/bild`);
-  const f = log[0].body;
+  assert.ok(log[0].body instanceof Uint8Array);
+  const f = await formular(log[0]);
   assert.deepEqual([f.get('aufgabe'), f.get('gericht'), f.get('versuch')], ['putzen', 'Honig-Chipotle-Quesadillas (honey chipotle quesadillas)', '2']);
   assert.equal(f.get('zutaten'), 'Hähnchenbrust, Tortillas, Käse, Ölsardinen');
-  assert.ok(f.get('bild').size > 0);
+  assert.deepEqual([f.get('bild').size, f.get('bild').type], [4, 'image/jpeg']);
+});
+
+test('Bild-KI: bekommt eine Beschreibung des Gerichts, wenn es eine gibt, sonst nichts dazu', async (t) => {
+  const log = gemini(t, () => new Response(foto(), { headers: { 'content-type': 'image/jpeg' } }));
+  const looks = 'golden baked rice paper rolls filled with chicken and cheese, topped with chives';
+  await AI.paintCover('neu', { ...REZEPT, title: 'Bei ESN und Oace den' }, null, { looks });
+  await AI.paintCover('neu', REZEPT, null, { looks: `${looks}, served with a very long list of other things` });
+  await AI.paintCover('putzen', { ...REZEPT, title: 'Bei ESN und Oace den', imageQuery: [] }, foto(), { looks, dishName: 'rice paper rolls' });
+  await AI.paintCover('putzen', REZEPT, foto(), { looks, dishName: 'rice paper rolls' });
+  const [f, lang, ohneName, mitName] = await Promise.all(log.map(formular));
+  // Mit Foto zählt das Foto: nur der Name, und zwar der des Rezepts, wenn er von der KI stammt
+  assert.deepEqual([ohneName.get('gericht'), mitName.get('gericht')], ['rice paper rolls', 'Honig-Chipotle-Quesadillas (honey chipotle quesadillas)']);
+  assert.deepEqual([f.get('gericht'), f.get('zutaten'), f.has('bild')], [looks, '', false]);
+  assert.equal(lang.get('gericht'), looks); // endet nie mittendrin
 });
 
 test('Bild-KI: Besteck, das im Essen steckt, soll weg, auch bei langen Titeln', async (t) => {
   const log = gemini(t, () => new Response(foto(), { headers: { 'content-type': 'image/jpeg' } }));
   await AI.paintCover('putzen', { ...REZEPT, title: 'Omas allerbester '.repeat(8) }, foto(), { cutlery: true });
-  const dish = log[0].body.get('gericht');
+  const dish = (await formular(log[0])).get('gericht');
   assert.ok(dish.startsWith('Omas allerbester') && dish.endsWith(', no fork, no knife, no spoon') && dish.length <= 120, dish);
 });
 
