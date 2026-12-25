@@ -135,6 +135,8 @@ const LOOSE = /^(nach geschmack|to taste|по вкусу|сколько пона
 const FOR_WHAT = /^((?:zum|zur|für (?:die|den|das)|for(?: the)?|для) \p{L}{3,})(?: ?[:–-] ?| )(?=[\p{L}\d½¼¾⅓⅔])(.+)$/iu;
 
 // „Esslöffel“ → { id: 'tbsp', unit: 'EL' }. Unbekannte Einheiten behalten ihre Schreibweise und haben keine id.
+// „1 pck“, „1 prise“, „2 zehen“: deutsche Einheiten groß
+const GERMAN_UNIT = /^(?:msp|pck|pckg|stc?k|bd|stg|btl|pkte?|prisen?|zehen?|dosen?|packung(?:en)?|päckchen|becher|tassen?|gl[aä]s(?:er)?|bund|scheiben?|stück(?:e|chen)?|stangen?|stängel|handvoll|tüten?|beutel|flaschen?|würfel|blatt|blätter|zweige?|kugeln?|köpfe|kopf|knollen?|messerspitzen?|tropfen|spritzer|schuss|schalen?|kellen?|rollen?|tafeln?|tuben?|liter|gramm)$/;
 export function unitOf(word) {
   const w = String(word ?? '').trim().replace(/\.$/, '');
   const hit = UNIT_TESTS.find(([, re]) => re.test(w));
@@ -142,7 +144,8 @@ export function unitOf(word) {
   if (hit[2]) return { id: hit[0], unit: hit[2] };
   if (/^ст$/i.test(w)) return { id: hit[0], unit: 'стак.' };
   if (w.length > 2 && /\p{L}/u.test(w) && w === w.toUpperCase()) return unitOf(/[А-ЯЁ]/.test(w) || /^(?:lbs?|oz|pcs|pints?|quarts?)$/i.test(w) || Object.values(NAMES.en).includes(w.toLowerCase().replace(/s$/, '')) ? w.toLowerCase() : w.charAt(0) + w.slice(1).toLowerCase()); // „1 PACKUNG“
-  return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stc?k|st|шт|зубч?|стак|ст|щепот|десерт\.л|pkte?|btl|fl|gl|tas|bd|stg|qt|gal|пак|пач|пуч|гол|щеп|уп)$/i.test(w) ? `${w}.` : w };
+  const shown = GERMAN_UNIT.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+  return { id: hit[0], unit: /^(?:msp|pck|pckg|pkg|stc?k|st|шт|зубч?|стак|ст|щепот|десерт\.л|pkte?|btl|fl|gl|tas|bd|stg|qt|gal|пак|пач|пуч|гол|щеп|уп)$/i.test(w) ? `${shown}.` : shown };
 }
 
 // Schreibweise der Grundeinheiten in der Sprache der App
@@ -215,6 +218,8 @@ function splitNote(text) {
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, один: 1, одна: 1, одно: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5 };
 // Was beim Lesen einer Zutatenzeile stört, kommt weg oder bekommt die übliche Schreibweise
 const SMOOTH = [
+  [/(\p{L}{2}) ?[~≈] ?(?=\d)/gu, '$1 - ca. '], // „Майонез ~ 100“
+  [/(\p{L}{2})&(?= \p{L})/gu, '$1 &'], // „Salz& Pfeffer“
   [/^(\d{1,2})[.,] (\d) (?=стакан|cups?|tassen?|kg|кг)/iu, '$1,$2 '], // „2. 5 стакана“
   [/^\d{1,2}(?:[.)]|\.\)) +(?=\S)/, ''], // „1. Quark — 1 Packung“: Das ist die Nummer der Zeile
   [/\[([^[\]]*)\]/g, '($1)'],
@@ -358,7 +363,7 @@ const parsed = memo((line) => {
   if (m && !/\d.* (?:oder|or|или|або)$|(?:^|\s)[\d½]+ \p{L}+$/iu.test(m[1])) return out(1, 0, false, unitOf(m[2].replace(/^small /i, '')), m[1]);
   m = s.length < 140 && TAIL(s);
   const t = m?.groups;
-  if (t && (t.unit || (/[—–:=-] ?\S*$/.test(s) && !YEAR.test(t.b || t.a))) && !/\([^)]*$|^\d+ ?(?:порци|portion|serving|person|персон)/iu.test(t.name) && (!/^\p{Lu}/u.test(t.state || '') || SORT.test(t.state))) {
+  if (t && (t.unit || (/[—–:=-] ?(?:ca\. )?\S*$/.test(s) && !YEAR.test(t.b || t.a))) && !/\([^)]*$|^\d+ ?(?:порци|portion|serving|person|персон)/iu.test(t.name) && (!/^\p{Lu}/u.test(t.state || '') || SORT.test(t.state))) {
     const u = t.unit ? unitOf(t.unit) : { id: '', unit: '' };
     const also = t.inside && MEASURED.test(u.id) ? parsed(`${t.inside} x`) : null;
     const twice = also?.unit && also.name === 'x'; // „Mehl 250 g (2 cups)“

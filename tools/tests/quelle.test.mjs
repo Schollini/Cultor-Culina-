@@ -593,3 +593,22 @@ test('Namen in GROSSBUCHSTABEN werden ruhig geschrieben, Abkürzungen bleiben gr
   Object.entries(ruhig).forEach(([laut, leise]) => assert.equal(calmName(laut), leise));
   ['BBQ Sauce', 'NY Cheesecake', 'XXL Burger', 'MSG', 'TK-Erbsen', 'Eier (Größe M)', 'ПП завтрак'].forEach((name) => assert.equal(calmName(name), name));
 });
+
+test('„in feine Streifen geschnitten“ wird auch ohne Komma zum Zusatz', () => {
+  const r = ohneKi('Zutaten:\n1 Hähnchenbrust (180-200 g) in kleine Stücke geschnitten\n1 Zwiebel fein gehackt\n2 Karotten geschält und gewürfelt\n200 g Schinken in Würfeln\n100 g geriebener Käse\nSalz& Pfeffer\n\nZubereitung:\nAlles mischen und 10 Minuten kochen.');
+  assert.deepEqual(r.ingredients.map((i) => [i.name, i.note]), [['Hähnchenbrust', '180-200 g, in kleine Stücke geschnitten'], ['Zwiebel', 'fein gehackt'], ['Karotten', 'geschält und gewürfelt'], ['Schinken', 'in Würfeln'], ['Geriebener Käse', ''], ['Salz & Pfeffer', '']]);
+  const en = ohneKi('Ingredients:\n2 cloves garlic minced\n1/4 cup sun dried tomatoes drained and chopped\n200 g pasta\n\nInstructions:\nCook the pasta for 10 minutes.\nAdd the garlic and tomatoes.', 'en');
+  assert.deepEqual(en.ingredients.map((i) => [i.name, i.note]), [['Garlic', 'minced'], ['Sun dried tomatoes', 'drained and chopped'], ['Pasta', '']]);
+});
+
+test('Große Zahlen ohne Einheit sind Gramm, die Tilde heißt „ungefähr“', () => {
+  const r = ohneKi('Запеканка с картошкой\nИнгредиенты\nКартофель - 700\nМясо - 630\nЛук - 170\nМайонез ~ 100\nЯйца - 2\nСоль по вкусу', 'ru');
+  assert.deepEqual([zeige(r), r.ingredients[3].about], [['700 г Картофель', '630 г Мясо', '170 г Лук', '100 г Майонез', '2 Яйца', 'Соль'], true]);
+  assert.deepEqual(zeige(ohneKi('Zutaten:\n200 g Mehl\n100 ml Milch\n200 Cocktailtomaten\n\nMischen und 10 Minuten backen.')), ['200 g Mehl', '100 ml Milch', '200 Cocktailtomaten']);
+});
+
+test('„Sooo, ihr braucht:“ ist die Zutatenliste, „Guten Appetit!“ nimmt den letzten Schritt nicht mit', () => {
+  const r = ohneKi('Süßkartoffeln aus dem Airfryer\n\nSooo, ihr braucht:\nSüßkartoffeln\nÖl\nSalz\n\nKartoffeln waschen und einstechen. Ölen und salzen.\n35 bis 45 Minuten bei 180° garen.\nKartoffeln aufschneiden und füllen. Guten Appetit!');
+  assert.deepEqual([zeige(r), saetze(r)], [['Süßkartoffeln', 'Öl', 'Salz'], ['Kartoffeln waschen und einstechen. Ölen und salzen.', '35 bis 45 Minuten bei 180° garen.', 'Kartoffeln aufschneiden und füllen.']]);
+  assert.deepEqual(saetze(ohneKi('Zutaten:\n4 Eier\n1 EL Öl\n\n3️⃣Die Eier verrühren.\n4️⃣5️Die Frittata 10 Minuten braten und servieren.')), ['Die Eier verrühren.', 'Die Frittata 10 Minuten braten und servieren.']);
+});
