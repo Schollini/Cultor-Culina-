@@ -1,7 +1,7 @@
 // Zutatenzeilen ohne KI lesen: so, wie sie in Beschreibungen, auf Rezeptseiten und in Kommentaren wirklich stehen
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { measuresIn, parseIngredient, splitAmounts, tidy, unitLabel, unitName, unitOf } from '../../js/mengen.js';
+import { UNIT, byLetter, measuresIn, parseIngredient, rx, splitAmounts, tidy, unitLabel, unitName, unitOf } from '../../js/mengen.js';
 
 // Zeile → Menge, Obergrenze, Einheit, Name, Zusatz
 const lies = (zeile) => { const i = parseIngredient(zeile); return [i.amount, i.amountMax, i.unit, i.name, i.note]; };
@@ -370,3 +370,22 @@ test('Punktreihen, „Ein Päckchen …“, Kilo mit drei Stellen und Becher auf
   ['Ein Klassiker aus Omas Küche', 0, 0, '', 'Ein Klassiker aus Omas Küche', ''],
   ['Ein Stück Heimat', 0, 0, '', 'Ein Stück Heimat', ''],
 ]));
+
+// rx() und byLetter() machen die Muster nur schneller übersetzbar. Was sie finden, darf sich nicht ändern
+test('Die schnelle Fassung eines Musters findet dasselbe wie die ausführliche', () => {
+  const zeilen = ['500 g Mehl', 'Für den Teig: 2 Eier', 'Öl, Äpfel & Übriges', 'WEISSE Schokolade', 'Мука — 500 г, сіль', 'ЙОГУРТ, Ёлка, Їжа', 'Şeker, łyżka, crème fraîche', 'м’ята / мʼята', '½ TL Salz', '1️⃣ Teig kneten 🥚🥚 Eier', 'Ελιές 100 g', 'سكر 100', '砂糖 100 g', '• – … !', '', '   ', 'a', 'Ä', '2²³ x', '⅓ чашки'];
+  const muster = [/\p{L}+/giu, /\p{L}+/gu, /[^\p{L}]+/giu, /\P{L}+/gu, /[\p{L}\d-]+/giu, /[^\p{L}\p{N}]+/gu, /(?:^|[^\p{L}])(\p{L}{3,})(?!\p{L})/giu, /^\P{L}*\p{Lu}\p{Ll}+/gu, /\p{Lu}/gu, /\p{Ll}{2,}/gu, /\p{N}+ ?\p{L}/gu, /[\p{Lu}\d(]\S*/gu, /\s*\p{Extended_Pictographic}+(?=\s*\p{L})/gu, /ß|ss|ё/giu];
+  for (const re of muster) for (const z of zeilen) assert.deepEqual([...z.matchAll(rx(re))].map((m) => [m.index, ...m]), [...z.matchAll(re)].map((m) => [m.index, ...m]), `${re} in „${z}“`);
+  assert.equal(rx('^(\\p{L}+) \\[x\\]$', 'iu').exec('Mehl [x]')[1], 'Mehl');
+});
+test('Nach Anfangsbuchstaben gruppierte Wörter: gleiche Treffer in gleicher Reihenfolge', () => {
+  assert.equal(byLetter('g|gr|gramm|kg'), 'g(?:|r(?:|amm))|kg');
+  const worte = 'g|gr|gms?|gramm|(?:gut|gern)e?|grob|st(?:oß|öße)?|stück|с(?:т(?:ол)?)?\\. ?л|ст|a?b|abc|[xy]z|x y|x y z';
+  const alt = new RegExp(`^(?:${worte})`, 'iu');
+  const neu = new RegExp(`^(?:${byLetter(worte)})`, 'iu');
+  for (const w of ['g', 'gr', 'gm', 'gms', 'gramm', 'gute', 'gern', 'grob', 'st', 'stoß', 'Stöße', 'Stück', 'ст. л', 'стол.л', 'ст', 'с.л', 'ab', 'abc', 'b', 'xz', 'yz', 'x y', 'x y z', 'q', 'Gx']) assert.equal(w.match(neu)?.[0], w.match(alt)?.[0], w);
+  for (const [e, id] of [['g', 'g'], ['Gramm', 'g'], ['EL', 'tbsp'], ['Esslöffel', 'tbsp'], ['ст. л', 'tbsp'], ['ч/л', 'tsp'], ['Prisen', 'pinch'], ['зубчика', 'clove'], ['Sprühstöße', 'other']]) {
+    assert.equal(e.match(new RegExp(`^(?:${UNIT})$`, 'iu'))?.[0], e, e);
+    assert.equal(unitOf(e).id, id, e);
+  }
+});

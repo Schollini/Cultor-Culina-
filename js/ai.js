@@ -2,6 +2,7 @@
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
 import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
+export { warmUp } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
