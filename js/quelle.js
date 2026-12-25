@@ -750,7 +750,7 @@ function label(rows) {
     if (i === opens && !sec) sec = 'ingr';
     if (heads[i] && !STEP_NO.test(t)) under = null;
     const add = (text, kind, more = {}) => lines.push({ n: lines.length + 1, text, kind, group, block, para: (kind === 'step' ? under : null) ?? row.para ?? i, gap: !!row.gap, loose: !!row.loose, must: false, ...more });
-    if (back && back.para !== row.para) { group = back.group; back = null; }
+    if (back && (back.mark ? mark(i) === back.mark : back.para !== row.para)) { group = back.group; back = null; }
     if (row.kind) { // aus dem Rezept-Block der Seite
       if ((row.kind === 'step' && META.test(t) && words(t) <= 6) || (row.kind === 'ingr' && !parsed[i]?.amount && TOOLS.test(t) && headingOf(row.text)?.sec === 'end')) { add(row.text, 'text'); return; } // „Wartezeit ca. 48 Stunden“
       if (row.kind === 'ingr' && !block) block = 1;
@@ -860,7 +860,8 @@ function label(rows) {
         return;
       }
       if (inList) back = { para: row.para, group };
-      if (h) group = h.group;
+      else if (h && !h.sec && !h.rest && listed && !cooked && mark(i) && before()?.kind === 'ingr' && mark(i - 1) === mark(i) && next && mark(i + 1) !== mark(i) && counts(i + 1)) back = { mark: mark(i), group }; // „• Veggies:“ mit eigener Aufzählung „1. Karotten“. Beim nächsten „•“ geht die Liste weiter
+      if (h && !(inList && group && SPICES.test(h.group))) group = h.group; // „- Seasonings: 1 tbsp chili, 1 tsp salt“ mitten in der Marinade ist keine eigene Gruppe
       if (!h?.rest) { add(text, 'head'); return; }
       add(text.slice(0, text.length - h.rest.length).trim() || text, 'head');
       text = h.rest;
@@ -1302,6 +1303,8 @@ const noAd = (line) => { const rest = line.replace(AD_FRONT, ''); return rest ==
 // „Antwort auf @name DUBAI CHEESECAKE“ steht über Beiträgen, die auf einen Kommentar antworten
 const REPLY = rx(/^\P{L}*(?:antwort (?:auf|an)|repl(?:y|ying) to|ответ(?:ить|ы)?(?: на(?: комментарий)?)?(?: пользовател\p{L}*)?|відповідь(?: користувач\p{L}*)?) @\S+\s*/iu);
 
+const SPICES = rx(/^(?:(?:dry |all )?(?:seasonings?|spices)|(?:alle )?(?:gewürze|gewürzmischung)|(?:все )?(?:специи|приправы|спеції))$/iu);
+
 function textRows(text, loose = false) {
   const rows = [];
   let gap = false;
@@ -1309,6 +1312,7 @@ function textRows(text, loose = false) {
   const all = dashNumbers(keycaps(unstick(unglue(plainLetters(loose ? String(text ?? '') : copied(String(text ?? '').replace(REPLY, ''))).normalize('NFC').replace(/ *\u2800[ \u2800]*/g, '\n')) // Manche Texte setzen „ü“ aus zwei Zeichen zusammen und eine leere Zeile aus einem unsichtbaren
     .replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n').replace(JUNK, (x) => x.slice(0, 60)).replace(FANCY, (x) => x.normalize('NFKC'))
     .replace(/(^|[\s–—:(-])З(?= ?(?:ст|ч|стол\p{L}*|чайн\p{L}*)\.? ?(?:л|ложк))/gmu, (all, a) => `${a}3`) // „З ст.л. цукор“: Der Buchstabe sieht aus wie eine 3
+    .replace(/(\d) ?4(?=\. ?л(?:\P{L}|$))/gimu, '$1ч') // „Соль - 14.л“ meint „1ч.л“: Aus dem „ч“ wurde beim Tippen eine 4
     .replace(/(^|[\s(])od\. ?(?=[\p{L}\d½¼])/gu, '$1oder ').replace(/^(\P{L}*)n\. ?B\.? (\p{L}[^\n,]{1,40})$/gimu, '$1$2 (nach Belieben)').replace(/(\p{L}) n\. ?B\.?(?=[\s,)]|$)/gu, '$1 nach Belieben'))).split('\n')); // „n.B. Süße“, „6 TL San-apart od. 3 Pck. Sahnesteif“
   const short = loose ? [] : all.map(bare).filter((x) => x.length < 60);
   const behind = short.filter((x) => { const m = NAME_THEN(x); return m && (m[3] || m[4]) && m[0].length >= x.length - 12; }).length;
@@ -1624,6 +1628,7 @@ export function languageOf(src, data, lang = 'de') {
 // Texte, die die KI in der Originalsprache stehen ließ: Kyrillisches in einem deutschen Rezept, Sätze und Namen, die wörtlich so in der
 // Vorlage stehen. „Mozzarella“ heißt überall so, darum zählen Namen nur, wenn es die meisten betrifft
 const CYRILLIC = /[а-яёіїєґ]{3}/iu;
+const ENGLISH_FOOD = rx(/(?:^|[^\p{L}])(?:powder|garlic|onions?|flour|sugar|salt|pepper|oil|milk|chicken|beef|pork|fresh|ground|juice|lemons?|eggs?|water|breasts?|thighs?)(?!\p{L})/iu); // „Garlic Powder“
 export function leftAlone(recipe, src, lang) {
   const all = src.lines.map((l) => l.text).join(' ');
   const same = (text, least) => stems(text || '').length >= least && overlap(text, all) >= 0.9;
@@ -1633,7 +1638,7 @@ export function leftAlone(recipe, src, lang) {
   const look = (o, key, least = 0) => { if ((lang !== 'ru' && CYRILLIC.test(o[key] || '')) || (least && same(o[key], least))) spots.push([o, key]); };
   look(recipe, 'title', names ? 2 : 0);
   look(recipe, 'description', 4);
-  recipe.ingredients.forEach((i) => ['unit', 'name', 'note', 'group'].forEach((key) => look(i, key, names && key !== 'unit' ? 1 : 0)));
+  recipe.ingredients.forEach((i) => ['unit', 'name', 'note', 'group'].forEach((key) => look(i, key, key !== 'unit' && (names || (key === 'name' && lang !== 'en' && ENGLISH_FOOD.test(i.name))) ? 1 : 0)));
   recipe.steps.forEach((s) => look(s, 'text', 4));
   return spots;
 }
@@ -1832,7 +1837,8 @@ function checkAmount(i, line, mates, lines, lang, sameLang, certain) {
       const { x } = best;
       const cups = fromCups(i, x, line.text, lang);
       if (cups) return cups;
-      if (converted(i, x)) return { ...i, amountMax: i.amountMax > i.amount ? i.amountMax : 0, about: i.about || x.about || /^(?:cup|tbsp|tsp)$/.test(x.id), note: lang === 'en' ? i.note : noOunces(i.note) };
+      const even = (n) => (lang !== 'en' && /^(?:g|ml)$/.test(id) && n >= 20 ? evenly(n) : n); // „453,59 g“ aus „1 pound“
+      if (converted(i, x)) return { ...i, amount: even(i.amount), amountMax: i.amountMax > i.amount ? even(i.amountMax) : 0, about: i.about || x.about || /^(?:cup|tbsp|tsp)$/.test(x.id) || even(i.amount) !== i.amount, note: lang === 'en' ? i.note : noOunces(i.note) };
       if (x !== line.item && !x.text) return { ...i, amountMax: x.amountMax, about: i.about || !!line.item?.about }; // „1 Dose (400 g)“ als 400 g
       return from(x);
     }
@@ -1934,6 +1940,14 @@ function ingredientsOf(line, lang) {
 }
 // „0,75 pound“ und „16 ounces“ in Gramm, wenn eine Zeile nicht übersetzt werden konnte
 const METRIC = { oz: ['g', 28.35], lb: ['g', 453.6], floz: ['ml', 29.57], pint: ['ml', 473], quart: ['ml', 946], gallon: ['ml', 3785] };
+// „½ Saft Zitrone“ und „½ Stück Zitronensaft“ meinen den Saft einer halben Zitrone
+const FRUIT = { zitrone: 'Zitrone', limette: 'Limette', orange: 'Orange' };
+function squeezed(i) {
+  const of = (part) => ({ ...i, note: [part, ...i.note.split(', ').filter((x) => x && !new RegExp(part, 'iu').test(x))].join(', ') });
+  if (/^(?:saft|abrieb|schale)$/iu.test(i.unit)) return { ...of(capital(i.unit)), unit: '' };
+  const [, fruit, part] = (i.amount && /^(?:stück|stk\.?|)$/iu.test(i.unit) && i.name.match(/^(?:frische[rsn]? )?(zitrone|limette|orange)n(saft|abrieb|schale)$/iu)) || [];
+  return fruit ? { ...of(capital(part)), unit: '', name: `${FRUIT[fruit.toLowerCase()]}${(i.amountMax || i.amount) > 1 ? 'n' : ''}` } : i;
+}
 // Eine amerikanische Tasse fasst 240 ml. Flüssiges steht danach in Millilitern da, für das Übrige gilt, was eine Tasse davon wiegt
 const US_CUP = rx(/(?:^|[^\p{L}])cups?(?!\p{L})/iu);
 const PER_CUP = [
@@ -1949,7 +1963,11 @@ const PER_CUP = [
   ['g', 150, '\\p{L}*zwiebeln?|onions?|(?:rote |grüne |gelbe )?paprika(?:schoten?)?|bell peppers?|\\p{L}*beeren?|\\p{L}*berries'], ['g', 170, 'erbsen|peas|mais|corn|\\p{L}*bohnen|beans|kichererbsen|chickpeas|linsen|lentils'],
   ['g', 30, '\\p{L}*spinat|spinach|rucola|arugula|grünkohl|kale'],
 ].map(([id, per, names]) => [id, per, rx(`(?:^|[^\\p{L}])(?:${names})(?!\\p{L})`, 'iu')]);
-const evenly = (x) => { const step = x >= 100 ? 10 : x >= 20 ? 5 : 1; return Math.round(x / step) * step; };
+const evenly = (x) => {
+  const to = (step) => Math.round(x / step) * step;
+  const by = (step) => Math.abs(x - to(step));
+  return x >= 1500 ? to(50) : x >= 500 ? (by(10) < 0.5 ? to(10) : to(25)) : x >= 100 ? (by(25) < 2.6 ? to(25) : to(10)) : x >= 20 ? to(5) : Math.round(x);
+};
 function fromCups(i, x, text, lang) {
   if (lang !== 'de' || x?.id !== 'cup' || !x.amount || !US_CUP.test(text)) return null;
   const [id, per] = PER_CUP.find(([, , re]) => re.test(i.name)) || [];
@@ -1957,6 +1975,8 @@ function fromCups(i, x, text, lang) {
   const ratio = i.amount / (x.amount * per);
   if (!id || (/^(?:g|ml)$/.test(mine) && (mine === id || /^(?:g|ml)$/.test(id) && per === 240) && ratio > 0.7 && ratio < 1.4)) return null; // so umgerechnet stimmt es schon
   if (!/^(?:cup|g|ml|)$/.test(mine)) return null;
+  const told = measuresIn(text).find((y) => /^(?:g|ml)$/.test(y.id) && y.amount > x.amount * per * 0.5 && y.amount < x.amount * per * 2); // „5 cups short pasta (340-390 grams)“
+  if (told) return { ...i, amount: told.amount, amountMax: told.amountMax || 0, about: !!told.about, unit: unitLabel(told.id, lang), note: noOunces(i.note) };
   return { ...i, amount: evenly(x.amount * per), amountMax: x.amountMax ? evenly(x.amountMax * per) : 0, about: true, unit: unitLabel(id, lang), note: noOunces(i.note) };
 }
 // „(aus 32 oz)“, „entspricht 0,5 Tassen“: Umgerechnet braucht die alte Angabe niemand mehr
@@ -2075,8 +2095,9 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
   const str = (v) => String(v ?? '').trim().replace(/^\d{1,3}\| ?/, ''); // manchmal schreibt die KI die Zeilennummer mit ab
 
   // Zutaten: Zeile zuordnen, Mengen abgleichen, Erfundenes und Doppeltes weglassen
-  const told = list(data?.ingredients).map((i) => ({ line: num(i?.line), amount: num(i?.amount), amountMax: num(i?.amountMax), about: !!i?.about, unit: str(i?.unit), name: str(i?.name), note: str(i?.note), group: str(i?.group) }))
+  const told = list(data?.ingredients).map((i) => ({ line: num(i?.line), amount: num(i?.amount), amountMax: num(i?.amountMax), about: !!i?.about, unit: str(i?.unit), name: str(i?.name), note: str(i?.note), group: rightArticle(str(i?.group)) }))
     .filter((i) => i.name)
+    .map((i) => (lang === 'de' ? { ...i, unit: i.unit.replace(/^(?:stk|stck|st)\.?$/iu, 'Stück'), name: /^\p{L}+$/u.test(i.name) ? capital(i.name) : i.name } : i)) // „2 stk“, „300 ml schlagsahne“
     .map((i) => (/[/(]\p{L}{1,2}(?:\)|$)/u.test(i.name) ? { ...i, name: plural(i.name, i.amountMax || i.amount) } : i)) // „4 Gewürzgurke/n“
     .map((i) => { const x = i.amount || i.unit ? null : parseIngredient(i.name); return x?.amount && x.unit && x.name ? { ...i, amount: x.amount, amountMax: x.amountMax, about: x.about, unit: unitLabel(x.id, lang) || x.unit, name: x.name } : i; }) // „Prise Zucker“
     .map((i) => (!i.amount && ALONE_UNIT.test(i.unit) ? { ...i, amount: 1 } : i))
@@ -2084,7 +2105,8 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
     .map((i) => (i.unit && letters(plural(i.unit, 1)) === letters(plural(i.name, 1)) ? { ...i, unit: '' } : /\(\p{L}{1,2}\)$/u.test(i.unit) ? { ...i, unit: plural(i.unit, i.amountMax || i.amount) } : i)) // „1 Ei(er) Ei“, „1 Lorbeerblatt Lorbeerblatt“
     .flatMap((i) => { const parts = i.amount || i.unit ? [] : i.name.split(/, (?:und |and |и )?| (?:und|and|и|&) /u); return parts.length > 1 && parts.every((x) => PANTRY.test(x) && words(x) < 4) ? parts.map((name) => ({ ...i, name: lang === 'de' ? name : capital(name) })) : [i]; }) // „Salz, schwarzer Pfeffer“
     .map((i) => { const [, name, how] = i.name.match(/^(\p{L}[^,():\d]{1,40}), (\p{Ll}[^,():\d]{2,40})$/u) || []; return how && !/\p{Lu}/u.test(how) && !PANTRY.test(how) && !/^(?:und|oder|and|or|и|или) /u.test(how) ? { ...i, name, note: [how, i.note].filter(Boolean).join(', ') } : i; }) // „Tomaten, geschälte“
-    .map((i) => (ONLY_ABOUT.test(i.note) ? { ...i, note: '', about: true } : i));
+    .map((i) => (ONLY_ABOUT.test(i.note) ? { ...i, note: '', about: true } : i))
+    .map(squeezed);
   // Zählt die KI um eine Zeile daneben, stimmen fast alle Mengen in der Nachbarzeile
   const hits = (d) => told.filter((i) => i.amount && i.line && lines[i.line - 1 + d] && fitOf(i, lines[i.line - 1 + d]) === 2).length;
   const shift = [-1, 1].find((d) => hits(d) >= 3 && hits(d) >= hits(0) * 2) || 0;
@@ -2122,7 +2144,12 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
   ingredients = ingredients.filter((x) => !(x.line?.kind === 'text' && tinOf(x.line.text)) // Die Backform ist keine Zutat
     && !(x.line?.kind === 'step' && !x.i.unit && words(x.i.name) >= 3 && isAction(x.i.name)) && !(x.line?.kind === 'head' && !x.i.amount && (/:$/.test(x.i.name) || headingOf(x.i.name)?.sec))); // „Preheat oven to 375 F.“ und „Zutaten für 40 Stück:“ auch nicht
   const group = new Map(); // Name der KI für jede Gruppe der Vorlage
-  ingredients.forEach(({ i, line }) => { if (line?.group && i.group && !group.has(line.group)) group.set(line.group, TO_SERVE.test(line.group) && !sameLang ? { en: 'To serve', ru: 'Для подачи' }[lang] || 'Zum Servieren' : i.group); });
+  const parts = stretches(lines);
+  ingredients.forEach(({ i, line }) => {
+    if (!line?.group || !i.group) return;
+    const name = TO_SERVE.test(line.group) && !sameLang ? { en: 'To serve', ru: 'Для подачи' }[lang] || 'Zum Servieren' : i.group;
+    [parts[line.n - 1], line.group].forEach((key) => { if (!group.has(key)) group.set(key, name); });
+  });
   if (blind) ingredients = told;
   else {
     const fromList = (x) => ingredients.filter((y) => y !== x && y.line?.kind === 'ingr');
@@ -2310,12 +2337,18 @@ export function fillIn(recipe, ingredients, steps) {
   });
 }
 
+// „Für das Teig“: Beim Übersetzen verwechselt die KI manchmal den Artikel
+const ARTICLES = [['den', 'teig|boden|belag|guss|salat|auflauf|kuchen|dip|reis|sud|rand|überzug|spieß'], ['die', 'füllung|soße|sauce|marinade|creme|glasur|dekoration|deko|panade|brühe|suppe|mayonnaise|beilage|schicht|kruste|zubereitung'], ['das', 'topping|fleisch|gemüse|dressing|frosting|hähnchen|püree|pesto|hackfleisch|biskuit|servieren']];
+const rightArticle = (group) => group.replace(/^Für (?:den|die|das) (\p{L}+)$/u, (all, noun) => { const [article] = ARTICLES.find(([, words]) => new RegExp(`^(?:${words})$`, 'iu').test(noun)) || []; return article ? `Für ${article} ${noun}` : all; });
+// Zwei Teile einer Vorlage können gleich heißen („Teig:“ für Boden und Deckel). Jeder zusammenhängende Teil bekommt darum einen eigenen Schlüssel
+const stretches = (lines) => { let n = 0; return lines.map((l, k) => { if (k && l.group !== lines[k - 1].group) n += 1; return `${n}|${l.group}`; }); };
 // Gruppen einheitlich: Was in der Vorlage unter einer Überschrift steht, bekommt denselben Namen. Eine einzige Gruppe für alles ist keine.
 // names: Übersetzung der Überschriften, null bei gleicher Sprache
 function nameGroups(ingredients, lines, names) {
+  const parts = stretches(lines);
   ingredients.forEach((i) => {
     const own = lines[i.line - 1]?.group;
-    if (own && !(i.group && EXTRAS.test(bare(lines[i.line - 1].text)))) i.group = names ? names.get(own) || '' : own;
+    if (own && !(i.group && EXTRAS.test(bare(lines[i.line - 1].text)))) i.group = names ? names.get(parts[i.line - 1]) || names.get(own) || '' : own;
   });
   const all = new Set(ingredients.map((i) => i.group));
   if (all.size === 1) ingredients.forEach((i) => { i.group = ''; });
@@ -2511,6 +2544,7 @@ const nameOf = (s) => tidy(s.replace(/\s*[([*]\s*(?:anzeige|(?:unbezahlte )?werb
   .replace(/,\s+(?:которы\p{L}+|очень|der|die|das|den|that|which)\s.*$/iu, (all, at) => (at >= 6 ? '' : all)) // „Nudelauflauf, der immer gelingt“
   .replace(/\s+(?:rezept|recipe) (?:der welt|aller zeiten|ever)$/iu, '')
   .replace(/(\p{Ll}{3})- (?=\p{Lu}\p{Ll}{3})/gu, '$1-') // „Blätterteig- Flammkuchen“
+  .replace(/^(?:(?:[Ee]infach|[Ss]chnell|[Ss]aftig|[Ll]ecker|[Gg]esund|[Cc]remig|[Ff]luffig|[Kk]nusprig), ){1,3}(?:und )?(?=\p{Lu}\p{L}{4})/u, '') // „Einfach, Saftig, Karottenkuchen“
   .replace(/^(?:hier )?(?:das|die|der) (?:aller)?(?:beste|einfachste|leckerste|schnellste)[nrs]? (?:und \p{L}+ste[nrs]? )?(?=\p{Lu}\p{L}{3})(?!.*(?:der welt|aller zeiten))/iu, '')
   .replace(/^((?:.*\s)?(?:\p{Lu}|\d)[^\s]*|.*[а-яё])\s+(?:rezept|recipe|ricetta|tarifi|recette|receta|рецепт(?: с фото)?)$/iu, (all, name) => (/(?:^|\s)[\p{Lu}\d][^\s]*$|[а-яё]$/u.test(name) ? name : all))
   .replace(/\s+(?:на|on|bei|auf|von)\s+[^\s]+\.\p{L}{2,4}$/iu, '')

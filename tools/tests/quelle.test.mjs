@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, nameByFood, noStar, numberedText, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, leftAlone, mainFood, nameByFood, noStar, numberedText, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -1227,4 +1227,28 @@ test('Aus dem Video: Was nur beim Kochen genannt wird, kommt ohne Menge auf die 
   const namen = (open) => checkRecipe({ ingredients, steps }, src, { lang: 'de', open }).ingredients.map((i) => i.name);
   assert.deepEqual(namen(true), ['Pasta', 'Hackfleisch', 'Zwiebel', 'Olivenöl', 'Tomatenmark', 'Knoblauch', 'Salz', 'Pfeffer']);
   assert.deepEqual(namen(false), ['Pasta', 'Hackfleisch', 'Zwiebel', 'Olivenöl']);
+});
+
+test('Gruppen: Gewürzzeile in der Marinade, eigene Aufzählung mitten in der Liste, gleichnamige Teile, falscher Artikel', () => {
+  const butter = readSource('Butter Chicken\n\nFor the Marinade.\n-2 lb boneless chicken thighs, cubed\n-Seasonings: 1 tbsp red chili powder, 1 tsp salt\n-1/2 cup Greek yogurt\nFor the Sauce:\n-6 tbsp butter\n-Seasonings: 2 tsp cumin, 1 tsp salt\n-1 cup heavy cream\n\n1. Add the chicken to a bowl with all the marinade ingredients. Mix well.\n2. Heat the butter in a large pan. Cook the chicken until golden.');
+  assert.deepEqual(butter.lines.filter((l) => l.kind === 'ingr').map((l) => l.group), ['For the Marinade', 'For the Marinade', 'For the Marinade', 'For the Marinade', 'For the Sauce', 'For the Sauce', 'For the Sauce', 'For the Sauce']);
+  const suppe = readSource('Manchow soup\n\nIngredients:\n• Oil 2 tbsp\n• Sugar 1 tsp\n• Veggies:\n1. Carrots 1 cup (chopped)\n2. Cabbage ½ cup (shredded)\n• Noodles 200 gm (raw)\n• Corn flour 2 tbsp\n\nMethods:\n• Set a wok on high flame, add oil.\n• Add the chopped veggies and raw noodles and simmer.');
+  assert.deepEqual(suppe.lines.filter((l) => l.kind === 'ingr').map((l) => l.group), ['', '', 'Veggies', 'Veggies', '', '']);
+  // Zweimal „Dough:“, die KI nennt sie Boden und Deckel
+  const kuchen = readSource('Pie\n\nIngredients\n\nDough:\n200 g flour\n100 g butter\n\nFilling:\n3 apples\n\nDough:\n50 g flour\n20 g butter\n\nMix and bake for 30 minutes.');
+  const zutat = (line, amount, name, group) => ({ line, amount, unit: 'g', name, group });
+  const r = checkRecipe({ ingredients: [zutat(4, 200, 'Mehl', 'Für das Teig'), zutat(5, 100, 'Butter', 'Für das Teig'), { line: 7, amount: 3, unit: '', name: 'Äpfel', group: 'Für die Füllung' }, zutat(9, 50, 'Mehl', 'Deckel'), zutat(10, 20, 'Butter', 'Deckel')], steps: [{ lines: [11], text: 'Mischen und 30 Minuten backen.', minutes: 30 }] }, kuchen, { lang: 'de', sameLang: false });
+  assert.deepEqual(r.ingredients.map((i) => i.group), ['Für den Teig', 'Für den Teig', 'Für die Füllung', 'Deckel', 'Deckel']);
+});
+
+test('Aus der frischen Probe: „14.л“, Saft einer halben Zitrone, glatte Zahlen aus Pfund, ein englisches Wort, Name mit Kommas', () => {
+  assert.deepEqual(zeige(ohneKi('Pasta\n\nIngredients:\n5 cups short pasta (340-390 grams)\n3 cups water\n2 cups flour\n1 tsp salt\n\nBoil the pasta for 10 minutes.')), ['340–390 g Short pasta', '720 ml Water', '250 g Flour', '1 TL Salt']);
+  assert.deepEqual(zeige(ohneKi('Курица\nЧто надо:\nКартошка - 5-6шт\nСоль - 14.л\nПерец - 0,54.л\nМолоко - 14 л\n\nВсё смешать и запечь 40 минут.', 'ru')).slice(1), ['1 ч. л. Соль', '0.5 ч. л. Перец', '14 л Молоко']);
+  const src = readSource('Bowl\n\nIngredients:\n1 pound Italian sausage\n2 lbs chicken thighs\n1 tsp garlic powder\nJuice of 1/2 lemon\nzest of 2 limes\n\n1. Cook the sausage and the chicken for 10 minutes.\n2. Add garlic powder and lemon juice.');
+  const r = checkRecipe({ ingredients: [{ line: 3, amount: 453.59, unit: 'g', name: 'Italienische Wurst' }, { line: 4, amount: 907, unit: 'g', name: 'Hähnchenschenkel' }, { line: 5, amount: 1, unit: 'TL', name: 'Garlic Powder' }, { line: 6, amount: 0.5, unit: 'Stück', name: 'Zitronensaft', note: 'Saft von einer halben Zitrone' }, { line: 7, amount: 2, unit: 'Schale', name: 'Limetten', note: 'fein' }], steps: [{ lines: [8], text: 'Wurst und Hähnchen 10 Minuten braten.', minutes: 10 }, { lines: [9], text: 'Knoblauchpulver und Zitronensaft zugeben.', minutes: 0 }] }, src, { lang: 'de', sameLang: false });
+  const klein = checkRecipe({ ingredients: [{ line: 3, amount: 450, unit: 'g', name: 'wurst' }, { line: 7, amount: 2, unit: 'stk', name: 'Limetten' }], steps: [{ lines: [8], text: 'Braten.', minutes: 10 }] }, src, { lang: 'de', sameLang: false });
+  assert.deepEqual(klein.ingredients.map((i) => `${i.unit} ${i.name}`), ['g Wurst', 'Stück Limetten']);
+  assert.deepEqual(r.ingredients.map((i) => [i.amount, i.unit, i.name, i.note].filter(Boolean).join(' ')), ['450 g Italienische Wurst', '900 g Hähnchenschenkel', '1 TL Garlic Powder', '0.5 Zitrone Saft', '2 Limetten Schale, fein']);
+  assert.deepEqual(leftAlone({ title: 'Bowl', description: '', ingredients: r.ingredients.map((i) => ({ group: '', note: '', ...i })), steps: r.steps }, src, 'de').map(([o, key]) => o[key]), ['Garlic Powder']);
+  assert.equal(titleIn(readSource('Einfach, Saftig, Karottenkuchen\n\nZutaten:\n400 g Zucker\n4 Eier\n350 g Karotten\n\nAlles verrühren und 60 Minuten backen.')), 'Karottenkuchen');
 });
