@@ -1536,7 +1536,8 @@ export function recipeLang(r) {
     ...(r?.ingredients || []).slice(0, 8).map((i) => `${i.unit || ''} ${i.name || ''}`),
     ...(r?.steps || []).slice(0, 2).map((s) => s.text || ''),
   ].join(' ');
-  if (/[А-Яа-яЁё]/.test(sample)) return 'ru';
+  // Nur der Name auf Russisch, der Rest auf Deutsch: Das passiert, wenn eine Vorlage das Rezept in beiden Sprachen enthält
+  if ((sample.match(/[а-яё]/giu) || []).length > (sample.match(/\p{L}/gu) || []).length / 2) return 'ru';
   if (/[äöüßÄÖÜ]|\b(zutaten|zubereitung|mehl|zucker|salz|butter|prise|minuten|backofen|pfanne|mit|und|für|stück|zehen?)\b/i.test(sample)) return 'de';
   if (/\b(ingredients|flour|sugar|salt|butter|bake|oven|minutes|tablespoon|teaspoon|tbsp|tsp|with|and|chopped)\b/i.test(sample)) return 'en';
   return 'de';
