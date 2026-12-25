@@ -1026,7 +1026,7 @@ export function pageSource(page) {
       if (/:$/.test(x) && i < length - 1 && words(x) <= 20 && !isAction(x) && !TIMED.test(x)) return; // „Пошаговое приготовление блинов с фото:“
       // „Warum zerbrechen Vanillekipferl so leicht?“ steht auf der Seite darüber: eine Antwort, kein Schritt
       const above = lines[lines.findIndex((l) => l.startsWith(x.slice(0, 60))) - 1] || '';
-      const answer = /\?$/.test(above) && words(above) <= 14;
+      const answer = i > 0 && /\?$/.test(above) && words(above) <= 14; // „Wie macht man Gulasch?“ über dem ersten Schritt ist die Überschrift
       rows.push({ text: x, kind: hint || answer || TIP_LINE.test(bare(x)) ? 'tip' : 'step', group: sub, gap: !i, para });
       hint = false;
     });

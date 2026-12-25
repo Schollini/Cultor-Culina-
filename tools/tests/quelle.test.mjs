@@ -680,3 +680,9 @@ test('Türkische Vorlagen: „ö“ und „ü“ machen daraus keinen deutschen 
   const list = readSource('Ingredients:\n2 cups flour\n1 tsp salt\n3 eggs\n200 ml milk\n1 tbsp sugar');
   assert.equal(languageOf(list, { language: 'de', ingredients: namen(['Mehl', 'Salz', 'Eier', 'Milch', 'Zucker']) }, 'de'), 'en');
 });
+
+test('Rezept-Block: „Wie macht man Gulasch?“ über dem ersten Schritt macht ihn nicht zum Hinweis', () => {
+  const steps = ['Zwiebeln in Öl anbraten.', 'Fleisch zugeben und 90 Minuten schmoren.', 'Zu lange Stücke werden trocken, darum klein schneiden.'];
+  const r = block(['1 kg Rindfleisch', '4 Zwiebeln', '2 EL Öl'], steps, `## Zutaten\n1 kg Rindfleisch\n4 Zwiebeln\n2 EL Öl\n## Wie macht man Gulasch?\n${steps[0]}\n${steps[1]}\nWarum wird Gulasch trocken?\n${steps[2]}`);
+  assert.deepEqual([saetze(r), r.tips], [steps.slice(0, 2), [steps[2]]]);
+});
