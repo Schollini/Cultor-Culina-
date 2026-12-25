@@ -263,3 +263,61 @@ test('Zweck und Geschmack vor der Zutat', () => pruefe([
   ['nach Geschmack Salz', 0, 0, '', 'Salz', 'nach Geschmack'],
   ['по вкусу Перец', 0, 0, '', 'Перец', 'по вкусу'],
 ]));
+
+test('Abkürzungen und Zahlwörter: „2 kl. Zwiebeln“, „1 Dutzend Eier“, „полстакана“', () => pruefe([
+  ['2 kl. Zwiebeln', 2, 0, '', 'kleine Zwiebeln', ''],
+  ['1 gr. Zwiebel', 1, 0, '', 'große Zwiebel', ''], // kein Gramm
+  ['200 gr. Zwiebeln', 200, 0, 'g', 'Zwiebeln', ''],
+  ['2 lg eggs', 2, 0, '', 'large eggs', ''],
+  ['1 Dutzend Eier', 12, 0, '', 'Eier', ''],
+  ['Zwei Zwiebeln', 2, 0, '', 'Zwiebeln', ''],
+  ['Ein Klassiker aus Omas Küche', 0, 0, '', 'Ein Klassiker aus Omas Küche', ''],
+  ['eine halbe Zwiebel', 0.5, 0, '', 'Zwiebel', ''],
+  ['half an onion', 0.5, 0, '', 'onion', ''],
+  ['полстакана сахара', 0.5, 0, 'стакана', 'сахара', ''],
+  ['полтора стакана муки', 1.5, 0, 'стакана', 'муки', ''],
+  ['2 ч/л соли', 2, 0, 'ч. л.', 'соли', ''],
+  ['2 ложки сахара', 2, 0, 'ложки', 'сахара', ''],
+  ['1 cup plus 2 tbsp flour', 1, 0, 'cup', 'flour', '+ 2 tbsp'],
+]));
+
+test('Menge in Klammern hinter dem Namen, aber keine Zahlen aus Menüs und Kommentaren', () => pruefe([
+  ['Eier (2)', 2, 0, '', 'Eier', ''],
+  ['Red Onion (½)', 0.5, 0, '', 'Red Onion', ''],
+  ['творог (250 г)', 250, 0, 'г', 'творог', ''],
+  ['Kommentare (12)', 0, 0, '', 'Kommentare', '12'],
+]));
+
+test('GROSSBUCHSTABEN: Die Einheit bekommt die übliche Schreibweise', () => pruefe([
+  ['1 PACKUNG Puddingpulver', 1, 0, 'Packung', 'Puddingpulver', ''],
+  ['2 PCK. Vanillezucker', 2, 0, 'Pck.', 'Vanillezucker', ''],
+  ['3 CUPS flour', 3, 0, 'cups', 'flour', ''],
+  ['2LBS chicken', 2, 0, 'lbs', 'chicken', ''],
+  ['1 ПУЧОК укропа', 1, 0, 'пучок', 'укропа', ''],
+]));
+
+test('Hinweise hinter dem Namen: „- fein gehackt“, „ich hab hier …“, Preise', () => pruefe([
+  ['2 Zwiebeln - fein gehackt', 2, 0, '', 'Zwiebeln', 'fein gehackt'],
+  ['100 g Butter - fast flüssig', 100, 0, 'g', 'Butter', 'fast flüssig'],
+  ['1 onion - finely diced', 1, 0, '', 'onion', 'finely diced'],
+  ['2 cups self - raising flour', 2, 0, 'cups', 'self - raising flour', ''],
+  ['1 Pck. Vanille - Puddingpulver', 1, 0, 'Pck.', 'Vanille - Puddingpulver', ''],
+  ['4 EL Marmelade ich hab hier Heidelbeere genommen', 4, 0, 'EL', 'Marmelade', 'ich hab hier Heidelbeere genommen'],
+  ['75 g Krokant gibt es bei den Backwaren', 75, 0, 'g', 'Krokant', 'gibt es bei den Backwaren'],
+  ['Масло 100 г (300 р.)', 100, 0, 'г', 'Масло', ''],
+  ['Сахар 200 г («Рынок», 1 кг = 90 р.)', 200, 0, 'г', 'Сахар', ''],
+  ['2 handfuls fresh spinach. (I used frozen)', 2, 0, 'handfuls', 'fresh spinach', 'I used frozen'],
+  ['1 Stück, groß Zucchini, groß', 1, 0, 'Stück', 'Zucchini', 'groß'],
+  ['мука – 500 г = примерно 4 стакана', 500, 0, 'г', 'мука', 'примерно 4 стакана'],
+  ['Salt (tt)', 0, 0, '', 'Salt', 'to taste'],
+]));
+
+test('Eine ganze Zeile in Klammern: „(optional 2 EL Rum)“', () => pruefe([
+  ['(optional 2 EL Rum)', 2, 0, 'EL', 'Rum', 'optional'],
+  ['(eventuell 150 g Frischkäse, geht mit oder ohne!)', 150, 0, 'g', 'Frischkäse', 'eventuell, geht mit oder ohne'],
+  ['(siehe unten)', 0, 0, '', '(siehe unten)', ''],
+]));
+
+test('Mehltypen beginnen keine neue Zutat', () => {
+  assert.deepEqual(splitAmounts('450g W 550 Mehl 10 g Salz'), ['', '450g W 550 Mehl', '10 g Salz']);
+});

@@ -500,3 +500,90 @@ test('Große und kaputte Texte halten die App nicht auf', () => {
     assert.ok(performance.now() - start < 4000, `${text.slice(0, 20)}: ${Math.round(performance.now() - start)} ms`);
   }
 });
+
+// ---------- Kurze Anweisungen in allen Formen
+const rolle = (text, wort) => readSource(text).lines.find((l) => l.text.includes(wort)).kind;
+
+test('Kurze Anweisungen: „Hacke die Zwiebeln“, „Нарежь лук“, „Наріж огірки“ sind Schritte, auch ohne Überschrift', () => {
+  const de = '500 g Zwiebeln\n200 g Speck\n1 Teig\n\nHacke die Zwiebeln.\nBrate den Speck an.\nMan verteilt alles auf dem Teig.';
+  const ru = 'Огурцы 2 шт\nСметана 100 г\n\nНарежь огурцы кубиками.\nДобавь сметану.\nПеремешай.';
+  const uk = 'Огірки 2 шт\nСметана 100 г\n\nНаріж огірки кубиками.\nДодай сметану.\nПеремішай все.';
+  for (const [text, zutaten] of [[de, 3], [ru, 2], [uk, 2]]) assert.deepEqual(readSource(text).lines.map((l) => l.kind), [...Array(zutaten).fill('ingr'), 'step', 'step', 'step'], text);
+});
+
+test('Zutaten, die wie Kochwörter aussehen, bleiben Zutaten', () => {
+  const liste = ['1 Packung Toast', '200 g Würze', '100 g brown sugar', '2 EL Reibekäse', '3 season salt', '500 g roast beef', '1 kg Schmorbraten', 'Gut salzen & pfeffern'];
+  assert.deepEqual(readSource(`Zutaten:\n${liste.join('\n')}\n\nZubereitung:\nAlles kochen.`).lines.filter((l) => l.kind === 'ingr').length, liste.length);
+});
+
+test('Tipp in einer Zeile mitten in der Zutatenliste: Danach geht die Liste weiter', () => {
+  const r = ohneKi('Zutaten:\n200 g Mehl\nTipp: Mit Dinkelmehl geht es auch.\n2 Eier\n100 g Zucker\n\nZubereitung:\n1. Alles verrühren.\n2. 40 Minuten backen.\n\nTipps:\n1. Nicht zu lange rühren.\n2. In der Form abkühlen lassen.');
+  assert.deepEqual([zeige(r), saetze(r)], [['200 g Mehl', '2 Eier', '100 g Zucker'], ['Alles verrühren.', '40 Minuten backen.']]);
+});
+
+test('Schichtsalat: „1. Schicht: …“ unter der Zutatenliste sind Schritte', () => {
+  const r = ohneKi('Zutaten:\n500 g Hähnchen\n1 Dose Mais\n200 g Mayonnaise\n\n1. Schicht: Salat\n2. Schicht: Hähnchen, Mais\n3. Schicht: Mayonnaise');
+  assert.deepEqual([zeige(r), saetze(r)], [['500 g Hähnchen', '1 Dose Mais', '200 g Mayonnaise'], ['1. Schicht: Salat', '2. Schicht: Hähnchen, Mais', '3. Schicht: Mayonnaise']]);
+  assert.deepEqual(saetze(ohneKi('Ингредиенты:\nМясо 300 г\nКартофель 2 шт\nПомидор 1 шт\n\n1 слой:\nкартофель\nмайонез\n2 слой:\nмясо\nлук\n\nЗапекать 40 минут.', 'ru')), ['1 слой: картофель, майонез', '2 слой: мясо, лук', 'Запекать 40 минут.']);
+  assert.deepEqual(mitGruppe(ohneKi('1 слой:\n300 г мяса\n2 слой:\n200 г сыра\n\nВыпекать 40 минут.', 'ru')), ['1 слой: 300 г Мяса', '2 слой: 200 г Сыра']); // mit Mengen sind es Gruppen
+});
+
+test('Smileys stören nicht: „(oder mehr :D)“ behält die Klammer, „mischen :) Dann“ sind zwei Sätze', () => {
+  const r = ohneKi('Zutaten:\n250 g Mehl\n1 TL Zucker (oder mehr :D)\n100 ml Milch\nAlles mischen :) Dann 20 Minuten backen :D');
+  assert.deepEqual([r.ingredients[1].note, saetze(r)], ['oder mehr', ['Alles mischen. Dann 20 Minuten backen']]);
+});
+
+test('Gruppen: „Zutaten Dressing für 4 Portionen“ und „Außerdem“', () => {
+  const r = ohneKi('Zutaten Dressing für 4 Portionen:\n3 EL Öl\n1 EL Essig\n\nAußerdem\n200 g Feldsalat\n50 g Walnüsse\n\nZubereitung:\nÖl und Essig verrühren.\nSalat waschen und anrichten.');
+  assert.deepEqual(mitGruppe(r), ['Dressing: 3 EL Öl', 'Dressing: 1 EL Essig', 'Außerdem: 200 g Feldsalat', 'Außerdem: 50 g Walnüsse']);
+});
+
+test('Falsche Überschrift: „Zutaten:“ über den Anweisungen', () => {
+  const r = ohneKi('Zutaten:\n300 g Nudeln\n200 ml Sahne\n1 Zwiebel\n\nZutaten:\nZwiebel würfeln und in Öl glasig dünsten.\nSahne dazugeben und 5 Minuten köcheln lassen.\nNudeln kochen und unterheben.');
+  assert.deepEqual([r.ingredients.length, r.steps.length], [3, 3]);
+});
+
+test('Verlorene und falsche Zeilenumbrüche', () => {
+  const r = ohneKi('One Pot Pasta      300 g Nudeln      2 EL Tomatenmark      200 ml Sahne      Alles in den Topf geben und 12 Minuten kochen.');
+  assert.deepEqual([zeige(r), saetze(r)], [['300 g Nudeln', '2 EL Tomatenmark', '200 ml Sahne'], ['Alles in den Topf geben und 12 Minuten kochen.']]);
+  const kartoffeln = (text) => saetze(ohneKi(`Zutaten:\n500 g Kartoffeln\n200 ml Sahne\n\n${text}`));
+  assert.deepEqual(kartoffeln('Kartoffeln schälen.\nCa 45 min in den vorgeheizten Backofen\ngeben.'), ['Kartoffeln schälen.', 'Ca 45 min in den vorgeheizten Backofen geben.']);
+  assert.deepEqual(kartoffeln('Die Kartoffeln in Würfel schnei- den und mit der Zwiebel- und Lauchbrühe kochen.\nHeiß servieren.'), ['Die Kartoffeln in Würfel schneiden und mit der Zwiebel- und Lauchbrühe kochen.', 'Heiß servieren.']);
+});
+
+test('Mehrere Zutaten in einer Zeile: „je 100 g“, „1 tsp each“, „Garnishes: …“', () => {
+  assert.deepEqual(zeige(ohneKi('Zutaten:\nKarotten, Lauch und Sellerie - je 100 g\n1 TL je: Salz, Kümmel, Paprika (süß, scharf oder geräuchert)\n1 l Brühe\n\nAlles klein schneiden.\n20 Minuten kochen.')), ['100 g Karotten', '100 g Lauch', '100 g Sellerie', '1 TL Salz', '1 TL Kümmel', '1 TL Paprika', '1 l Brühe']);
+  assert.deepEqual(mitGruppe(ohneKi('Ingredients:\n400 g rice noodles\n2 tbsp soy sauce\nGarnishes: cilantro, peanuts, lime wedges\n\nInstructions:\nCook the noodles.\nToss with the sauce and serve.', 'en')), ['400 g Rice noodles', '2 tbsp Soy sauce', 'Garnishes: Cilantro', 'Garnishes: Peanuts', 'Garnishes: Lime wedges']);
+});
+
+test('GROSSBUCHSTABEN werden ohne KI ruhig geschrieben', () => {
+  const r = ohneKi('ZUTATEN\n250 G BUTTER - FAST FLÜSSIG\n450 G MEHL\n1 PACKUNG PUDDINGPULVER VANILLE\nPRISE SALZ\n2 EIER\n\nZUBEREITUNG\nAlles verkneten und 30 Minuten kalt stellen.\nBei 180 Grad 12 Minuten backen.');
+  assert.deepEqual([zeige(r), r.ingredients[0].note], [['250 g Butter', '450 g Mehl', '1 Packung Puddingpulver Vanille', '1 Prise Salz', '2 Eier'], 'fast flüssig']);
+});
+
+test('Backform und Ausstecher sind keine Zutaten, eine Anweisung mit Mengen bleibt ganz', () => {
+  const src = readSource('Für die Auflaufform (etwa 30 x 21 cm, Inhalt etwa 2,5 l)\n\nZutaten:\n500 g Kartoffeln\n200 ml Sahne\nrunder Ausstecher oder Linzer-Ausstecher\n\nKartoffeln schneiden.');
+  assert.deepEqual([src.lines.filter((l) => l.kind === 'ingr').length, tinIn(src)], [2, 'Auflaufform 30 x 21 cm']);
+  assert.deepEqual(saetze(ohneKi('Сир 500 г\nБорошно 200 г\nЯйця 2 шт\n\nЗмішати сир 500 г, цукор 3 ст. л., ванільний цукор 10 г та яйце 1 шт.\nВипікати 30 хв при 180 градусах.', 'ru')), ['Змішати сир 500 г, цукор 3 ст. л., ванільний цукор 10 г та яйце 1 шт.', 'Випікати 30 хв при 180 градусах.']);
+});
+
+test('Rezept-Block: Zwischentitel sind keine Schritte, „по 2 шт.“ gilt für beide, einzelne Zahlen gehören zur Zutat', () => {
+  assert.deepEqual(saetze(block(['500 мл молока', '200 г муки', '1 яйцо'], ['Пошаговое приготовление тонких блинов на молоке, рецепт с фото:', 'Смешайте муку, молоко и яйцо.', 'Выпекайте блины 2 минуты с каждой стороны.'], '', 'ru')), ['Смешайте муку, молоко и яйцо.', 'Выпекайте блины 2 минуты с каждой стороны.']);
+  assert.deepEqual(zeige(block(['Свекла, морковь - по 2 шт.', '200 г капусты'], ['Овощи отварить 40 минут.', 'Нарезать и смешать.'], '', 'ru')), ['2 шт. Свекла', '2 шт. Морковь', '200 г Капусты']);
+  assert.deepEqual(zeige(block(['600', 'g Kalbfleisch, in Streifen', '2', 'EL Butter', '1 Zwiebel'], ['Fleisch in der Butter anbraten.', 'Zwiebel zugeben und 10 Minuten dünsten.'])), ['600 g Kalbfleisch', '2 EL Butter', '1 Zwiebel']);
+});
+
+test('Rezept-Block mit allen Rezepten einer Sammlung: Das erste zählt', () => {
+  const zutaten = Array.from({ length: 6 }, (_, k) => ['1 kg Lamm', '1 kg Reis', '500 g Karotten', '3 Zwiebeln', '1 Knolle Knoblauch', '200 ml Öl', '2 TL Salz', `${k + 1} TL Kümmel`]).flat();
+  const r = block(zutaten, ['Fleisch anbraten.', 'Reis zugeben und 40 Minuten garen. Guten Appetit', 'Fleisch noch einmal anders anbraten.', 'Reis dazu und 50 Minuten garen.']);
+  assert.deepEqual([r.ingredients.length, r.steps.length], [8, 2]);
+});
+
+test('Ganze Seite: Menüs von Läden zählen nicht, Zutaten ohne Menge schon', () => {
+  const seite = (text, lang) => recipeFromSource(pageSource({ text }), lang);
+  const menue = Array.from({ length: 20 }, (_, i) => `Kasserollen - ${3 + i / 10} l`).join('\n');
+  const reis = seite(`${menue}\nTöpfe\n## Zutaten\n1 kg Lammfleisch\n1 kg Reis\n500 g Karotten\n2 Zwiebeln\nSalz\n## Zubereitung\nFleisch würfeln und anbraten.\nZwiebeln und Karotten zugeben und 10 Minuten dünsten.\nReis und Wasser zugeben und 30 Minuten garen.`);
+  assert.deepEqual([zeige(reis), reis.steps.length], [['1 kg Lammfleisch', '1 kg Reis', '500 g Karotten', '2 Zwiebeln', 'Salz'], 3]);
+  const borschtsch = seite('## Інгредієнти\n2 л води\n500 г м’яса\n3 картоплини\nлавровий лист\nзелень кропу\n## Приготування\nМ’ясо варити 1 годину.\nДодати картоплю і варити 20 хвилин.\nПодавати із зеленню.', 'ru');
+  assert.deepEqual([zeige(borschtsch).slice(3), borschtsch.steps.length], [['Лавровий лист', 'Зелень кропу'], 3]);
+});

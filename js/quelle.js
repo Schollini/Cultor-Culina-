@@ -122,6 +122,7 @@ function heading(all) {
   const s = bare(line.replace(/^##\s+/, '').replace(/\s*https?:\/\/\S*\s*$/i, '')).replace(/(^|[^\p{L}])((?:\p{L} ){3,}\p{L})(?!\p{L})/gu, (_, a, b) => a + b.replace(/ /g, ''));
   if (!s || BUTTON.test(s) || (!marked && CAPTION.test(s))) return null;
   if (/^(?:außerdem|sonstiges|zusätzlich|дополнительно)$/iu.test(s)) return { sec: '', group: capital(s), rest: '' };
+  if (/:\P{L}*$/u.test(s) && LAYER_HEAD.test(s)) return { sec: '', group: capital(s.replace(/\s*:\P{L}*$/u, '').replace(/^\d{1,2}[.)] (?=(?:слои|шари|schichten|layers))/iu, '')), rest: '' }; // „1 слой:“
   for (const [sec, re] of HEADING_RE) {
     const m = s.match(re);
     if (!m) continue;
@@ -659,9 +660,10 @@ const runs = (list, gap) => list.reduce((all, l) => { const last = all[all.lengt
 function core(lines) {
   const must = lines.filter((l) => l.must);
   const weight = (run) => run.filter((l) => l.item.amount).length + run.length / 10;
-  // „Kasserollen 3 l“, „Kasserollen 5 l“ im Menü eines Ladens: lauter gleiche Namen
-  const varied = (run) => { const all = run.map((l) => letters(l.item.name)); return run.length < 6 || !all.some((x) => all.filter((y) => y === x).length > run.length / 3); };
-  const all = runs(must.filter((l) => l.kind === 'ingr'), 8).filter(varied);
+  // „Kasserollen 3 l“, „Kasserollen 5 l“ … im Menü eines Ladens: fünf gleiche Namen hintereinander sind keine Zutaten
+  const ingr = must.filter((l) => l.kind === 'ingr');
+  const twins = (i, dir) => { const name = letters(ingr[i].item.name); let k = i + dir; while (ingr[k] && letters(ingr[k].item.name) === name) k += dir; return Math.abs(k - i) - 1; };
+  const all = runs(ingr.filter((l, i) => twins(i, 1) + twins(i, -1) < 4), 8);
   const most = Math.max(0, ...all.map(weight));
   const lists = most > 2 ? all.filter((run) => weight(run) >= most / 2) : [];
   const keep = new Set(lists.flat());
@@ -808,7 +810,7 @@ function textRows(text, loose = false) {
     // Beim Teilen gehen Zeilenumbrüche verloren. Oft bleiben dort zwei Leerzeichen stehen
     const lost = raw.length > 200 ? raw.trim().split(/[ \u00a0]{2,}/).map(tidy).filter(Boolean) : [];
     const far = !loose && /[^ \u00a0][ \u00a0]{5,}[^ \u00a0]/.test(raw) ? raw.split(/[ \u00a0]{5,}/).map(tidy).filter(Boolean) : [];
-    const column = (x, k) => k < far.length - 1 && !/\d/.test(x) && words(x) <= 4 && !headingOf(x) && STARTS_WITH_NUM.test(far[k + 1]); // „Мука      5 ст.л.“ ist eine Zeile
+    const column = (x, k) => far.length === 2 && !k && !/\d/.test(x) && words(x) <= 4 && !headingOf(x) && STARTS_WITH_NUM.test(far[k + 1]); // „Мука      5 ст.л.“ ist eine Zeile
     if (far.length > 1 && lost.length <= 3 && !/https?:/.test(raw) && far.every((x) => /\p{L}{2}/u.test(x) && !AMOUNT_ONLY(x)) && !far.some(column)) lost.splice(0, lost.length, ...far, '', '', '');
     for (const list of lost.length > 3 ? lost.filter(Boolean).flatMap((x) => pieces(x, true)) : pieces(t)) {
       para += 1;
