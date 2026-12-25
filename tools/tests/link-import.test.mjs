@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage } from './helfer.mjs';
-import { cleanRecipeLink, extractLinkInput, fetchTikTokMeta, recipeFromLink, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
+import { cleanRecipeLink, extractLinkInput, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
 
 test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist bleiben', () => {
   const { url, extraText } = extractLinkInput('Probier das https://youtu.be/abcdefghijk?si=test&t=24');
@@ -49,7 +49,7 @@ test('TikTok-Metadatenabruf übergibt und liefert bereinigte URLs', async (t) =>
   assert.equal(meta.canonicalUrl, 'https://www.tiktok.com/@koch/video/123?lang=de');
 });
 
-test('Die Instagram-Teilen-Kennung erreicht weder Worker noch Gemini', async (t) => {
+test('Teilen-Kennungen erreichen weder Worker noch Gemini', async (t) => {
   fakeStorage();
   setKey('lokaler-testschluessel');
   const requests = [];
@@ -58,15 +58,32 @@ test('Die Instagram-Teilen-Kennung erreicht weder Worker noch Gemini', async (t)
     if (requests.length === 1) return Response.json({ ok: false, error: 'Die Seite antwortete mit 403.', status: 403 });
     return Response.json({ candidates: [{ content: { parts: [{ text: '{"isRecipe":false}' }] } }] });
   });
-  const cleanUrl = 'https://www.instagram.com/reel/ABC/?lang=de';
-  await recipeFromLink(cleanUrl + '&igsh=test');
+  const cleanUrl = 'https://www.kochseite.example/pasta?lang=de';
+  await recipeFromLink(cleanUrl + '&fbclid=test');
   assert.equal(requests.length, 2);
   assert.equal(requests[0].url.pathname, '/page');
   assert.equal(requests[0].url.searchParams.get('url'), cleanUrl);
   assert.equal(requests[1].url.hostname, 'generativelanguage.googleapis.com');
   const prompt = JSON.parse(requests[1].body).contents[0].parts[0].text;
   assert.ok(prompt.includes(cleanUrl));
-  assert.ok(!prompt.includes('igsh='));
+  assert.ok(!prompt.includes('fbclid='));
+});
+
+test('Instagram: Aus jeder Adresse eines Beitrags wird die Ansicht zum Einbetten, Profile und Teilen-Links haben keine', () => {
+  const reel = ['https://www.instagram.com/reel/DCmdaw8CM78/embed/captioned/', 'https://www.instagram.com/p/DCmdaw8CM78/embed/captioned/'];
+  assert.deepEqual(instagramEmbeds('https://www.instagram.com/reel/DCmdaw8CM78/?igsh=abc'), reel);
+  assert.deepEqual(instagramEmbeds('https://instagram.com/koch.name/reels/DCmdaw8CM78'), reel);
+  assert.deepEqual(instagramEmbeds('https://www.instagram.com/p/DCmdaw8CM78/?img_index=2'), [...reel].reverse());
+  for (const url of ['https://www.instagram.com/koch.name/', 'https://www.instagram.com/share/reel/BAabcdefgh', 'https://example.org/reel/DCmdaw8CM78/', 'kein Link']) assert.deepEqual(instagramEmbeds(url), []);
+});
+
+test('Instagram: Vom Text der Ansicht bleibt nur, was unter dem Beitrag steht', () => {
+  const kopf = 'koch.name\nOriginal-Audio\nProfil ansehen\nkoch.name\n2.158 Beiträge · 60K Follower\nMehr auf Instagram ansehen\nGefällt mir Kommentieren Teilen Speichern\nGefällt 31.128 Mal';
+  assert.deepEqual(instagramPost(`${kopf}\nkoch.name\nSchoko Krüstchen\n150g Zucker\n2 Eier\nAlle 667 Kommentare ansehen\nKommentieren … Instagram`), { desc: 'Schoko Krüstchen\n150g Zucker\n2 Eier' });
+  assert.deepEqual(instagramPost(`${kopf.replace(/koch\.name/g, 'koch.name Verifiziert')}\nkoch.name\nSuppe\nKommentieren … Instagram`), { desc: 'Suppe' });
+  assert.deepEqual(instagramPost(`${kopf}\nKommentieren … Instagram`), { desc: '' });
+  assert.deepEqual(instagramPost('koch.name und firma\nView profile\nkoch.name\n3,392 posts · 107K followers\nView more on Instagram\n115 likes\nkoch.name\nPotatoes\nView all 5 comments\nAdd a comment... Instagram'), { desc: 'Potatoes' });
+  assert.deepEqual(instagramPost('Instagram\nEntweder funktioniert der Link für dieses Foto oder Video nicht oder der Beitrag wurde entfernt.\nZu Instagram'), { gone: true });
 });
 
 test('Android-Teilen-Menü: Adressen werden bereits im Link-Feld bereinigt', () => {

@@ -942,6 +942,33 @@ export async function fetchYouTubeMeta(id, { timeoutMs = 10000 } = {}) {
   }
 }
 
+// Instagram: Mit dieser Ansicht betten andere Webseiten einen öffentlichen Beitrag ein. Sie enthält seinen ganzen Text.
+const isInstagramUrl = (url) => { try { return /(?:^|\.)instagram\.com$/i.test(new URL(url).hostname); } catch { return false; } };
+export function instagramEmbeds(url) {
+  const [, kind, id] = (isInstagramUrl(url) && new URL(url).pathname.match(/^(?!\/share\/).*?\/(p|reel|tv)s?\/([\w-]{8,})/)) || [];
+  return id ? [kind, kind === 'p' ? 'reel' : 'p'].map((x) => `https://www.instagram.com/${x}/${id}/embed/captioned/`) : []; // Manchmal klappt nur eine der beiden
+}
+// Darin stehen vor dem Text Name, Zahlen und Knöpfe, dahinter die Kommentare. gone: gelöscht oder privat
+export function instagramPost(text) {
+  const rows = String(text || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const stats = rows.findIndex((x) => /^\d.* · .*\d.* (?:followers?|подписчик\p{L}*)$/iu.test(x));
+  if (stats < 1) return { gone: true };
+  const from = rows.indexOf(rows[stats - 1].split(' ')[0], stats) + 1; // „koch.name Verifiziert“, direkt über dem Text steht nur noch der Name
+  const end = rows.findIndex((x, i) => i >= from && /^(?:(?:alle|view all|посмотреть все) .*(?:kommentare|comments|комментари)|(?:kommentieren|add a comment|добав\p{L}+ комментарий) ?(?:…|\.\.\.))/iu.test(x));
+  return { desc: from ? rows.slice(from, end < 0 ? rows.length : end).join('\n') : '' };
+}
+async function readInstagram(url, extraText, { onStage, signal }) {
+  const app = 'Instagram';
+  let meta = null;
+  for (const embed of instagramEmbeds(url)) {
+    const { page } = await loadPage(embed, { timeoutMs: 8000, signal });
+    if (page) meta = instagramPost(page.text);
+    if (page) break;
+  }
+  if (!extraText && !meta?.desc) return { recipe: { isRecipe: false, problem: meta?.gone ? tr_('post_gone', { app }) : tr_('site_blocked', { host: app }) }, model: '' };
+  return readPost(meta, extraText, { app, onStage, signal });
+}
+
 // Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI): der Rezept-Block der Seite (schema.org) und ihr Text.
 // Liefert { page } oder { status }: die Antwort der Seite (404, 403 …), 0, wenn schon der Abruf nicht klappte.
 async function loadPage(url, { timeoutMs = 15000, signal = null } = {}) {
@@ -1196,10 +1223,11 @@ export function nameOfPost(meta) {
 export function recipeLinkHost(link) {
   if (isTikTokUrl(link)) return 'TikTok';
   if (youTubeId(link)) return 'YouTube';
+  if (isInstagramUrl(link)) return 'Instagram';
   try { const u = new URL(link); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : ''; } catch { return ''; }
 }
-// Beitrag mit Text, Fotos (loadSlides) und vielleicht einem Link zum Rezept. Reihenfolge: Text, Fotos, verlinkte Seite.
-async function readTikTok(meta, extraText, { loadSlides, onStage, signal }) {
+// Beitrag bei TikTok oder Instagram: Text, vielleicht Fotos (loadSlides) und ein Link zum Rezept, in dieser Reihenfolge
+async function readPost(meta, extraText, { app, loadSlides, onStage, signal }) {
   const text = joinTexts([meta?.desc || meta?.title, extraText]);
   const link = tikTokRecipeLink(text);
   const caption = text.replace(/https?:\/\/\S+/gi, '').trim();
@@ -1234,7 +1262,7 @@ async function readTikTok(meta, extraText, { loadSlides, onStage, signal }) {
   }
   if (best) return best;
   if (failed) throw failed;
-  return { recipe: { isRecipe: false, problem: link && status !== undefined ? tr_('tiktok_site_failed', { host: new URL(link).hostname }) : tr_('tiktok_no_recipe') }, model: '' };
+  return { recipe: { isRecipe: false, problem: link && status !== undefined ? tr_('post_site_failed', { app, host: new URL(link).hostname }) : tr_('post_no_recipe', { app }) }, model: '' };
 }
 
 const VIDEO_TASK = [
@@ -1289,7 +1317,8 @@ async function readYouTube(id, meta, extraText, { onStage, signal }) {
 }
 
 async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
-  if (isTikTokUrl(url)) return readTikTok(meta, extraText, { loadSlides, onStage, signal });
+  if (isTikTokUrl(url)) return readPost(meta, extraText, { app: 'TikTok', loadSlides, onStage, signal });
+  if (isInstagramUrl(url)) return readInstagram(url, extraText, { onStage, signal });
   const yt = youTubeId(url);
   if (yt) return readYouTube(yt, meta, extraText, { onStage, signal });
 
@@ -1309,7 +1338,7 @@ async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
   const prompt = [
     `Öffne diesen Link: ${target}`,
     extraText ? `Mitgesendeter Text: ${extraText}` : '',
-    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
+    'Es ist ein Koch-Video oder eine Rezeptseite (z. B. Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
     'Steht auf einer Rezeptseite ein Rezept-Block (Zutatenliste mit Mengen und Zubereitungsschritte, oft unten auf der Seite), übernimm genau dieses Rezept vollständig.',
     'Wichtig: Erfinde KEIN Rezept. Kannst du die Seite nicht öffnen oder steht dort kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
     ...rulesForLang(),

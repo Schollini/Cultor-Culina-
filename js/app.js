@@ -966,7 +966,7 @@ async function runJob(token) {
         if (!alive(token)) return;
         if (meta?.gone || (!meta && !j.extraText)) {
           j.status = meta ? 'none' : 'error';
-          j.error = t(meta ? 'tiktok_gone' : 'tiktok_unreachable');
+          j.error = meta ? t('post_gone', { app: 'TikTok' }) : t('tiktok_unreachable');
           jobFailed(j);
           return;
         }
