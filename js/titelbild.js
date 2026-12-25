@@ -335,11 +335,12 @@ async function check(covers, recipe, { like = null, looks = '' } = {}) {
     return { ...c, ...answer[i], clean: answer[i].clean && spots.every((x) => x.clean), free: c.ai === 'new' && !!like };
   });
 }
+// Ohne Vorlage gemalt (free), obwohl das Original das Gericht zeigt: Dann muss es ihm wirklich gleichen
+const untrue = (c) => c.free && c.match < 8;
 // Ob das Gericht ganz im Bild ist, weiß die App bei einem guten echten Foto (rank 2) selbst, und „unnatürlich“
 // kann nur Gemaltes sein: Fallendes Basilikum auf einem echten Foto ist kein Fehler.
 // Internetfotos zeigen ein fremdes Gericht: Von allein kommt nur ein sehr gutes und sehr ähnliches ins Rezept.
-// free: ohne Vorlage gemalt, obwohl das Original das Gericht zeigt. Dann muss es ihm wirklich gleichen
-const passed = (c) => c.clean && (!c.cut || (c.rank === 2 && !c.web)) && !(c.ai && c.odd) && Math.min(c.match, c.appeal) >= (c.web ? 8 : 6) && !(c.free && c.match < 8);
+const passed = (c) => c.clean && (!c.cut || (c.rank === 2 && !c.web)) && !(c.ai && c.odd) && Math.min(c.match, c.appeal) >= (c.web ? 8 : 6) && !untrue(c);
 // Bei ähnlich schönen Bildern gewinnt das gute echte Foto, danach das aufbereitete aus dem Original. Zu nahe oder
 // kleine echte Fotos, nur nach dem Rezept Gemaltes und Internetfotos müssen deutlich schöner sein
 const lead = (c) => (c.ai === 'clean' ? 0 : c.rank === 2 && !c.web ? 4 : -1.5);
@@ -376,19 +377,19 @@ async function webPhotos(recipe, max) {
 // kein Bild, unseen = das fertige Gericht ist darauf nicht zu sehen, trouble = sein Bild ließ sich gerade nicht
 // aufbereiten, plain = es wurde nicht schön genug.
 // last: letzter Versuch, dann lieber ein Internetfoto als weiter auf die Bild-KI warten
-export async function makeCover(photos, recipe, { last = false } = {}) {
+// original: nur, wenn das Original das fertige Gericht zeigt, sonst null
+export async function makeCover(photos, recipe, { last = false, original = false } = {}) {
   const job = {};
   const failed = () => ({ failed: true, used: !!job.used });
   let seen;
-  try {
-    seen = photos.length ? await look(photos, recipe) : [];
-    Object.assign(job, await model(seen, recipe));
-  } catch { return failed(); }
+  try { seen = photos.length ? await look(photos, recipe) : []; } catch { return failed(); }
   const real = seen.filter((v) => finished(v) && realRank(v, v.real)).sort(byWorth((v) => realRank(v, v.real) * 10 + v.appeal - v.real.cost * 0.5))[0];
   const solid = !!real && realRank(real, real.real) === 2;
   const doubt = doubtful(seen).find((v) => !solid || v.doubt.cost < real.real.cost - 3);
   const from = templates(seen);
   const shown = !!real || from.some(finished); // das fertige Gericht ist brauchbar zu sehen
+  if (original && !shown) return null;
+  try { Object.assign(job, await model(seen, recipe)); } catch { return failed(); }
   const done = async (c) => ({ ...await finish(c), ...(c.ai === 'new' ? { why: !photos.length ? 'none' : !shown ? 'unseen' : job.trouble ? 'trouble' : 'plain' } : {}) });
   const rounds = [
     // Ein gutes echtes Foto allein; ein mäßiges zusammen mit der aufbereiteten Fassung; ohne fertiges
@@ -409,7 +410,7 @@ export async function makeCover(photos, recipe, { last = false } = {}) {
     } catch { job.trouble = true; break; }
   }
   // Nichts war rundum gut: das beste Bild ohne Personen und Schrift, auf dem das Gericht ganz zu sehen ist
-  const rest = tried.filter((c) => c.clean && !c.cut && !c.web && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
+  const rest = tried.filter((c) => c.clean && !c.cut && !c.web && !untrue(c) && c.match >= 6 && c.appeal >= 5).sort(byWorth(worth))[0];
   if (rest) return done(rest);
   return job.trouble || job.used ? failed() : null;
 }

@@ -1163,6 +1163,9 @@ async function addCover(id, photoList) {
     if (cover?.blob && !r.imageId) await storeDishImage(r, cover.blob, cover);
     await DB.putRecipe(r);
   } catch { /* Speicher voll: Rezept bleibt ohne Bild */ }
+  coverChanged(id);
+}
+function coverChanged(id) {
   const { page, arg } = route();
   if (document.querySelector('.sheet-wrap.open')) return;
   if (page === 'home' || page === 'regal' || (page === 'r' && arg === id)) render();
@@ -1181,23 +1184,22 @@ async function resumeCovers() {
       await DB.putRecipe(r);
       await addCover(id, sourcePhotos(r, { must: n < 3 })); // ab dem 4. Versuch geht es auch ohne das Original
     }
-    for (const { id } of recipes.filter(doubtfulCover)) { doubted.add(id); await betterCover(id); }
+    for (const { id } of recipes.filter(doubtfulCover)) await betterCover(id);
   } catch { /* beim nächsten Öffnen wieder */ } finally { coversRunning = false; }
 }
-// Früher malte die Bild-KI manchmal ein erfundenes Gericht, obwohl das Video das echte zeigt (ohne Begründung, imageWhy).
-// Solange so ein Rezept noch neu ist: einmal nachsehen. Nur ein Bild aus dem Video ersetzt das alte
+// Früher malte die Bild-KI manchmal ein erfundenes Gericht, obwohl das Video das echte zeigt. Solche Bilder haben keine
+// Begründung (imageWhy). Solange das Rezept noch neu ist, einmal nachsehen: Zeigt das Video das Gericht, kommt es ins Bild
 const doubted = new Set(); // je Rezept nur einmal, bis die App neu startet
-const doubtfulCover = (r) => r.imageAi === 'new' && !r.imageWhy && r.isNew && !doubted.has(r.id) && !Cover.usedUp() && (AI.isTikTokUrl(r.source?.url) || !!AI.youTubeId(r.source?.url));
+const doubtfulCover = (r) => r?.imageAi === 'new' && !r.imageWhy && r.isNew && (AI.isTikTokUrl(r.source?.url) || !!AI.youTubeId(r.source?.url));
 async function betterCover(id) {
-  const old = byId(id).imageId;
-  let cover;
-  try { cover = await Cover.makeCover(await sourcePhotos(byId(id), { must: true }), byId(id)); } catch { return; }
+  if (doubted.has(id) || Cover.usedUp()) return;
+  doubted.add(id);
+  const cover = await sourcePhotos(byId(id), { must: true }).then((list) => Cover.makeCover(list, byId(id), { original: true })).catch(() => ({ failed: true }));
   const r = byId(id);
-  if (!r || r.imageId !== old || r.imageAi !== 'new' || cover?.failed) return;
-  if (cover?.blob && cover.ai !== 'new') await storeDishImage(r, cover.blob, cover); else r.imageWhy = 'unseen';
+  if (cover?.failed || !doubtfulCover(r)) return; // auch: inzwischen gelöscht oder selbst ein Bild gewählt
+  if (cover) await storeDishImage(r, cover.blob, cover); else r.imageWhy = 'unseen';
   await DB.putRecipe(r);
-  const { page, arg } = route();
-  if (!document.querySelector('.sheet-wrap.open') && (page === 'home' || page === 'regal' || (page === 'r' && arg === id))) render();
+  coverChanged(id);
 }
 
 // Speichert ein Gerichtsbild am Rezept (offline in IndexedDB).

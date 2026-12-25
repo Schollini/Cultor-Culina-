@@ -1544,7 +1544,7 @@ async function askAboutImages(blobs, prompt, fields, { timeoutMs, more = {}, lik
 
 // Was für ein Gericht es ist (dishName) und wie es fertig aussieht (looks), auf Englisch für die Bild-KI. Der Name des
 // Rezepts genügt ihr nicht: Er ist manchmal nur ein Satzrest, oder sie kennt das Gericht nicht.
-const LOOKS = 'dishName: auf Englisch in 2 bis 5 Wörtern, was für ein Gericht es ist, z. B. „blueberry pancakes“. looks: auf Englisch in 8 bis 14 Wörtern, wie das Gericht aussieht, wenn es fertig zubereitet serviert wird, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, Garzustand (nie roh, außer man isst es so), sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
+const LOOKS = 'dishName: auf Englisch in 2 bis 5 Wörtern, was für ein Gericht es ist, z. B. „blueberry pancakes“. looks: auf Englisch in 8 bis 14 Wörtern (höchstens 100 Zeichen), wie das Gericht aussieht, wenn es fertig zubereitet serviert wird, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, Garzustand (nie roh, außer man isst es so), sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
 const LOOKS_NOT = 'Nur das Essen, kein Besteck, keine Personen, keine Schrift, keine Markennamen.';
 const aboutDish = (recipe) => {
   const [zutaten, schritte] = [mainIngredients(recipe, 14), stepsOf(recipe)];
@@ -1656,6 +1656,12 @@ async function formBytes(fields, photo) {
 // Mit Foto genügt der Name des Gerichts (dishName, wenn das Rezept keinen von der KI hat): Eine genaue Beschreibung zöge
 // das Essen vom Foto weg. Ohne Foto zählt, wie es aussieht (looks), sonst Name und Zutaten.
 // cutlery: Auf dem Foto steckt Besteck im Essen. Es muss weg, sonst malt die Bild-KI es verbogen nach.
+const fitWords = (s, max) => { // endet am letzten Komma, sonst am letzten ganzen Wort
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max + 1);
+  const [comma, space] = [cut.lastIndexOf(','), cut.lastIndexOf(' ')];
+  return s.slice(0, comma >= max / 2 ? comma : space > 0 ? space : max).replace(/[\s,(&-]+$/, '');
+};
 export async function paintCover(task, recipe, photo = null, { attempt = 1, dishName = '', looks = '', cutlery = false, timeoutMs = 40000 } = {}) {
   const without = cutlery ? ', no fork, no knife, no spoon' : '';
   const max = 120 - without.length;
@@ -1663,7 +1669,7 @@ export async function paintCover(task, recipe, photo = null, { attempt = 1, dish
   const words = (!photo && looks) || (query ? `${recipe.title} (${query})` : dishName || recipe.title);
   const form = {
     aufgabe: task,
-    gericht: (words.length > max ? words.slice(0, max).replace(/[\s,(&-]+[^\s,]*$/, '') : words) + without,
+    gericht: fitWords(words, max) + without,
     zutaten: words === looks ? '' : (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200),
     versuch: attempt,
   };

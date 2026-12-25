@@ -24,19 +24,23 @@ try {
   const teller = { stage: 'finished', sameDish: true, rests: true, dish: [330, 100, 770, 900], food: [380, 200, 720, 800], things: [], appeal: 9 };
   const mitHand = { ...teller, things: [{ label: 'text', box_2d: [500, 200, 560, 800] }, { label: 'face', box_2d: [0, 200, 300, 800] }] };
   const gut = { people: false, writing: false, icons: false, cropped: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
+  const worte = { dishName: 'cheese quesadillas', looks: 'golden crispy folded tortillas filled with melted cheese, cut into triangles' };
   let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = 0; let bilderWeg = false; let gemaltes = 'gemalt';
-  let rufe = [];
-  const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s), besteck: /no fork/.test(s) }; };
+  let rufe = []; let gemalt = []; let vergleich = []; let vorlageWeg = false;
+  // vorlage zählt nur, wenn wirklich ein JPEG im Formular steckt
+  const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], gericht: s.match(/name="gericht"\r\n\r\n([^\r]*)/)?.[1], vorlage: /name="bild"; filename="[^"]+"\r\nContent-Type: image\/jpeg\r\n\r\n\xff\xd8\xff/.test(s), besteck: /no fork/.test(s) }; };
   const ctx = p.context();
   await ctx.route(/generativelanguage\.googleapis\.com/, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const parts = req.postDataJSON()?.contents?.[0]?.parts || [];
     const text = parts.map((x) => x.text || '').join('\n');
-    const n = parts.filter((x) => x.inline_data).length;
+    const like = parts.some((x) => x.text === 'Vergleichsbild:'); // das Gericht aus dem Original, wird nicht mitgeprüft
+    const n = parts.filter((x) => x.inline_data).length - (like ? 1 : 0);
     let data;
-    if (text.includes('Beschreibe JEDES Bild')) { rufe.push('ansehen'); if (kiAus) return route.fulfill({ status: 429, headers: cors, json: { error: { message: 'quota' } } }); const was = typeof sehen === 'function' ? sehen(rufe.filter((x) => x === 'ansehen').length) : sehen; data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...(was[i] || was[0]) })) }; }
-    else if (text.includes('mögliche Titelbilder')) { rufe.push('prüfen'); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...pruefen(i, n, rufe.filter((x) => x === 'prüfen').length) })) }; }
+    if (text.includes('Beschreibe JEDES Bild')) { rufe.push('ansehen'); if (kiAus) return route.fulfill({ status: 429, headers: cors, json: { error: { message: 'quota' } } }); const was = typeof sehen === 'function' ? sehen(rufe.filter((x) => x === 'ansehen').length) : sehen; data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...(was[i] || was[0]) })), ...worte }; }
+    else if (text.includes('images: leere Liste')) { rufe.push('beschreiben'); data = { images: [], ...worte }; }
+    else if (text.includes('mögliche Titelbilder')) { rufe.push('prüfen'); vergleich.push(like); data = { images: Array.from({ length: n }, (_, i) => ({ index: i, ...pruefen(i, n, rufe.filter((x) => x === 'prüfen').length) })) }; }
     else {
       const zeile = (wort) => Number(text.match(new RegExp(`^(\\d+)\\| .*${wort}`, 'm'))?.[1] || 0);
       data = { isRecipe: true, title: 'Quesadillas', language: 'de', servings: 2, complete: true, recipes: 1, ingredients: [{ line: zeile('200 g Käse'), amount: 200, unit: 'g', name: 'Käse' }, { line: zeile('4 Tortillas'), amount: 4, unit: '', name: 'Tortillas' }], steps: [{ text: 'Tortillas braten.', minutes: 0, lines: [zeile('Tortillas braten')] }], imageQuery: ['quesadillas'], nutrition: null };
@@ -45,7 +49,7 @@ try {
   });
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
-    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}${f.besteck ? '-Besteck' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}${f.besteck ? '-Besteck' : ''}`); gemalt.push(f); if (vorlageWeg && f.aufgabe !== 'neu') return route.fulfill({ status: 400, headers: cors, json: { ok: false } }); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
     if (u.pathname === '/page') return route.fulfill({ headers: cors, json: { ok: true, url: 'https://www.kochseite.example/suppe', title: 'Suppe', images: [], recipe: { name: 'Suppe', ingredients: ['200 g Käse', '4 Tortillas'], steps: ['Tortillas braten.'], images: ['klein', 'gross', 'leer'].map((x) => `https://kochseite.example/foto.jpg?fassung=${x}`) } } });
     if (u.pathname === '/img' && bilderWeg) return route.abort('internetdisconnected');
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
@@ -53,9 +57,9 @@ try {
   });
   await ctx.route((u) => u.hostname === 'kochseite.example', (route) => route.fulfill({ headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[new URL(route.request().url()).searchParams.get('fassung')] }));
   await p.evaluate(async () => { const AI = await import('/js/ai.js'); AI.setKey('AIzaTESTTESTTESTTESTTESTTESTTESTTEST123'); });
-  const rezept = () => p.evaluate(async () => { const DB = await import('/js/db.js'); const r = (await DB.allRecipes()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]; const b = r.imageId && await DB.getPhoto(r.imageId); const px = b && await createImageBitmap(b); return { id: r.id, imageId: r.imageId, ai: r.imageAi, todo: r.coverTodo, credit: r.imageCredit, aspect: r.imageAspect, w: px?.width, h: px?.height }; });
+  const rezept = () => p.evaluate(async () => { const DB = await import('/js/db.js'); const r = (await DB.allRecipes()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]; const b = r.imageId && await DB.getPhoto(r.imageId); const px = b && await createImageBitmap(b); return { id: r.id, imageId: r.imageId, ai: r.imageAi, why: r.imageWhy, todo: r.coverTodo, credit: r.imageCredit, aspect: r.imageAspect, w: px?.width, h: px?.height }; });
   const importiere = async (link = 'https://vm.tiktok.com/Demo/') => {
-    rufe = [];
+    rufe = []; gemalt = []; vergleich = [];
     await p.evaluate(() => { location.hash = '#/'; });
     await p.waitForTimeout(300);
     // Beim ersten Rezept steht der Knopf auf der leeren Startseite, danach hinter dem Plus
@@ -105,7 +109,8 @@ try {
     await bildDa();
     r = await rezept();
     ok('gutes Foto bleibt das echte Foto', !r.ai && !rufe.some((x) => /putzen|neu|anrichten/.test(x)), rufe.join(','));
-    ok('nur zwei KI-Anfragen für das Bild', rufe.filter((x) => /sehen|prüfen/.test(x)).length === 2, rufe.join(','));
+    ok('nur zwei KI-Anfragen für das Bild', rufe.filter((x) => /sehen|prüfen|beschreiben/.test(x)).length === 2, rufe.join(','));
+    ok('Endkontrolle vergleicht mit dem Gericht im Video', vergleich.join() === 'true', vergleich.join());
     ok('Ausschnitt in guter Größe', Math.min(r.w, r.h) >= 640 && r.aspect >= 0.79 && r.aspect <= 1.56, `${r.w}x${r.h}`);
     ok('keine offene Aufgabe mehr', !r.todo);
 
@@ -140,6 +145,31 @@ try {
     r = await rezept();
     ok('KI-Bild nach dem Rezept', r.ai === 'new' && rufe.includes('neu1') && !rufe.some((x) => x.startsWith('putzen')), `${r.ai} ${rufe.join(',')}`);
     ok('KI-Bild ist gekennzeichnet', (await p.textContent('.hero')).includes('KI-Bild') && (await p.textContent('.recipe')).includes('KI-Bild nach dem Rezept'));
+    ok('KI-Bild entsteht nach der Beschreibung des fertigen Gerichts, der Grund steht dabei', rufe.includes('beschreiben') && gemalt[0].gericht === worte.looks && vergleich.join() === 'false' && r.why === 'unseen' && (await p.textContent('.recipe')).includes('nicht gut zu sehen'), `${JSON.stringify(gemalt[0])} ${r.why} ${vergleich.join()}`);
+
+    // Das Bild aus dem Video kommt nicht bei der Bild-KI an (so am iPhone): Dann muss das KI-Bild dem Gericht im Video
+    // wirklich gleichen. Ein anderes Gericht kommt nicht ins Rezept, die Aufgabe bleibt gemerkt
+    sehen = [mitHand]; vorlageWeg = true;
+    await importiere(); await bildDa();
+    r = await rezept();
+    ok('Vorlage kommt nicht an: KI-Bild, das dem Video gleicht', r.ai === 'new' && r.why === 'trouble' && gemalt.find((x) => x.aufgabe === 'neu')?.gericht === worte.looks && vergleich.every(Boolean) && (await p.textContent('.recipe')).includes('ließ sich nicht bearbeiten'), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    pruefen = () => ({ ...gut, match: 7 });
+    await importiere();
+    await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('später von allein'), null, { timeout: 30000 });
+    r = await rezept();
+    ok('KI-Bild zeigt ein anderes Gericht als das Video: kommt nicht ins Rezept', !r.imageId && r.todo?.n === 1 && rufe.includes('neu1'), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    vorlageWeg = false; pruefen = () => gut;
+
+    // Ein früher erfundenes Bild an einem noch neuen Rezept: Culina sieht nach dem Öffnen einmal nach
+    const erfunden = (id) => p.evaluate(async (x) => { const DB = await import('/js/db.js'); const y = (await DB.allRecipes()).find((z) => z.id === x); const c = document.createElement('canvas'); c.width = 900; c.height = 900; const k = c.getContext('2d'); k.fillStyle = '#a80'; k.fillRect(0, 0, 900, 900); await DB.putPhoto(`${x}-img`, await new Promise((f) => { c.toBlob(f, 'image/jpeg', 0.9); })); Object.assign(y, { imageId: `${x}-img`, imageAi: 'new' }); delete y.imageWhy; delete y.coverTodo; await DB.putRecipe(y); }, id);
+    const nachgesehen = async () => { rufe = []; gemalt = []; await p.reload(); for (let i = 0; i < 60; i += 1) { r = await rezept(); if (r.ai !== 'new' || r.why) break; await p.waitForTimeout(500); } await p.waitForTimeout(300); };
+    await erfunden(r.id); await nachgesehen(); await bildDa();
+    ok('früher erfundenes Bild: das Bild aus dem Video ersetzt es von allein', r.ai === 'clean' && !r.why && (await farbeMitte())[2] > 100, `${JSON.stringify(r)} ${rufe.join(',')} ${await farbeMitte()}`);
+    sehen = [{ ...teller, stage: 'raw' }];
+    await erfunden(r.id); await nachgesehen();
+    ok('zeigt das Video das Gericht nicht, bleibt das Bild und es wird nichts gemalt', r.ai === 'new' && r.why === 'unseen' && rufe.join() === 'ansehen' && (await farbeMitte())[2] < 60, `${JSON.stringify(r)} ${rufe.join(',')}`);
+    rufe = []; await p.reload(); await p.waitForTimeout(6000);
+    ok('nachgesehen wird nur einmal', !rufe.length, rufe.join(','));
     // Vom Gericht ist nur ein Streifen am Rand zu sehen: keine Vorlage, gleich nach dem Rezept malen
     sehen = [{ ...teller, dish: [0, 0, 1000, 210], food: [38, 0, 902, 155] }];
     await importiere(); await bildDa();
@@ -242,11 +272,12 @@ try {
     await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.next = 0; await DB.putRecipe(x); }, r.id);
     await p.reload(); await bildDa();
     ok('wieder KI-Bilder da: das Titelbild kommt von allein', (await rezept()).ai === 'clean');
-    malenAus = 0;
+    await ctx.unroute(/wikimedia\.org|openverse\.org/);
   }
 
   if (teil !== 'import') {
-    if (teil) { await importiere(); await bildDa(); }
+    sehen = [teller]; pruefen = () => gut;
+    await importiere(); await bildDa();
     // 6. Auswahl „Anderes Titelbild“: nur geprüfte Bilder, jedes beschriftet
     sehen = [teller, mitHand]; gemaltes = 'gemalt'; rufe = [];
     pruefen = (i) => (i === 1 ? { ...gut, writing: true } : gut);

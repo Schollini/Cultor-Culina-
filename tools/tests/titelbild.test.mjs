@@ -183,7 +183,7 @@ test('Bild-KI: bekommt eine Beschreibung des Gerichts, wenn es eine gibt, sonst 
   // Mit Foto zählt das Foto: nur der Name, und zwar der des Rezepts, wenn er von der KI stammt
   assert.deepEqual([ohneName.get('gericht'), mitName.get('gericht')], ['rice paper rolls', 'Honig-Chipotle-Quesadillas (honey chipotle quesadillas)']);
   assert.deepEqual([f.get('gericht'), f.get('zutaten'), f.has('bild')], [looks, '', false]);
-  assert.equal(lang.get('gericht'), `${looks}, served with a very long list of other`); // endet nie mitten im Wort
+  assert.equal(lang.get('gericht'), looks); // endet nie mittendrin
 });
 
 test('Bild-KI: Besteck, das im Essen steckt, soll weg, auch bei langen Titeln', async (t) => {
