@@ -1526,6 +1526,9 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
   }
 }
 
+// Woran man die Sprache erkennt. „Butter“, „Curry“ und „in“ gibt es in beiden
+const GERMAN = /[äöüß]|(?:^|[^\p{L}])(?:zutaten|zubereitung|mehl|zucker|salz|pfeffer|prise|minuten|backofen|ofen|pfanne|topf|teig|mit|und|oder|der|die|das|den|dem|ein|eine|auf|nach|bei|zehen?|eier|milch|zwiebeln?|knoblauch|wasser|sahne|käse|nudeln|reis|kartoffeln?|geben|lassen|kochen|backen|servieren)(?!\p{L})/giu;
+const ENGLISH = /(?:^|[^\p{L}])(?:the|and|with|for|of|or|until|into|ingredients|flour|sugar|salt|pepper|eggs?|milk|onions?|garlic|water|cream|cheese|chicken|beef|rice|potato(?:es)?|oil|bake|oven|minutes|tablespoons?|teaspoons?|tbsps?|tsps?|cups?|chopped|add|stir|mix|cook|heat|serve)(?!\p{L})/giu;
 // Erkennt die tatsächliche Sprache des gespeicherten Rezepttexts (de | en | ru)
 export function recipeLang(r) {
   const explicit = String(r?.textLang || '').toLowerCase().trim();
@@ -1538,9 +1541,8 @@ export function recipeLang(r) {
   ].join(' ');
   // Nur der Name auf Russisch, der Rest auf Deutsch: Das passiert, wenn eine Vorlage das Rezept in beiden Sprachen enthält
   if ((sample.match(/[а-яё]/giu) || []).length > (sample.match(/\p{L}/gu) || []).length / 2) return 'ru';
-  if (/[äöüßÄÖÜ]|\b(zutaten|zubereitung|mehl|zucker|salz|butter|prise|minuten|backofen|pfanne|mit|und|für|stück|zehen?)\b/i.test(sample)) return 'de';
-  if (/\b(ingredients|flour|sugar|salt|butter|bake|oven|minutes|tablespoon|teaspoon|tbsp|tsp|with|and|chopped)\b/i.test(sample)) return 'en';
-  return 'de';
+  const [de, en] = [GERMAN, ENGLISH].map((re) => (sample.match(re) || []).length);
+  return en > de ? 'en' : 'de';
 }
 
 // Erkennt die Sprache eines selbst benannten Kochbuchs (de | en | ru)

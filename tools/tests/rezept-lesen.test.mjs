@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
-import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromText, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
+import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
 
 const TEXT = 'Zutaten:\n300 g Nudeln\n2-3 EL Tomatenmark\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln kochen.\n2. Zwiebel 3-4 Min. anbraten.\n3. Tomatenmark und Sahne dazugeben und servieren.';
 const rezept = (v, mehr = {}) => ({
@@ -152,4 +152,12 @@ test('Übersetzen behält Bereiche und „ca.“, übersetzt Tipps und Form; alt
   assert.deepEqual([back.tips, back.yield, back.ingredients[0].amountMax], [['Nudelwasser zugeben.'], '1 Blech', 3]);
   const alt = applyRecipeTranslation({ title: 'Kuchen', textLang: 'de', ingredients: [{ amount: 1, unit: '', name: 'Ei' }], steps: [] }, 'de').recipe;
   assert.ok(!('tips' in alt.i18n.de) && !('yield' in alt.i18n.de));
+});
+
+test('Sprache eines Rezepts: „Butter“ macht aus einem englischen Rezept kein deutsches', () => {
+  const r = (title, namen, schritt) => ({ title, ingredients: namen.map((name) => ({ name, unit: 'EL' })), steps: [{ text: schritt }] });
+  assert.equal(recipeLang(r('Creamy Chicken Pasta', ['Butter', 'Flour', 'Garlic salt'], 'Melt butter in a pan. Add flour and cook for a few minutes.')), 'en');
+  assert.equal(recipeLang(r('Butter Chicken Rice Bowl', ['Butter', 'Mehl', 'Knoblauch'], 'Die Butter in der Pfanne schmelzen und das Mehl einrühren.')), 'de');
+  assert.equal(recipeLang(r('Блины', ['Молоко', 'Мука'], 'Смешать и выпекать.')), 'ru');
+  assert.equal(recipeLang(r('Пирог с мясом', ['Mehl', 'Hackfleisch', 'Zwiebel'], 'Den Teig kneten und eine Stunde gehen lassen.')), 'de'); // nur der Name ist russisch
 });
