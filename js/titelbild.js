@@ -272,6 +272,8 @@ const templates = (seen) => {
 const nextTemplate = ([a, b]) => (b && finished(b) && fit(b) >= fit(a) - 1.5 ? b : a);
 
 // ---------- Aufbereiten
+// Ausschnitt ohne hauchdünne Linien am Bildrand
+const inside = (box, { rim }) => box.map((v, i) => (i < 2 ? Math.max(v, rim[i]) : Math.min(v, rim[i])));
 // Sind die kostenlosen KI-Bilder des Tages aufgebraucht, gibt Cloudflare sie eigentlich um 0 Uhr UTC wieder frei, oft
 // aber erst Stunden später. Darum stündlich wieder nachsehen: Eine abgelehnte Anfrage kostet nichts
 export const PAINT_WAIT = 3600000;
@@ -282,8 +284,9 @@ async function paint(job, recipe, v, attempt) {
   if (usedUp()) { job.used = true; return null; }
   const task = !v ? 'neu' : v.held || v.stage === 'cooking' ? 'anrichten' : 'putzen';
   try {
-    const photo = v ? await Img.shrink(v.blob, PAINT_PX, v.wide.box, 0.9) : null;
-    const blob = await AI.paintCover(task, recipe, photo, { attempt });
+    const photo = v ? await Img.shrink(v.blob, PAINT_PX, inside(v.wide.box, v.size), 0.9) : null;
+    const cutlery = !!v && v.things.some((t) => t.label === 'cutlery' && overlap(t.box, v.wide.box));
+    const blob = await AI.paintCover(task, recipe, photo, { attempt, cutlery });
     // Aus noch nicht fertigem Essen wird ein neues Bild: Das ist kein Bild aus dem Original mehr
     return { blob, ai: v?.stage === 'finished' ? 'clean' : 'new', credit: v?.credit };
   } catch (ex) {
@@ -292,7 +295,7 @@ async function paint(job, recipe, v, attempt) {
   }
 }
 // Echtes Foto zuschneiden
-const cut = async (v, plan = v.real) => ({ blob: await Img.develop(v.blob, COVER_PX, plan.box, COVER_Q), ai: '', credit: v.credit, rank: realRank(v, plan), cost: plan.cost, web: v.web });
+const cut = async (v, plan = v.real) => ({ blob: await Img.develop(v.blob, COVER_PX, inside(plan.box, v.size), COVER_Q), ai: '', credit: v.credit, rank: realRank(v, plan), cost: plan.cost, web: v.web });
 // Derselbe Ausschnitt mit allem, was beim Ansehen zu stören schien. Die Endkontrolle sieht diese Stellen vergrößert
 async function cutDoubt(v) {
   const { w, h } = v.size;
@@ -337,7 +340,7 @@ async function finish(c) {
     const share = ((y1 - y0) * (x1 - x0)) / 1e6;
     const size = await Img.info(blob);
     const plan = c.dish && (off > 0.12 || share < 0.28) ? planCrop(size, { food: c.dish, dish: c.dish }) : null;
-    blob = await Img.shrink(blob, COVER_PX, plan && plan.side >= 0.6 * Math.min(size.w, size.h) ? plan.box : null, COVER_Q);
+    blob = await Img.shrink(blob, COVER_PX, inside(plan && plan.side >= 0.6 * Math.min(size.w, size.h) ? plan.box : [0, 0, 1000, 1000], size), COVER_Q);
   }
   return { blob, ai: c.ai, credit: c.credit || null };
 }

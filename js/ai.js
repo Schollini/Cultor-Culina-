@@ -1454,10 +1454,12 @@ export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
 // Bild-KI im eigenen Dienst (kostenlos, mit Tagesgrenze). task: putzen = Störendes aus dem Foto entfernen,
 // anrichten = hochgehaltenes Essen auf einen Teller legen, neu = nur nach dem Rezept, ohne Foto.
 const PLAIN = /^(?:meer|etwas |frisch gemahlene[rs]? )?(?:salz|pfeffer|öl|olivenöl|wasser|zucker|salt|(?:black )?pepper|(?:olive )?oil|water|sugar|соль|перец|масло|вода|сахар)(?!\p{L})/iu;
-export async function paintCover(task, recipe, photo = null, { attempt = 1, timeoutMs = 40000 } = {}) {
+// cutlery: Auf dem Foto steckt Besteck im Essen. Es muss weg, sonst malt die Bild-KI es verbogen nach.
+export async function paintCover(task, recipe, photo = null, { attempt = 1, cutlery = false, timeoutMs = 40000 } = {}) {
   const form = new FormData();
   form.append('aufgabe', task);
-  form.append('gericht', [recipe.title, recipe.imageQuery?.[0] ? `(${recipe.imageQuery[0]})` : ''].filter(Boolean).join(' ').slice(0, 120));
+  const without = cutlery ? ', no fork, no knife, no spoon' : '';
+  form.append('gericht', [recipe.title, recipe.imageQuery?.[0] ? `(${recipe.imageQuery[0]})` : ''].filter(Boolean).join(' ').slice(0, 120 - without.length) + without);
   form.append('zutaten', (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200));
   form.append('versuch', String(attempt));
   if (photo) form.append('bild', photo, 'vorlage.jpg');

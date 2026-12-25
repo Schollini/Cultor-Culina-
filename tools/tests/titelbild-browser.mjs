@@ -26,7 +26,7 @@ try {
   const gut = { people: false, writing: false, icons: false, cropped: false, odd: false, match: 9, appeal: 9, dish: [150, 150, 850, 850] };
   let sehen = [teller]; let pruefen = () => gut; let kiAus = false; let malenAus = 0; let bilderWeg = false; let gemaltes = 'gemalt';
   let rufe = [];
-  const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s) }; };
+  const bildFelder = (req) => { const s = req.postDataBuffer().toString('latin1'); return { aufgabe: s.match(/name="aufgabe"\r\n\r\n(\w+)/)?.[1], versuch: s.match(/name="versuch"\r\n\r\n(\d+)/)?.[1], vorlage: /name="bild"/.test(s), besteck: /no fork/.test(s) }; };
   const ctx = p.context();
   await ctx.route(/generativelanguage\.googleapis\.com/, async (route) => {
     const req = route.request();
@@ -45,7 +45,7 @@ try {
   });
   await ctx.route(/culina-tiktok\.alexschollenberger\.workers\.dev/, async (route) => {
     const req = route.request(); const u = new URL(req.url());
-    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
+    if (u.pathname === '/bild') { const f = bildFelder(req); rufe.push(`${f.aufgabe}${f.versuch}${f.vorlage ? '+Bild' : ''}${f.besteck ? '-Besteck' : ''}`); if (malenAus) return route.fulfill({ status: malenAus, headers: cors, json: { ok: false, used: malenAus === 429 } }); return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[gemaltes] }); }
     if (u.pathname === '/page') return route.fulfill({ headers: cors, json: { ok: true, url: 'https://www.kochseite.example/suppe', title: 'Suppe', images: [], recipe: { name: 'Suppe', ingredients: ['200 g Käse', '4 Tortillas'], steps: ['Tortillas braten.'], images: ['klein', 'gross', 'leer'].map((x) => `https://kochseite.example/foto.jpg?fassung=${x}`) } } });
     if (u.pathname === '/img' && bilderWeg) return route.abort('internetdisconnected');
     if (u.pathname === '/img') { const n = u.searchParams.get('url').match(/(\w+)\.jpg/)?.[1]; return bilder[n] ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'image/jpeg' }, body: bilder[n] }) : route.fulfill({ status: 502, headers: cors }); }
@@ -85,6 +85,20 @@ try {
     });
     ok('Balken am Bildrand', balken[0].length === 1 && Math.abs(balken[0][0][0] - 888) < 8 && balken[0][0][2] === 1000 && !balken[1].length, JSON.stringify(balken));
 
+    // Hauchdünne weiße Linien ganz außen kommen weg, ein heller Tisch bis zum Rand bleibt
+    const linien = await p.evaluate(async () => {
+      const Img = await import('/js/images.js');
+      const bild = async (weiss) => {
+        const c = document.createElement('canvas'); c.width = 1000; c.height = 1400; const x = c.getContext('2d');
+        x.fillStyle = '#efe9e0'; x.fillRect(0, 0, 1000, 1400);
+        for (let i = 0; i < 700; i += 1) { x.fillStyle = `hsl(${20 + (i % 30)} 60% ${30 + (i % 45)}%)`; x.beginPath(); x.arc((i * 137) % 1000, (i * 311) % 1100, 34, 0, 7); x.fill(); }
+        if (weiss) { x.fillStyle = '#fff'; x.fillRect(0, 0, 3, 1400); x.fillStyle = 'rgba(255,255,255,.7)'; x.fillRect(999, 0, 1, 1400); }
+        return (await Img.info(await new Promise((fertig) => { c.toBlob(fertig, 'image/jpeg', 0.92); }))).rim.map((v, i) => Math.round(i % 2 ? v : v * 1.4));
+      };
+      return [await bild(true), await bild(false)];
+    });
+    ok('dünne weiße Linien am Bildrand', linien[0][0] === 0 && [3, 4, 5].includes(linien[0][1]) && linien[0][2] === 1400 && [998, 997].includes(linien[0][3]) && linien[1].join() === '0,0,1400,1000', JSON.stringify(linien));
+
     // 1. Gutes Foto: bleibt echt, keine Bild-KI
     await importiere();
     ok('Hinweis, solange das Bild entsteht', (await p.textContent('.recipe')).includes('Titelbild entsteht') || await p.locator('[data-hero-img]').count() === 1);
@@ -110,6 +124,9 @@ try {
     ok('gezeigt wird die bereinigte Fassung', (await farbeMitte())[2] > 150, String(await farbeMitte()));
     ok('Kennzeichnung bei der Quelle', (await p.textContent('.recipe')).includes('mit KI bearbeitet'));
     await foto(p, 'rezept-bereinigt');
+    sehen = [{ ...mitHand, things: [...mitHand.things, { label: 'cutlery', box_2d: [420, 600, 560, 1000] }] }];
+    await importiere(); await bildDa();
+    ok('steckt Besteck im Essen, soll die Bild-KI es weglassen', rufe.includes('putzen1+Bild-Besteck'), rufe.join(','));
 
     // 3. Erste Fassung fällt durch: zweiter Versuch, das durchgefallene Bild kommt nie in die App
     // Der zweite Versuch nimmt wieder das fertige Gericht und nicht das rohe Fleisch vom Videoanfang
