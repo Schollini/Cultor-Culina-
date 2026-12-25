@@ -686,3 +686,12 @@ test('Rezept-Block: „Wie macht man Gulasch?“ über dem ersten Schritt macht 
   const r = block(['1 kg Rindfleisch', '4 Zwiebeln', '2 EL Öl'], steps, `## Zutaten\n1 kg Rindfleisch\n4 Zwiebeln\n2 EL Öl\n## Wie macht man Gulasch?\n${steps[0]}\n${steps[1]}\nWarum wird Gulasch trocken?\n${steps[2]}`);
   assert.deepEqual([saetze(r), r.tips], [steps.slice(0, 2), [steps[2]]]);
 });
+
+test('Mehrere Rezepte in einer Vorlage: Das übernommene heißt wie über seinen Zutaten', () => {
+  const zwei = ohneKi('5 Snacks für die Party\n\n1.) Blumenkohl-Snack\nZutaten:\n1 Blumenkohl\n200 g Käse\n2 Eier\n1 TL Oregano\n\nBlumenkohl reiben und alles mischen.\n25 Minuten backen.\n\n2.) Käse-Stangen\nZutaten:\n1 Rolle Blätterteig\n100 g Cheddar\n50 g Zucker\n8 Scheiben Bacon\n\nTeig belegen und in Streifen schneiden.\n20 Minuten backen.');
+  assert.deepEqual([zwei.others, zwei.dish, zwei.ingredients.length], [1, 'Blumenkohl-Snack', 4]);
+  assert.equal(ohneKi('2 schnelle Auflauf-Rezepte\nZutaten, Rosenkohl-Auflauf\n600 g Rosenkohl\n100 g Bacon\n3 Eier\n200 ml Milch\n\nAlles mischen und 40 Minuten backen.\n\nZutaten, Tortellini-Auflauf\n500 g Tortellini\n250 g Tomaten\n125 g Mozzarella\n200 ml Sahne\n\nAlles mischen und 25 Minuten backen.').dish, 'Rosenkohl-Auflauf');
+  // Dasselbe Rezept in zwei Sprachen ist eines
+  const gleich = ohneKi('Lachsnudeln\nZutaten:\n250 g Nudeln\n300 g Lachs\n150 g Frischkäse\n200 ml Milch\n\nNudeln kochen und mit dem Lachs mischen.\n\nMalzemeler:\n250 g makarna\n300 g somon\n150 g krem peynir\n200 ml süt\n\nMakarnayı haşlayın ve somonla karıştırın.');
+  assert.deepEqual([gleich.others, gleich.dish], [0, '']);
+});

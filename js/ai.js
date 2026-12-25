@@ -707,13 +707,13 @@ const bakes = (recipe) => recipe.ingredients.length >= 4 && onlyBaking(recipe.st
 // Keine KI erreichbar: Zutaten und Schritte wörtlich aus der Vorlage, ohne Übersetzung. null, wenn das kein Rezept ergibt.
 // noAi: Die KI kann das später nachholen (finishRecipe).
 function recipeWithoutAi(src) {
-  const own = recipeFromSource(src, getLang());
-  if (!own) return null;
-  const title = titleIn(src) || tr_('recipe_fallback');
+  const { others = 0, dish = '', ...own } = recipeFromSource(src, getLang()) || {};
+  if (!own.ingredients) return null;
+  const title = dish || titleIn(src) || tr_('recipe_fallback');
   const intro = introOf(src.facts.description);
   const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
-  return { ...recipe, incomplete: !recipe.steps.length || bakes(recipe), problem: tr_('source_no_ai'), noAi: true };
+  return { ...recipe, incomplete: !recipe.steps.length || bakes(recipe), problem: [others ? tr_('source_more') : '', tr_('source_no_ai')].filter(Boolean).join(' '), noAi: true };
 }
 
 // media: ein Video, das zur Vorlage gehört. Dann dürfen Zutaten und Schritte auch von dort kommen.

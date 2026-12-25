@@ -417,8 +417,11 @@ const ASIDE = /^\P{L}*\([^()]*\)[.,;]?$/u; // eine Zeile ganz in Klammern
 const TIP_LINE = /^(?:(?:mein |unser |kleiner |extra-?|profi-?)?tipps?|hinweis|tip|note|storage(?: info)?|to store|aufbewahrung|lagerung|haltbarkeit|совет|хранение)\s*[:!–-]/iu;
 // „Sauce“ oder „Für obendrauf Streusel“ über Mengen ist ein Teil des Gerichts, auch ohne Doppelpunkt
 const COMPONENT = /(?:sauce|soße|sosse|salsa|dip|dressing|marinade|glasur|guss|topping|frosting|icing|glaze|füllung|filling|teig|dough|batter|boden|crust|belag|streusel|creme|crème|panade|breading|garnitur|beilage|(?:соус|тест|начинк|крем|глазур|маринад|заправк|посыпк|фарш)\p{L}{0,2})$/iu;
+// „2 schnelle Auflauf-Rezepte“: eine Sammlung, dort beginnt mit „Zutaten, Tortellini-Auflauf“ das nächste Rezept
+const COLLECTION = /(?:^|[^\p{L}\d])(?:[2-9]|1\d|zwei|drei|vier|fünf|sechs|sieben|two|three|four|five|две|три|четыре|пять) (?:[\p{L}-]+ ){0,3}[\p{L}-]*(?:rezepte|recipes|rezeptideen|gerichte|ideen|ideas|snacks|desserts|varianten|рецепт(?:а|ов))(?!\p{L})/iu;
 function label(rows) {
   const lines = [];
+  const collection = rows.slice(0, 8).some((r) => COLLECTION.test(r.text));
   let sec = '';
   let group = '';
   let block = 0;
@@ -564,7 +567,7 @@ function label(rows) {
         const now = headWord(t);
         const more = !cooked && MORE.test(t); // „Weitere Zutaten“ setzen die Liste fort
         const known = !!h.group && lines.some((l) => l.block === block && l.group === h.group);
-        const goesOn = !cooked || (!!h.group && !known && ((!taught && acts <= 2) || COMPONENT.test(h.group)));
+        const goesOn = !cooked || (!!h.group && !known && !(collection && DISH_TAG.test(h.group)) && ((!taught && acts <= 2) || COMPONENT.test(h.group)));
         if (!block || !goesOn || (!more && (now !== word || !h.group))) block += 1;
         if (more && !h.group) h = { ...h, group: capital(t.replace(/\s*:.*$/, '')) };
         word = now;
@@ -1752,7 +1755,7 @@ export const calmName = (s) => (s.length > 1 && s.length < 4 && s === s.toUpperC
 const shorten = (s, max) => (s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,;:–-]+$/, '')}…`);
 const nameOf = (s) => tidy(s.replace(/\s*[([*]\s*(?:anzeige|(?:unbezahlte )?werbung|reklame|реклама)\P{L}*$/iu, '').replace(/(?:\s*[#@][^\s#@]+)+\s*$/u, ' ').replace(/#(?=\p{L})/gu, ' '))
   .replace(/^\P{L}*\((\p{L}[^()]{2,})\)\s+/u, '$1 ') // „(Originales) Gulasch“
-  .replace(/^(?:tag|day|день|teil|part|folge|episode) \d+(?: ?[/|] ?\d+)?\s*[:.–-]?\s*|^\d{1,2}(?:\.\)|[.)]) ?(?=\p{L})/iu, '') // auch „1.) Blumenkohl-Snack“
+  .replace(/^(?:tag|day|день|teil|part|folge|episode) \d+(?: ?[/|] ?\d+)?\s*[:.–-]?\s*|^(?:[#№] ?\d{1,2}|\d{1,2}(?:\.\)|[.)]| ?[♥❤★☆►▶]))\s*(?=\p{L})/iu, '') // auch „1.) Blumenkohl-Snack“, „#1 Kürbissuppe“, „9♥Çiğköfte“
   .replace(/^(?:lust auf|hier (?:ist|kommt|kommen)|heute (?:gibt es|gibt[’']s|(?:koch|back|mach|zauber|bereit)e?n? (?:ich|wir)(?: (?:euch|uns|dir|mal|wieder|zusammen|gemeinsam|für euch))*)|сегодня (?:готовим|приготовим|у (?:нас|меня))(?: на (?:обед|ужин|завтрак))?|so (?:machst|macht|gelingt|gelingen|kochst|kocht|backst|backt|bäckt) (?:du|dir|man|ihr|euch))\s+(?:(?:den |die |das |eine?n? )(?=\p{L})|(?=\p{L}))/iu, (all) => (/ die $/i.test(all) ? 'die ' : ''))
   .replace(/^die (\p{Ll}+e)n (?=(?:\p{L}+ )*\p{Lu})/u, '$1 ').replace(/^die (?=\p{L})/u, '') // „heute gibt es die viralen Frikadellen“ → „virale Frikadellen“
   .replace(/^(?:das |the |mein |unser |ein )?(?:\p{L}+ (?:und |and )?){0,3}(?:rezept für|recipe for)\s+(?:den |die |das |the |eine?n? )?/iu, '')
@@ -1834,6 +1837,21 @@ function fromSteps(src, lang) {
   return { ingredients, steps: runsOf(lines, (l) => l.para).filter((list) => words(list.map((l) => l.text).join(' ')) >= 3).map(stepOf), tips: [] };
 }
 
+// Bei mehreren Rezepten in einer Vorlage: wie das Rezept über dieser Zutatenliste heißt. „## #1 Kürbissuppe mit Ingwer“,
+// „2.) Käse-Stangen“, „Zutaten, Rosenkohl-Auflauf“. '' = steht nicht da
+function dishAbove(src, block) {
+  const at = src.lines.findIndex((l) => l.block === block && /^(?:head|ingr)$/.test(l.kind));
+  const name = (text) => {
+    const x = nameOf(text.replace(/^#+\s*(?=\D)/, '').split(TITLE_SPLIT).find((p) => /\p{L}{3}/u.test(p)) || '');
+    const no = !words(x) || words(x) > 7 || x.length < 4 || NO_NAME.test(x) || CHATTY.test(x) || /rezepte|recipes|рецепты/iu.test(x) || (words(x) < 3 && COMPONENT.test(x)) || isAction(x) || TIMED.test(x) || /\d|шеф|повар|(?:^|[\s-])(?:chef|koch|köchin)(?!\p{L})/iu.test(x);
+    return no ? '' : capital(calmCaps(x));
+  };
+  const own = src.lines[at]?.text.match(/^\P{L}*(?:zutaten|ingredients|ингредиенты|інгредієнти),? (?:für (?:den |die |das )?|for (?:the )?|для )?([^:]{4,60}):?$/iu);
+  if (own && name(own[1])) return name(own[1]);
+  const above = src.lines.slice(Math.max(0, at - 16), Math.max(0, at)).reverse().filter((l) => !headingOf(l.text)?.sec && (l.loose ? /^## /.test(l.text) : /^(?:text|head)$/.test(l.kind) && l.n >= at - 2));
+  return above.map((l) => name(l.text)).find(Boolean) || '';
+}
+
 // Ersatz, wenn keine KI antwortet: die Zeilen der Vorlage selbst, ohne Übersetzung. Stehen dort nur Zutaten, bleibt steps leer.
 // null, wenn das kein Rezept ergibt.
 export function recipeFromSource(src, lang = 'de') {
@@ -1845,7 +1863,8 @@ export function recipeFromSource(src, lang = 'de') {
     const count = (test) => steps.filter((l) => test(tongue(l.text))).length;
     const [mine, other] = [count((x) => x === lang), count((x) => x && x !== lang)];
     const cyrillic = own.filter((l) => /[а-яё]{3}/iu.test(l.text));
-    const spoken = cyrillic.length > own.length / 2 ? 'ru' : tongue(own.filter((l) => !cyrillic.includes(l)).map((l) => l.text).join(' '));
+    const latin = own.filter((l) => !cyrillic.includes(l)).map((l) => l.text).join(' ');
+    const spoken = cyrillic.length > own.length / 2 ? 'ru' : turkish(latin) ? 'tr' : tongue(latin);
     return { block, headed, spoken, twice: mine >= 2 && other && mine >= other * 0.4, amounts: own.filter((l) => l.kind === 'ingr' && read(l).amount).length, all: own.length - steps.length, steps, mine: mine > other };
   }).filter((x) => x.amounts >= (x.steps.length || x.all >= 4 ? 2 : 3) || (x.amounts && x.all >= 3 && x.steps.length >= 2) || (x.headed && (x.steps.length >= 2 ? x.all >= 3 || x.amounts : !x.steps.length && x.all >= 5))); // Unter „Zutaten“ reichen auch Namen ohne Mengen
   const best = blocks.find((x) => x.mine || (x.spoken === lang && blocks[0].spoken && blocks[0].spoken !== lang)) || blocks.find((x) => x.steps.length) || blocks[0];
@@ -1891,5 +1910,9 @@ export function recipeFromSource(src, lang = 'de') {
   if (ingredients.filter((i) => !i.unit && i.amount >= 100).length >= 3 && !ingredients.some((i) => /^k?g$/.test(unitOf(i.unit).id))) {
     ingredients.forEach((i) => { if (!i.unit && i.amount >= 10) i.unit = unitLabel('g', lang); });
   }
-  return { ingredients, steps, tips: lines.filter((l) => l.kind === 'tip' && l !== foot && words(l.text) >= 3 && !(l.loose && !isTip(l.text))).map((l) => capital(bare(l.text).replace(/^\(((?:[^()]|\([^()]*\))+)\)$/, '$1').replace(/^(?:tipps?|tips?|совет)\s*[:!–-]\s*/iu, '').replace(/ :(?=\s)/g, ':'))).slice(0, 6) };
+  // Stehen noch andere Rezepte in der Vorlage? Dasselbe Rezept in einer zweiten Sprache hat dieselben Mengen
+  const sums = (x) => src.lines.filter((l) => l.kind === 'ingr' && l.must && l.block === x.block).map((l) => read(l).amount).filter(Boolean);
+  const same = (x) => { const [a, b] = [sums(x), sums(best)]; return a.filter((n) => { const at = b.indexOf(n); if (at >= 0) b.splice(at, 1); return at >= 0; }).length >= Math.min(a.length, a.length + b.length) * 0.7; };
+  const others = blocks.filter((x) => x !== best && x.steps.length && x.all >= 4 && x.amounts >= 3 && !(x.spoken && best.spoken && x.spoken !== best.spoken) && !same(x));
+  return { dish: others.length ? dishAbove(src, best.block) : '', others: others.length, ingredients, steps, tips: lines.filter((l) => l.kind === 'tip' && l !== foot && words(l.text) >= 3 && !(l.loose && !isTip(l.text))).map((l) => capital(bare(l.text).replace(/^\(((?:[^()]|\([^()]*\))+)\)$/, '$1').replace(/^(?:tipps?|tips?|совет)\s*[:!–-]\s*/iu, '').replace(/ :(?=\s)/g, ':'))).slice(0, 6) };
 }
