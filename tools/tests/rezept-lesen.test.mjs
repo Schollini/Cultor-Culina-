@@ -227,6 +227,29 @@ test('TikTok-Fotobeitrag: Stehen auf den Bildern nur Zutaten, holt sich die App 
   assert.deepEqual([recipe.steps.length, recipe.incomplete, rufe], [3, undefined, ['fotos', '/page', 'text']]);
 });
 
+const instagram = (text) => `koch.name\nOriginal-Audio\nProfil ansehen\nkoch.name\n243 Beiträge · 216K Follower\nMehr auf Instagram ansehen\nGefällt mir Kommentieren Teilen Speichern\nGefällt 12 Mal\nkoch.name\n${text}\nAlle 5 Kommentare ansehen\nKommentieren … Instagram`;
+test('Instagram: Das Rezept kommt aus dem Text des Beitrags', async () => {
+  const seiten = [];
+  let rufe = dienste((v) => rezept(v), { '/page': (url) => { seiten.push(url); return url.includes('/reel/') ? { ok: false, status: 429 } : { ok: true, text: instagram(TEXT) }; } });
+  const { recipe } = await recipeFromLink('https://www.instagram.com/reel/DCmdaw8CM78/?igsh=x');
+  assert.deepEqual([recipe.title, recipe.steps.length, recipe.ingredients.length], ['Tomatennudeln', 3, 4]);
+  assert.deepEqual(seiten, ['https://www.instagram.com/reel/DCmdaw8CM78/embed/captioned/', 'https://www.instagram.com/p/DCmdaw8CM78/embed/captioned/']);
+  assert.deepEqual(rufe, ['/page', '/page', 'text']);
+});
+
+test('Instagram: gelöscht, gesperrt oder ohne Rezept hat je eine eigene Meldung, ohne Anfrage an die KI', async () => {
+  const link = 'https://www.instagram.com/p/DCmdaw8CM78/';
+  const meldung = async (antwort, extraText = '') => {
+    const rufe = dienste((v) => rezept(v), { '/page': antwort });
+    const { recipe } = await recipeFromLink(link, { extraText });
+    return [recipe.isRecipe, recipe.problem, rufe.includes('text')];
+  };
+  assert.deepEqual(await meldung({ ok: true, text: 'Instagram\nEntweder funktioniert der Link nicht oder der Beitrag wurde entfernt.' }), [false, 'Diesen Instagram-Beitrag gibt es nicht mehr, oder er ist privat.', false]);
+  assert.match((await meldung({ ok: false, status: 429 }))[1], /^Instagram lässt sich nicht automatisch lesen\. Mach Screenshots/);
+  assert.match((await meldung({ ok: true, text: instagram('So lecker!') }))[1], /^In diesem Instagram-Beitrag war kein Rezept zu finden/);
+  assert.deepEqual(await meldung({ ok: false, status: 429 }, TEXT), [true, '', true]); // Der eingefügte Text genügt
+});
+
 test('YouTube: erst die Beschreibung, das Video nur, wenn dort kein Rezept steht', async () => {
   const link = 'https://youtu.be/abcdefghijk';
   let rufe = dienste((v) => rezept(v));

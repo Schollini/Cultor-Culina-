@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.22.6';
+export const APP_VERSION = '0.22.7';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -966,7 +966,7 @@ async function runJob(token) {
         if (!alive(token)) return;
         if (meta?.gone || (!meta && !j.extraText)) {
           j.status = meta ? 'none' : 'error';
-          j.error = t(meta ? 'tiktok_gone' : 'tiktok_unreachable');
+          j.error = meta ? t('post_gone', { app: 'TikTok' }) : t('tiktok_unreachable');
           jobFailed(j);
           return;
         }
