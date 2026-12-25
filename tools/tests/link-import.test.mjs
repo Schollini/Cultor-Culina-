@@ -188,4 +188,7 @@ test('Beide Eingabefenster nehmen Link und Rezepttext an, auch einen Link ohne h
   assert.deepEqual(sortInput(`${rezept}\nhttps://www.chefkoch.de/rezepte/123/Apfelkuchen.html`, { textFirst: true }), { link: '', text: `${rezept}\nhttps://www.chefkoch.de/rezepte/123/Apfelkuchen.html`, source: 'https://www.chefkoch.de/rezepte/123/Apfelkuchen.html' });
   assert.equal(sortInput(`${rezept}\nMehl: https://amzn.to/xyz`, { textFirst: true }).source, undefined);
   assert.deepEqual(sortInput('Pfannkuchen', { textFirst: true }), { link: '', text: 'Pfannkuchen' });
+  // Eine Merkliste aus lauter Links: jeder zählt einmal
+  assert.deepEqual(sortInput('1. https://a.de/x?utm_source=y\n2. https://b.de/y\n3) https://a.de/x').links, ['https://a.de/x', 'https://b.de/y']);
+  assert.equal(sortInput('Schau https://a.de/x und https://b.de/y').links, undefined);
 });

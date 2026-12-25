@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, numberedText, numbersIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
 export { warmUp } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
@@ -500,6 +500,7 @@ function normRecipe(r) {
     servings: columns ? columns[0] : int(r?.servings),
     ...(columns ? { servingOptions: columns } : {}),
     ...(!columns && r?.servingsGuess === true && int(r?.servings) ? { servingsGuess: true } : {}),
+    ...(!columns && r?.pieces === true && int(r?.servings) > 1 ? { pieces: true } : {}),
     ...(str(r?.yield) ? { yield: str(r.yield).slice(0, 80) } : {}),
     prepMinutes: int(r?.prepMinutes),
     totalMinutes: int(r?.totalMinutes),
@@ -686,9 +687,9 @@ async function askForLines(missing, title, signal) {
 function servingsOf(data, src) {
   const known = servingsIn(src);
   const n = Math.round(Number(data?.servings)) || 0;
-  if (known.includes(n)) return { servings: n, servingsGuess: false };
+  if (known.includes(n)) return { servings: n, servingsGuess: false, pieces: piecesIn(src, n) };
   if (!known.length || (n > 1 && Math.max(...known) === 1)) return { servings: n, servingsGuess: n > 0 }; // „1 Portion“ für ein ganzes Blech
-  return { servings: known[0], servingsGuess: false };
+  return { servings: known[0], servingsGuess: false, pieces: piecesIn(src, known[0]) };
 }
 
 // Stehen Nährwerte auf der Rezeptseite, gehen sie vor die Schätzung der KI
@@ -735,7 +736,7 @@ function recipeWithoutAi(src) {
   const food = mainFood(own.ingredients);
   const title = dish || titleIn(src) || (food.length > 1 ? tr_('recipe_with', { list: food.map((x) => (getLang() === 'de' ? x : x.charAt(0).toLowerCase() + x.slice(1))).join(', ') }) : tr_('recipe_fallback'));
   const intro = introOf(src.facts.description);
-  const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
+  const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, pieces: piecesIn(src, servingsIn(src)[0]), yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
   return { ...recipe, incomplete: !recipe.steps.length || bakes(recipe), problem: [others ? tr_('source_more') : '', tr_('source_no_ai')].filter(Boolean).join(' '), noAi: true };
 }
@@ -771,10 +772,10 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
       checked = checkRecipe(merged, src, { ...opts, fill: !more });
       foreign = !more;
     }
-    const { servings, servingsGuess } = servingsOf(data, src);
+    const { servings, servingsGuess, pieces } = servingsOf(data, src);
     const form = String(data.yield || '') || (opts.language === lang ? tinIn(src) : '');
     const inSource = numbersIn(numberedText(src).replace(/^\d+\| /gm, '') + ' ' + (src.facts.yield || ''));
-    const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
+    const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, pieces, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
     recipe.problem = [sourceHints(data, recipe), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');
     if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings);
     if (recipe.isRecipe && lacksParts(recipe, data)) recipe.incomplete = true;
@@ -801,7 +802,7 @@ export async function finishRecipe(r) {
     return [...head, line];
   });
   const src = pageSource({ recipe: {
-    name: r.title, description: r.description, ingredients, yield: r.servings && !r.servingsGuess ? `${r.servings} Portionen` : '',
+    name: r.title, description: r.description, ingredients, yield: r.servings && !r.servingsGuess ? `${r.servings} ${r.pieces ? 'Stück' : 'Portionen'}` : '',
     steps: [...(r.steps || []).map((s) => s.text), ...(r.tips || []).map((x) => `Tipp: ${x}`)], prepTime: minutes(r.prepMinutes), totalTime: minutes(r.totalMinutes),
   } });
   const { recipe, model } = await readSourceText(src, { alone: false });
@@ -902,10 +903,13 @@ export function extractLinkInput(raw) {
 // „www.chefkoch.de/rezepte/…“ oder „eda.ru/recepty/…“: abgetippt oder ohne https:// kopiert
 const BARE_LINK = /(?:^|[\s(])((?:www\.(?:[a-z\d-]+\.)+[a-z]{2,}(?![a-z\d.-])|(?:[a-z\d-]+\.)+(?:de|com|net|org|at|ch|ru|eu|info|tv|be|me|it|fr|es|pl|ua|by|kz|nl|uk|tr)(?=\/[^\s/]))(?:\/[^\s<>"']*)?)/i;
 // Was jemand einfügt, ist ein Link, ein Rezept als Text oder beides, egal in welchem Fenster: { link, text }.
+// Lauter Links untereinander, etwa aus einer Merkliste: { link, text, links }
 // textFirst: Der Text ist das Rezept, sobald er Zutaten nennt. Ein Link darin ist dann nur die Quelle (source)
 export function sortInput(raw, { textFirst = false } = {}) {
   const isRecipe = (s) => readSource(s.slice(0, 20000)).lines.filter((l) => l.kind === 'ingr').length > 1;
   const { url, extraText } = extractLinkInput(raw);
+  const others = url && !/\p{L}{2}/u.test(String(raw).replace(/https?:\/\/[^\s<>"']+/gi, ' ')) ? String(raw).match(/https?:\/\/[^\s<>"']+/gi).map((x) => extractLinkInput(x).url) : [];
+  if (new Set(others).size > 1) return { link: url, text: '', links: [...new Set(others)] };
   if (url) {
     if (!textFirst || !isRecipe(extraText)) return { link: url, text: extraText };
     const links = String(raw).match(/https?:\/\/[^\s<>"']+/gi);

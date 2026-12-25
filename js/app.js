@@ -76,6 +76,8 @@ function amountFor(r, i, want) {
   return scaleAmount(i, r.servings && want ? want / r.servings : 1);
 }
 // „2–3 EL“, „ca. 200 g“: Menge und Einheit, wie sie in der Zutatenliste stehen
+// „4 Portionen“, bei Plätzchen und Brötchen „40 Stück“
+const servingText = (r, n = r.servings) => (n ? pl(n, r.pieces ? 'piece' : 'portion') : '');
 function amountText(r, i, want = r.servings || 0) {
   const a = amountFor(r, i, want);
   const from = fmtAmount(a);
@@ -311,7 +313,7 @@ function card(r) {
   const cui = Catalog.cuisineById(Catalog.primaryCuisine(r));
   const badge = cat?.label || cui?.label || '';
   const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
-  const metaParts = [cat && cui ? cui.label : '', r.servings ? pl(r.servings, 'portion') : '', r.difficulty ? I18n.diffLabel(r.difficulty) : ''].filter(Boolean);
+  const metaParts = [cat && cui ? cui.label : '', servingText(r), r.difficulty ? I18n.diffLabel(r.difficulty) : ''].filter(Boolean);
   return `<a class="rcard" href="#/r/${esc(r.id)}">
     <span class="rc-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
       ${badge || time ? `<span class="rc-badges">${badge ? `<span class="rc-cat">${esc(badge)}</span>` : '<span></span>'}${time ? `<span class="rc-time">${esc(time)}</span>` : ''}</span>` : ''}
@@ -350,7 +352,7 @@ function spotlightCard(r) {
   const cui = Catalog.cuisineById(Catalog.primaryCuisine(r));
   const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
   const kcal = r.nutrition?.per100g?.kcal > 0 ? `~${r.nutrition.per100g.kcal} kcal` : '';
-  const metaParts = [cat?.label || '', cui?.label || '', kcal || (r.servings ? pl(r.servings, 'portion') : '')].filter(Boolean);
+  const metaParts = [cat?.label || '', cui?.label || '', kcal || servingText(r)].filter(Boolean);
   return `<a class="spot-card" href="#/r/${esc(r.id)}">
     <span class="spot-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
       <span class="spot-eyebrow">${esc(t('home_spotlight'))}</span>
@@ -657,7 +659,7 @@ function viewBook(id) {
       <a class="bp-hero" href="#/r/${esc(r.id)}">
         ${im ? `<img src="${esc(im)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`}
       </a>
-      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${esc(pl(r.servings, 'portion'))}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">~${Number(r.nutrition.per100g.kcal)} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
+      ${cats.length || cuis.length || r.totalMinutes || r.servings || r.nutrition?.per100g?.kcal > 0 ? `<div class="chips">${r.totalMinutes ? `<span class="chip">${icon.clock}${fmtMin(r.totalMinutes)}</span>` : ''}${r.servings ? `<span class="chip">${esc(servingText(r))}</span>` : ''}${r.nutrition?.per100g?.kcal > 0 ? `<span class="chip soft">~${Number(r.nutrition.per100g.kcal)} kcal / 100 g</span>` : ''}${[...cats, ...cuis].map((c) => `<span class="chip soft">${esc(c.label)}</span>`).join('')}</div>` : ''}
       <h1 class="bp-title">${esc(r.title)}</h1>
       ${partialBadge(r)}
       ${r.description ? `<p class="bp-desc">${esc(r.description)}</p>` : ''}
@@ -806,6 +808,14 @@ function startJob(kind, payload) {
   if (route().page === 'neu') render(); else location.hash = '#/neu';
   if (kind === 'import') runImportPackage(job.token, payload.pkg);
   else runJob(job.token);
+}
+
+// Mehrere Links auf einmal: für jeden ein eigener Auftrag, höchstens so viele, wie der Abruf-Server in einer Minute schafft
+const MAX_LINKS = 5;
+function startLinks(links) {
+  if (!AI.hasKey()) { openKeySheet(() => startLinks(links)); return; }
+  links.slice(0, MAX_LINKS).forEach((link) => startJob('link', { link, extraText: '' }));
+  if (links.length > MAX_LINKS) toast(t('links_max', { n: MAX_LINKS }), null, 6000);
 }
 
 async function runImportPackage(token, pkg) {
@@ -1476,9 +1486,9 @@ function viewRecipe(id) {
         <summary><span>${esc(t('sec_recipe_details'))}</span>${icon.chevronDown}</summary>
         <section class="sec">
           <div class="sec-head"><h2>${esc(t(groups.length ? 'sec_ingredients' : 'sec_steps'))}</h2>
-            ${base && !r.servingOptions ? `<span class="stepper" role="group" aria-label="${esc(t('edit_servings'))}">
+            ${base && !r.servingOptions ? `<span class="stepper" role="group" aria-label="${esc(t(r.pieces ? 'edit_pieces' : 'edit_servings'))}">
               <button class="icon-btn" type="button" data-act="por" data-d="-1" ${want <= 1 ? 'disabled' : ''} aria-label="-1">${icon.minus}</button>
-              <output>${esc(pl(want, 'portion'))}</output>
+              <output>${esc(servingText(r, want))}</output>
               <button class="icon-btn" type="button" data-act="por" data-d="1" aria-label="+1">${icon.plus}</button></span>` : ''}
           </div>
           ${r.servingsGuess && base ? `<p class="muted small">${esc(t('servings_guess'))}</p>` : ''}
@@ -1535,7 +1545,7 @@ function recipeStepsHtml(steps, done, column) {
 function recipeText(r) {
   const lines = [r.title, ''];
   if (isPartialRecipe(r)) lines.push(t('recipe_incomplete'), '');
-  const amount = [r.servings ? pl(r.servings, 'portion') : '', r.yield].filter(Boolean).join(' · ');
+  const amount = [servingText(r), r.yield].filter(Boolean).join(' · ');
   if (amount) lines.push(amount, '');
   lines.push(`${t('sec_ingredients')}:`);
   let group = '';
@@ -1565,7 +1575,7 @@ function viewEdit(id) {
       <label class="field"><span>${esc(t('edit_name'))}</span><input name="title" value="${esc(r.title)}" required></label>
       <label class="field"><span>${esc(t('edit_desc'))}</span><textarea name="description" rows="2">${esc(r.description)}</textarea></label>
       <div class="row2">
-        <label class="field"><span>${esc(t('edit_servings'))}</span><input name="servings" inputmode="numeric" value="${esc(r.servings || '')}"></label>
+        <label class="field"><span>${esc(t(r.pieces ? 'edit_pieces' : 'edit_servings'))}</span><input name="servings" inputmode="numeric" value="${esc(r.servings || '')}"></label>
         <label class="field"><span>${esc(t('edit_minutes'))}</span><input name="totalMinutes" inputmode="numeric" value="${esc(r.totalMinutes || '')}"></label>
       </div>
       <label class="field"><span>${esc(t('edit_yield'))}</span><input name="yield" value="${esc(r.yield || '')}" placeholder="${esc(t('edit_yield_ph'))}" autocomplete="off"></label>
@@ -2989,10 +2999,10 @@ function openLinkSheet(prefill = '') {
     });
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const { link, text } = AI.sortInput(f.u.value);
+      const { link, text, links } = AI.sortInput(f.u.value);
       if (!link && !text) { toast(t('link_invalid')); return; }
       closeSheet();
-      if (link) startJob('link', { link, extraText: text }); else startJob('text', { text });
+      if (links) startLinks(links); else if (link) startJob('link', { link, extraText: text }); else startJob('text', { text });
     });
   });
 }
@@ -3004,10 +3014,10 @@ function openTextSheet() {
     setTimeout(AI.warmUp, 400);
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const { link, text, source } = AI.sortInput(f.t.value, { textFirst: true });
+      const { link, text, source, links } = AI.sortInput(f.t.value, { textFirst: true });
       if (!link && !text) return;
       closeSheet();
-      if (link) startJob('link', { link, extraText: text }); else startJob('text', source ? { text, source, link: source } : { text });
+      if (links) startLinks(links); else if (link) startJob('link', { link, extraText: text }); else startJob('text', source ? { text, source, link: source } : { text });
     });
   });
 }

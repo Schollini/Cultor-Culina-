@@ -27,6 +27,12 @@ const STEP_NO = /^(?:(?:schritt|step|шаг|passo|paso|étape|adım|krok|stap)\s
 // Auf ganzen Seiten: „Cook Time: 00:50“ ist kein Schritt, „Deutsch / English“ und „1x 2x 3x“ sind Knöpfe
 const META = rx(/^(?:(?:eine|1|jede) portion (?:hat|enthält|wiegt|entspricht|ergibt|ist|sind)|общее время(?: приготовления)?|(?:prep\p{L}*|cook\p{L}*|bak\p{L}*|total|additional|active|resting|chill\p{L}*)\s*time|(?:\p{L}+-? ?(?:\/|und|&) ?)?\p{L}*(?:zubereitungs|vorbereitungs|arbeits|gesamt|warte|ruhe|koch|back)\p{L}*zeit|zeitaufwand|время (?:под|при)готовления|temp[os]\p{L}* d[ei]|tiempo de)\s*:?\s*(?:ca\.? ?|etwa )?[\d:]/iu);
 const DURATION = rx(/^(?:ca\.? ?|etwa )?\d{1,3}(?:[.,:]\d+)?(?: ?[-–] ?\d{1,3})? ?(?:min(?:uten?)?|std|stunden?|h|minutes?|mins?|hours?|hrs?|мин\p{L}*|час\p{L}*)\.?(?: \d{1,2} ?(?:min(?:uten?)?|minutes?|mins?|мин\p{L}*)\.?)?$/iu);
+// „Ergibt ca. 15 Stück“, „на 12 шт.“, „Pfannkuchen (ca. 10 Stück)“ über der Liste
+const SOME_PIECES = '(?:ca\\.? ?|etwa |about |около |примерно )?\\d+(?: ?(?:[-–]|bis|to|oder) ?\\d+)? ?(?:stück(?:e|chen)?|stk|pieces?|pcs|штук\\p{L}{0,2}|шт)\\.?';
+const YIELD = rx(`^\\P{L}*(?:(?:ergibt|ergeben|reicht für|reichen für|für|macht|makes|yields?|for|на|выход|получится|получается|хватит на|menge|anzahl|stückzahl)\\P{L}+)?${SOME_PIECES}\\P{L}*$`, 'iu');
+const THAT_MANY = `(?:\\((?:ergibt |für |makes |for |на )?|(?:ergibt|für|makes|for|на) )${SOME_PIECES}\\)?`;
+const YIELD_BEHIND = rx(`^[^\\d]{3,60}${THAT_MANY}\\P{L}*$`, 'iu');
+const MANY_AT_END = rx(`\\s*${THAT_MANY}(?=\\P{L}*$)`, 'iu');
 const BUTTON = /^(?:deutsch|englisch|english|german|metri(?:sch|c)|imperial|us(?: customary)?|scale|weniger|mehr|less|more|\d ?x|(?:artikel |rezept |seite |recipe )?(?:teilen|drucken|speichern|merken|anmelden|registrieren|kommentieren|bewerten|weiterlesen|share|print|save|log ?in|sign ?up|subscribe|rate|pin)(?: mit)?|(?:mehr|weniger) (?:anzeigen|lesen|erfahren)|(?:read|show) (?:more|less)|jump to recipe|zum (?:produkt|shop|artikel|angebot)|(?:view|to) product|(?:shop|buy) now|jetzt (?:kaufen|bestellen|shoppen)|in den warenkorb|add to cart|ausverkauft|отправить|ответить|поделиться|сохранить|распечатать|войти|порци[йи]):?$/iu;
 const MENU = rx(/^(?:das|dieses|unser|the|this|our) (?:rezept|recipe)(?!\p{L})[^.]{0,60} (?:ist|is|gelingt|stammt)(?!\p{L})|meld(?:en sie sich|e dich) an|merkliste|newsletter|cookie|datenschutz|whatsapp|kundenkonto|per e-mail|(?:app|pdf) (?:laden|herunterladen)|оценить рецепт|комментари|фотоотч|прикрепить|ярлык|(?:выключать|гасить) экран|экран не гас|на кол-во порций|заменить продукты|сохранить в pdf|об ошибке|^добавить в (?!\p{L}+ (?:и|вод|молок|бульон|тест|фарш|соус))/iu);
 // „2.) Käse-Schinken-Tornado“ und „10♥Gemüsesticks mit Quark“ über „Zutaten“: der Name des nächsten Rezepts
@@ -784,7 +790,7 @@ function label(rows) {
     else if (NOISE.test(t) && (!amount || /https?:/.test(t)) && (t.length < 200 || /^[#@]/.test(t) || !(action || timed) || talk)) kind = 'noise';
     else if ((sec !== 'ingr' || cooked) && isTags(text)) kind = 'noise';
     else if (CHAPTER.test(t) || (!cooked && sec !== 'step' && last?.kind !== 'ingr' && DURATION.test(t)) || (META.test(t) && (row.loose || (words(t) <= 8 && !isSentence(text)))) || (row.loose && (BUTTON.test(t) || MENU.test(t) || teaser(i) || (CAPTION.test(t) && t.length < 160)))) kind = 'text'; // Kapitelmarken, Angaben, Knöpfe und Bildunterschriften
-    else if (PORTIONS.test(t) || PORTIONS.test(bare(text))) kind = 'text'; // „(1 Portion)“ über der Liste
+    else if (PORTIONS.test(t) || PORTIONS.test(bare(text)) || (!lines.some((l) => l.kind === 'ingr') && (YIELD.test(text) || (YIELD_BEHIND.test(text) && [i + 1, i + 2].every((k) => rows[k] && STARTS_WITH_NUM.test(bare(rows[k].text))))))) kind = 'text'; // „(1 Portion)“ über der Liste
     else if (!cooked && (sec === 'ingr' ? seasoning(text) || SALT_IT.test(t) : last?.kind === 'ingr' && !row.gap && SALT_IT.test(t))) kind = 'ingr';
     else if (last?.kind === 'ingr' && !amount && short && heads[i + 1]?.sec === 'ingr' && !heads[i + 1].group && !PANTRY.test(text)) kind = 'text'; // „Pizza aus Nudeln“ über den zweiten „Zutaten:“ ist der nächste Name
     else if (sec === 'ingr' && !cooked && !amount && listed && isSentence(text) && VARIANT.test(text)) kind = 'tip';
@@ -2086,15 +2092,27 @@ const WHOLE_ONE = rx(/^\D{0,20}[1-3]\D*(?:loa(?:f|ves)|cakes?|pies?|tarts?|batch
 // Portionen, die in der Vorlage stehen („für 4 Personen“, „Serves 4“, „9 Brötchen“)
 const ONE_OF_IT = rx(/(?:nährwert|makro|macro|nutrition|kcal|kalorien|calorie|кбжу|калори|пищев)\p{L}*[^\p{L}\d]{0,6}(?:für |pro |per |на )?1 ?(?:portion|person|serving|порци)\p{L}*/giu); // „Nährwerte (1 Portion):“
 const WORD_SERVINGS = WORD_NUMBERS.slice(3).map(([n, re]) => [n, rx(`(?:${re.source}) (?:portion|person|leute|serving|people|порци|персон)`, 'iu')]); // „für vier Personen“
-export function servingsIn(src) {
+function servingLines(src) {
   // Auf einer ganzen Seite zählt nur die Umgebung der Zutaten, nicht die Kommentare darunter
   const list = runs(src.lines.filter((l) => l.kind === 'ingr' && l.must), 5).sort((a, b) => b.length - a.length)[0] || [];
   const near = (l) => !l.loose || !list.length || (l.n > list[0].n - 40 && l.n < list[list.length - 1].n + 6);
   // „Den Teig in 4 Portionen teilen“ sagt nicht, für wie viele das Rezept reicht
   const says = (l) => !/^(?:ingr|noise)$/.test(l.kind) && (l.kind !== 'step' || /(?:für|ergibt|ergeben|reicht|serves?|makes|feeds|на) (?:ca\.? ?|etwa |about )?\d/iu.test(l.text));
-  const text = [src.facts?.yield, ...src.lines.filter((l) => says(l) && near(l)).map((l) => l.text.replace(ONE_OF_IT, ' '))].filter(Boolean).join('\n');
+  return [src.facts?.yield, ...src.lines.filter((l) => says(l) && near(l)).map((l) => l.text.replace(ONE_OF_IT, ' '))].filter(Boolean);
+}
+// „Zutaten für 40 Stück“, „Für 12 Brötchen“, „makes 24 cookies“: Das sind Stücke, keine Portionen
+const PIECES = rx(`(\\d+)(?: ?(?:[-–]|bis|to|oder|or) ?(\\d+))? ?(?:(?:(?:mittel)?große?n?|kleinen?|large|small|medium|mini) ?-?)?(?:stück(?:e|chen)?|stk|pieces?|pcs|\\p{L}*(?:kekse?|plätzchen|muffins?|cookies?|brötchen|waffeln?|pfannkuchen|pancakes?|cupcakes?|bällchen|teilchen|schnecken|hörnchen|kipferl|makronen|pralinen|donuts?|krapfen|berliner|knödel|klö(?:ß|ss)e|frikadellen|buletten|croissants?|brownies?|riegel|crêpes?|fladen|balls?|rolls?|biscuits?|buns?)|штук\\p{L}{0,2}|шт|печень\\p{L}*|булоч\\p{L}*|пирожк\\p{L}*|блин\\p{L}*|котлет\\p{L}*|сырник\\p{L}*|шарик\\p{L}*|конфет\\p{L}*|кекс\\p{L}*|вафел\\p{L}*)(?!\\p{L})`, 'giu');
+const FOR_THEM = rx(/(?:(?:^|[^\p{L}])(?:für|for|makes|made|yields?|ergibt|ergeben|ergab|macht|reicht|на|выход|получ\p{L}*|zutaten|ingredients|ингредиенты)|\()\P{L}{0,3}(?:(?:ca|etwa|about|около|примерно)\.? ?)?$/iu);
+const EATERS = rx(/(\d+)(?: ?(?:[-–]|bis|to|oder|or) ?(\d+))? ?(?:\p{L}+ )?(?:portion|person|serving|people|порци|персон|чел)/giu);
+export function piecesIn(src, n) {
+  const says = (re) => servingLines(src).some((x) => [...x.matchAll(re)].some((m) => Number(m[1]) === n || Number(m[2]) === n));
+  return n > 1 && says(PIECES) && !says(EATERS);
+}
+export function servingsIn(src) {
+  const text = servingLines(src).join('\n');
   const out = [];
   for (const m of text.matchAll(/(\d+)(?: ?(?:-|–|bis|to) ?(\d+))? ?(?:portion|person|pers(?!\p{L})|serving|people|stück|personne|kişi|porcj|osób|racion|порци(?!он)|персон|чел|кус(?:ок|ков|ка)(?!\p{L}))/giu)) out.push(Number(m[1]), Number(m[2] || 0));
+  for (const m of text.matchAll(PIECES)) if (FOR_THEM.test(m.input.slice(Math.max(0, m.index - 30), m.index))) out.push(Number(m[1]), Number(m[2] || 0)); // „Zutaten (für ca. 30 Kekse)“
   for (const m of text.matchAll(/(?:made|makes|serves|ergibt|ergeben|ergab|für|на) (?:about |ca\.? ?|etwa )?(\d+)(?: \p{L}+){1,2} (?:portion|serving|порци)/giu)) out.push(Number(m[1])); // „This made 8 small lunch servings.“
   for (const m of text.matchAll(/^\P{L}*(?:für|for|на|для) (?:ca\.? ?|etwa |about )?(\d+)(?: ?(?:-|–|bis|to) ?(\d+))? (?!(?:min|std|stund|hour|tage?|days?|час|мин|grad|cm|см|g|kg|ml|l|г|мл|bleche?|formen?|gläser|glas|liter)(?!\p{L}))\p{L}{3,}(?: \p{L}+)?(?:,? (?:brauchst|benötigst|braucht|benötigt|you need|нужно|понадобится)[^\n]*)?:?\s*$/gimu)) out.push(Number(m[1]), Number(m[2] || 0)); // „Für 8 Brötchen benötigst du:“
   WORD_SERVINGS.forEach(([n, re]) => { if (re.test(text)) out.push(n); });
@@ -2170,8 +2188,8 @@ const nameOf = (s) => tidy(s.replace(/\s*[([*]\s*(?:anzeige|(?:unbezahlte )?werb
   .replace(/\s+(?:на|on|bei|auf|von)\s+[^\s]+\.\p{L}{2,4}$/iu, '')
   .replace(/\s+(?:mit|und|oder|von|with|and|or|by|с|и|или|от)$/iu, '') // „… and Potatoes with @firma“
   .replace(/\s*\((?:[^()]*(?:описани|beschreibung|description|caption)[^()]*)\)?\s*/giu, ' ')
-  .replace(/\s*\((?:serves|makes|für|for|ergibt|на)?\s*\d+(?:[-–]\d+)?(?: ?\p{L}+\.?)?\)$/iu, '')
-  .replace(/(\p{L}{3})\s+(?:für|for|на|для) (?:ca\.? ?|etwa )?\d+(?: ?[-–] ?\d+)? (?:person|portion|people|serving|leute|порци|персон|человек)\p{L}*\.?$/iu, '$1') // „Pfannkuchen für 4 Personen“
+  .replace(/\s*\((?:serves|makes|für|for|ergibt|на)?\s*(?:(?:ca|etwa|about|около)\.? ?)?\d+(?:[-–]\d+)?(?: ?\p{L}+\.?)?\)$/iu, '')
+  .replace(/(\p{L}{3})\s+(?:für|for|на|для) (?:ca\.? ?|etwa )?\d+(?: ?[-–] ?\d+)? (?:person|portion|people|serving|leute|stück|stk|pieces?|порци|персон|человек|шт)\p{L}*\.?$/iu, '$1') // „Pfannkuchen für 4 Personen“
   .replace(/^[^\p{L}\p{N}«„]+|[^\p{L}\p{N}%)»“]+$/gu, '').replace(/^([^"]*[^"\d])?"([^"]*)$/u, '$1"$2"'); // „Салат "Сугроб"“
 // „Pizzateig: 500g Mehl, 300ml Wasser, …“: Gibt es keinen Namen, aber nur eine Gruppe, heißt das Rezept so
 const onlyGroup = (lines) => {
@@ -2183,7 +2201,7 @@ export function titleIn(src) {
   // „# Tomatennudeln“ ganz oben, kopiert aus Notizen oder von einer KI
   const upper = src.facts?.title ? [] : src.lines.slice(0, Math.max(0, first)).filter((l) => l.kind === 'head' && /^## /.test(l.text));
   const crown = upper.length && !headingOf(upper[0].text)?.sec && !PART.test(bare(upper[0].text.slice(3))) && !COMPONENT.test(bare(upper[0].text)) ? upper[0].text.slice(3) : '';
-  const top = src.facts?.title ? [] : src.lines.slice(0, first < 0 ? 5 : first).filter((l) => l.kind !== 'head' && !tinOf(l.text) && !FOR_N.test(bare(l.text)) && !META.test(bare(l.text)) && !NO_TITLE_LINE.test(l.text));
+  const top = src.facts?.title ? [] : src.lines.slice(0, first < 0 ? 5 : first).filter((l) => l.kind !== 'head' && !tinOf(l.text) && !FOR_N.test(bare(l.text)) && !META.test(bare(l.text)) && !YIELD.test(l.text) && !NO_TITLE_LINE.test(l.text));
   const tags = src.tags || src.lines.flatMap((l) => l.text.match(HASHTAG) || []).map((x) => x.slice(1));
   const about = fold([...tags, ...src.lines.filter((l) => l.kind === 'ingr').map((l) => l.item?.name || l.text)].join(' '));
   const known = (s) => (fold(s).match(/\p{L}{4,}/gu) || []).some((w) => !MEAL.test(w) && about.includes(w.slice(0, 6)));
@@ -2198,7 +2216,7 @@ export function titleIn(src) {
   };
   const parts = src.facts?.title ? src.facts.title.split(TITLE_SPLIT).map((x, i) => rate(x, i)) : crown ? [rate(crown, 0, 2)] : [];
   // „Куриные ножки 🍗 в тыкве“: Das Bild steht mitten im Namen
-  const whole = (s) => s.replace(EMOJI_INSIDE, '$1 ').replace(/^(\P{L}*)(\p{Lu}\p{L}+(?: [–-] \p{Lu}\p{L}+){1,3})(?=\s*(?:\([^()]*\))?\P{L}*$)/u, (all, a, b) => (DISH_TAG.test(b) && !DISH_TAG.test(b.split(/ [–-] /)[0]) ? a + b.replace(/ [–-] /g, '-') : all));
+  const whole = (s) => s.replace(MANY_AT_END, '').replace(EMOJI_INSIDE, '$1 ').replace(/^(\P{L}*)(\p{Lu}\p{L}+(?: [–-] \p{Lu}\p{L}+){1,3})(?=\s*(?:\([^()]*\))?\P{L}*$)/u, (all, a, b) => (DISH_TAG.test(b) && !DISH_TAG.test(b.split(/ [–-] /)[0]) ? a + b.replace(/ [–-] /g, '-') : all));
   top.forEach((l, i) => {
     whole(l.text).split(TITLE_SPLIT).forEach((x, k) => { const r = rate(x, i + k * 0.5); if (r && (l.kind !== 'noise' || r.points > 1 || (!i && k && r.points > -0.6 && !/[#@]|\d/.test(x)))) parts.push(r); }); // auch „208g Eiweiß - OFENREIS“
     // „Dann teste diesen Raw Cake, denn …“
