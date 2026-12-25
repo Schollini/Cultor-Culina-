@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.23.3';
+export const APP_VERSION = '0.23.4';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');

@@ -587,6 +587,7 @@ const PHOTO_SCHEMA = {
         required: ['raw', ...INGREDIENT.required, 'amounts'],
       },
     },
+    pieces: { type: 'boolean', description: 'true, wenn servings eine Stückzahl ist („ergibt 40 Stück“, „für 12 Muffins“). false bei Portionen oder Personen' },
     complete: { type: 'boolean', description: 'Stehen alle Zutaten und alle Schritte auf den Fotos? false, wenn eine Seite fehlt oder etwas abgeschnitten ist' },
     recipes: { type: 'integer', description: 'Wie viele verschiedene Rezepte mit eigener Zutatenliste sind auf den Fotos?' },
     dishPhoto: {
@@ -599,7 +600,7 @@ const PHOTO_SCHEMA = {
       required: ['page', 'box', 'textTop', 'person'],
     },
   },
-  required: [...RECIPE_SCHEMA.required, 'servingOptions', 'complete', 'recipes'],
+  required: [...RECIPE_SCHEMA.required, 'servingOptions', 'pieces', 'complete', 'recipes'],
 };
 
 // Ein oder mehrere Fotos von Kochbuchseiten. slides: die Bilder eines TikTok-Fotobeitrags, context ist dann sein Text

@@ -327,7 +327,7 @@ test('Tipps ohne KI: das Wort „Tipp:“ steht nicht noch einmal davor', () => 
 test('Ausgeschriebene Mengen in der Zutatenliste, in drei Sprachen', () => {
   const liste = (text, lang) => recipeFromSource(readSource(text), lang).ingredients.map((i) => [i.amount, i.unit, i.name].filter(Boolean).join(' '));
   assert.deepEqual(liste('Ein Traum für alle!\nZutaten:\neine Zwiebel\nein EL Öl\neine halbe Paprika\nein halber Liter Milch\nzwei Eier\nein paar Blätter Basilikum\n300 g Nudeln\n\nZubereitung:\nAlles vermengen und 20 Minuten backen.', 'de'),
-    ['1 Zwiebel', '1 EL Öl', '0.5 Paprika', '0.5 l Milch', '2 Eier', 'Blätter Basilikum', '300 g Nudeln']);
+    ['1 Zwiebel', '1 EL Öl', '0.5 Paprika', '0.5 l Milch', '2 Eier', 'Basilikum', '300 g Nudeln']);
   assert.deepEqual(liste('Ingredients:\none onion\nhalf a cup of sugar\na cup of flour\ntwo eggs\n\nMethod:\nMix everything and bake for 20 minutes.', 'en'), ['1 Onion', '0.5 cup Sugar', '1 cup Flour', '2 Eggs']);
   assert.deepEqual(liste('Ингредиенты:\nполстакана воды\nпол чайной ложки соли\nдва яйца\n200 г муки\n\nПриготовление:\nСмешайте всё и выпекайте 20 минут.', 'ru'), ['0.5 стакана Воды', '0.5 ч. л. Соли', '2 Яйца', '200 г Муки']);
 });
@@ -1006,6 +1006,64 @@ test('„40 Stück“, „12 Brötchen“, „20 шт.“: Stückzahl statt Port
   assert.deepEqual(stueck('Zwiebelsuppe\n4 Portionen\n1 l Brühe\n4 Brötchen\n2 Zwiebeln'), ['Zwiebelsuppe', 4, false, 3]);
   // „Яйца (3 шт)“ über „Мука (200 г)“ bleibt eine Zutat
   assert.equal(recipeFromSource(readSource('Шарлотка\nЯйца (3 шт)\nМука (200 г)\nСахар (150 г)'), 'ru').ingredients.length, 3);
+});
+
+// Zutaten mit Gruppe und Zusatz: „[Creme] 2 EL Zucker {optional}“
+const lang = (text, sprache = 'de') => recipeFromSource(readSource(text), sprache).ingredients.map((i) => `${i.group ? `[${i.group}] ` : ''}${[i.amount ? `${i.amount}${i.amountMax ? `–${i.amountMax}` : ''}` : '', i.unit, i.name].filter(Boolean).join(' ')}${i.note ? ` {${i.note}}` : ''}`);
+const kopf = (zeile) => { const l = readSource(`Mein Gericht\n\n${zeile}\nMehl\nEier\nMilch\nButter\n\nAlles verrühren und 20 Minuten backen.`).lines; return [l.filter((x) => x.kind === 'ingr' && x.must).length, l.find((x) => x.kind === 'ingr')?.group || '']; };
+
+test('Ansagen wie „Wir brauchen:“ kündigen die Zutaten an und sind keine Gruppe', () => {
+  for (const zeile of ['Was brauchen wir:', 'Das brauchen wir:', 'Wir brauchen:', 'Ihr braucht nur:', 'Du brauchst dafür:', 'Was braucht man:', 'Man nehme:', 'Das kommt rein:', 'Benötigt wird:', 'Alles, was ihr braucht:', 'What we need:', 'Для этого нужно:', 'Мы берём:', 'Состав:', 'Zutaten-Liste:', 'Einkaufszettel']) assert.deepEqual([zeile, ...kopf(zeile)], [zeile, 4, '']);
+  assert.deepEqual(kopf('Für den Teig brauchen wir:'), [4, 'Für den Teig']);
+  assert.deepEqual(kopf('Wir brauchen für die Füllung:'), [4, 'Für die Füllung']);
+  assert.deepEqual(lang('Käsekuchen\nZutaten für ein Backblech (28x40 cm):\n750 g Quark\n4 Eier\n100 g Zucker'), ['750 g Quark', '4 Eier', '100 g Zucker']);
+});
+
+test('Tippfehler in Überschriften: „Zubreitung“, „Ingridients“, „Ингридиенты“', () => {
+  for (const zeile of ['Zuaten', 'Zutatenn:', 'Ingridients', 'Ingrediants:', 'Ингридиенты', 'Инградиенты:', 'Интгредиенты']) assert.deepEqual([zeile, ...kopf(zeile)], [zeile, 4, '']);
+  const schritte = (zeile) => readSource(`Zutaten:\n500 g Mehl\n2 Eier\nMilch\n\n${zeile}\nMehl und Eier in die Schüssel\nMilch dazu\nab in den Ofen damit`).lines.filter((l) => l.kind === 'step').length;
+  for (const zeile of ['Zubreitung', 'Zubereitug:', 'Zuberteitung', 'Пригатовление:', 'Los geht’s', 'So macht ihr es:', 'Ablauf', 'Шаги']) assert.deepEqual([zeile, schritte(zeile)], [zeile, 3]);
+  // „Разберём весь процесс: …“ mitten im Satz ist keine Überschrift
+  assert.equal(readSource('Салат\nРазберём весь процесс: как подготовить сельдь и собрать салат.\n\nСвекла 3 шт.\nКартофель 4 шт.\nМорковь 3 шт.').lines.filter((l) => l.kind === 'step').length, 0);
+});
+
+test('„Außerdem benötigst du:“ setzt die Liste fort, große Wörter über Mengen sind Gruppen', () => {
+  assert.deepEqual(lang('Zutaten:\n500 g Mehl\n1 Würfel Hefe\n\nAußerdem benötigst du:\n50 g Butter\n3 EL Zimt\n\nZubereitung:\nTeig kneten und 60 Minuten gehen lassen.\n20 Minuten backen.'), ['500 g Mehl', '1 Würfel Hefe', '[Außerdem] 50 g Butter', '[Außerdem] 3 EL Zimt']);
+  assert.deepEqual(lang('Zimtschnecken\nHEFETEIG\n500 g Mehl\n1 Würfel Hefe\nZIMTFÜLLUNG\n50 g Butter\n3 EL Zimt'), ['[Hefeteig] 500 g Mehl', '[Hefeteig] 1 Würfel Hefe', '[Zimtfüllung] 50 g Butter', '[Zimtfüllung] 3 EL Zimt']);
+  assert.deepEqual(lang('Zutaten:\n50 g Geschnetzeltes\n(Für die Marinade)\n2 EL Sojasauce\n400 ml Brühe\n1 EL Tomatenmark\n\n175 g Räuchertofu\n3 Zwiebeln'), ['50 g Geschnetzeltes', '[Für die Marinade] 2 EL Sojasauce', '[Für die Marinade] 400 ml Brühe', '[Für die Marinade] 1 EL Tomatenmark', '175 g Räuchertofu', '3 Zwiebeln']);
+  // „• Löffelbiskuit“ über „• 1 Tasse Kaffee“ ist eine Zutat, „• Optional: 1 TL Honig“ bleibt in seiner Gruppe
+  assert.deepEqual(lang('Zutaten\nFür die Creme\n• 250 g Mascarpone\n• Optional: 1 TL Honig (für mehr Aroma)\n• 2 EL Zucker\n• Löffelbiskuit\n• 1 Tasse Kaffee\n\nFür den Guss\n• 100 g Schokolade\n• 50 ml Sahne'), ['[Für die Creme] 250 g Mascarpone', '[Für die Creme] 1 TL Honig {optional, für mehr Aroma}', '[Für die Creme] 2 EL Zucker', '[Für die Creme] Löffelbiskuit', '[Für die Creme] 1 Tasse Kaffee', '[Für den Guss] 100 g Schokolade', '[Für den Guss] 50 ml Sahne']);
+});
+
+test('Die erste Zutat ohne Menge unter dem Namen und Zeilen mit „oder“ gehen nicht verloren', () => {
+  const schritte = '\n\nОтварить говядину до готовности. Обжарить лук 5 минут.';
+  assert.deepEqual(lang(`Борщ от бывшей\nГовядина на кости\nСвекла 2 шт\nКапуста\nКартофель 2 шт\nЛук 2 шт${schritte}`, 'ru'), ['Говядина на кости', '2 шт. Свекла', 'Капуста', '2 шт. Картофель', '2 шт. Лук']);
+  assert.deepEqual(lang('Ингредиенты:\nКуриный окорочок - 2 шт. Или говядина - 500 гр.\nСвёкла - 1 шт.\nКапуста - 200 гр.\nЛавровый лист / зелень / соль / перец - по вкусу', 'ru'), ['2 шт. Куриный окорочок {или говядина - 500 гр}', '1 шт. Свёкла', '200 г Капуста', 'Лавровый лист', 'Зелень', 'Соль', 'Перец {по вкусу}']);
+  assert.deepEqual(lang('Zutaten:\n10 Fischstäbchen\n400 g Kartoffeln\n½ TL Salz\n\n(oder Pommes Gewürz)\n\nDip:\n150 g Creme Fraiche\n1 EL Dill'), ['10 Fischstäbchen', '400 g Kartoffeln', '0.5 TL Salz {oder Pommes Gewürz}', '[Dip] 150 g Creme Fraiche', '[Dip] 1 EL Dill']);
+  assert.deepEqual(lang('Салат\nЯйца 5 шт\nСыр 150 гр\nКурица 300 гр\nУкроп , маринованные грибы для украшения', 'ru'), ['5 шт. Яйца', '150 г Сыр', '300 г Курица', 'Укроп {для украшения}', 'Маринованные грибы {для украшения}']);
+});
+
+test('Anweisungen mit „eurer Wahl“, „siehe Video“ und in Klammern bleiben Anweisungen', () => {
+  const r = ohneKi('Zutaten:\n500 g Mehl\n2 Eier\n250 ml Milch\n\nZubereitung:\n1. Teig kneten.\n2. Teiglinge falten und rund schleifen (wie das geht, siehe Video). Etwas bemehlen.\n3. Gewürze eurer Wahl hinzugeben und abschmecken.\n4. 20 Minuten backen.\nFolgt mir für mehr Videos!');
+  assert.deepEqual(r.steps.map((s) => s.text), ['Teig kneten.', 'Teiglinge falten und rund schleifen (wie das geht, siehe Video). Etwas bemehlen.', 'Gewürze eurer Wahl hinzugeben und abschmecken.', '20 Minuten backen.']);
+  const kuchen = ohneKi('Honey Cake\nIngredients:\n-2 tbsp butter\n-3 eggs\n-3 cups flour\n\n(Stir in eggs and baking soda once the pot is removed from heat)\n\nLeave the cake in the fridge for 6 hours before serving');
+  assert.deepEqual([kuchen.ingredients.length, kuchen.steps.length], [3, 2]);
+  // „1. Creme herstellen“ über einem Absatz ist eine Überschrift, kein Schritt
+  const tiramisu = ohneKi('Zutaten\n600 ml Sahne\n200 g Mandeln\n150 g Zucker\n\nZubereitung\n1. Creme herstellen\nSahne in eine Schüssel geben. Steif schlagen.\n2. Mandeln rösten\nEine Pfanne erhitzen. Mandeln 3 Minuten rösten.\n3. Karamell herstellen\nZucker in der Pfanne schmelzen lassen.');
+  assert.deepEqual(tiramisu.steps.map((s) => s.text), ['Sahne in eine Schüssel geben. Steif schlagen.', 'Eine Pfanne erhitzen. Mandeln 3 Minuten rösten.', 'Zucker in der Pfanne schmelzen lassen.']);
+});
+
+test('Der Name des Gerichts: Portion, Werbung, Tags und Sätze', () => {
+  const name = (text) => titleIn(readSource(text));
+  const rest = '\n\nZutaten:\n500 g Mehl\n2 Eier\n250 ml Milch';
+  assert.equal(name(`Wir sehen rot – denn heute gibt's eine große Portion ROTkohlrouladen von Hannes.\n\nZutaten:\n1 Rotkohl\n500 g Hack\n2 Eier`), 'Rotkohlrouladen');
+  assert.equal(name(`Anzeige I Zimtschnecken mit Lotus Creme 😮\nDas waren meine ersten.${rest}`), 'Zimtschnecken mit Lotus Creme');
+  assert.equal(name(`Anzeige/eigene Gewürze ❤ REZEPT\n\nCremige Lachs-Spinat-Pasta aus dem Ofen\n\nZutaten:\n250 g Lachs\n200 g Spinat\n1 EL Gewürze`), 'Cremige Lachs-Spinat-Pasta aus dem Ofen');
+  assert.equal(name('Wir lieben Kartoffeln! Vor allem aus der Heißluftfritteuse, oder? Diese Fächerkartoffeln sind einfach super.\n\nZutaten:\n1 kg Kartoffeln\n4 EL Olivenöl\n2 EL Parmesan'), 'Fächerkartoffeln');
+  assert.equal(name('Tiramisu - Torte\n\nZutaten:\n6 Eier\n210 g Zucker\n150 g Mehl'), 'Tiramisu-Torte');
+  assert.equal(name('Яйця - 3 шт.\nЦукор - 200 г\nМолоко - 800 г\n#кремдлямедовика #медовик #тортмедовик #торт #варшаваторт'), 'Медовик');
+  assert.equal(name(`Perfekt für ein Picknick, als Dessert oder einfach so: Käsekuchen Muffins ohne Boden!${rest}`), 'Käsekuchen Muffins ohne Boden');
+  assert.equal(name('Making one-pot hot pot for dinner tonight! It’s super easy.\n\nIngredients:\n1 lb beef\n2 cups broth\n1 onion'), 'One-pot hot pot');
 });
 
 test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {

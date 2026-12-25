@@ -389,3 +389,18 @@ test('Nach Anfangsbuchstaben gruppierte Wörter: gleiche Treffer in gleicher Rei
     assert.equal(unitOf(e).id, id, e);
   }
 });
+
+test('Einzahl und Mehrzahl, zwei Angaben und vage Mengen in einer Zeile', () => {
+  const kurz = (text) => { const x = parseIngredient(text); return [x.amount, x.amountMax, x.unit, x.name, x.note]; };
+  assert.deepEqual(kurz('1 Eigelb / Eigelbe'), [1, 0, '', 'Eigelb', '']);
+  assert.deepEqual(kurz('1 Prise / Prisen Salz'), [1, 0, 'Prise', 'Salz', '']);
+  assert.deepEqual(kurz('2 Dose / Dosen Tomaten'), [2, 0, 'Dosen', 'Tomaten', '']);
+  assert.deepEqual(kurz('8 g frische Hefe (bei 3 Stunden Gehzeit) / 15 g bei 1 Stunde'), [8, 0, 'g', 'frische Hefe', 'bei 3 Stunden Gehzeit / 15 g bei 1 Stunde']);
+  assert.deepEqual(kurz('100 g Zucker / 2 EL Honig'), [100, 0, 'g', 'Zucker', 'oder 2 EL Honig']);
+  assert.deepEqual(kurz('500 g Mehl / 500 g flour'), [500, 0, 'g', 'Mehl', '']);
+  assert.deepEqual(kurz('500 g Mehl / 4 Tassen'), [500, 0, 'g', 'Mehl', '4 Tassen']);
+  assert.deepEqual(kurz('Лук 3 шт 400 гр'), [3, 0, 'шт.', 'Лук', '400 гр']);
+  assert.deepEqual(kurz('Optional: ein paar Tropfen Vanillearoma'), [0, 0, '', 'Vanillearoma', 'optional, ein paar Tropfen']);
+  assert.deepEqual(kurz('Paar Tropfen Zitronensaft'), [0, 0, '', 'Zitronensaft', 'ein paar Tropfen']);
+  assert.deepEqual(kurz('Сливки 700-1000 гр. 20-25%'), [700, 1000, 'г', 'Сливки', '20-25%']);
+});

@@ -176,7 +176,9 @@ const NO_FOOD = rx(/^[ .]{0,2}(?:(?:порци\p{L}*|персон\p{L}*|portion(
 // „Salz nach Geschmack“, „Соль — по вкусу“, „Sale q.b.“
 const TASTY = /geschmack|belieben|bedarf|wunsch|gusto|taste|needed|сколько|необходимост|вкусу|желанию|немного|чуть-чуть|смаком|бажанням|кончике|q\. ?b|basta|piacere|volonté|smaku/i;
 const TASTE = rx(/^(.*?\p{L}.*?)[\s,—–:-]+\(?((?:nach|bei) (?:geschmack|belieben|bedarf|wunsch|gusto)|to taste|as needed|по вкусу|по желанию|п(?:о|ри) необходимости|за смаком|за бажанням|на кончике ножа|немного|чуть-чуть|сколько (?:понадобится|потребуется|нужно|уйд[её]т|возьм[её]т(?: тесто)?)|q\. ?b\.?|quanto basta|a piacere|al gusto|à volonté|do smaku)\)?(?: ?\((.*)\))?$/iu);
-const LOOSE = rx(/^(nach geschmack|to taste|по вкусу|сколько понадобит(?:ь)?ся|etwas(?: mehr)?|ein wenig|(?:ein )?bisschen(?: mehr)?|(?:ein )?paar|evtl\.?|eventuell|optional|(?:nach|bei) bedarf(?: etwas)?|some|a little|a few|немного|чуть-чуть|трохи|по желанию|п(?:о|ри) необходимости)(?: ?[:–-])?\s+(?=\p{L})/iu);
+// auch „optional: ein paar Tropfen Vanillearoma“
+const LOOSE = rx(/^((?:(?:evtl\.?|eventuell|optional|ggf\.?|gegebenenfalls)(?: ?[:–-])? )?(?:etwas(?: mehr)?|ein wenig|(?:ein )?bisschen(?: mehr)?|(?:(?:ein )?paar|einige|wenige|a few)(?: (?:tropfen|spritzer|blätt(?:er|chen)|zweige|stängel|stiele|scheiben|würfel|kugeln|(?:drops|sprigs|leaves|slices)(?: of)?))?|some|a little|немного|чуть-чуть|трохи)|nach geschmack|to taste|по вкусу|сколько понадобит(?:ь)?ся|evtl\.?|eventuell|ggf\.?|gegebenenfalls|optional|(?:nach|bei) bedarf(?: etwas)?|по желанию|п(?:о|ри) необходимости)(?: ?[:–-])?\s+(?=\p{L})/iu);
+const looseNote = (s) => s.charAt(0).toLowerCase() + s.slice(1).replace(/:$/, '').replace(/ ?[:–-] /g, ', ').replace(/ of$/i, '');
 // „Zum Bestreichen 1 Eigelb“, „Для смазывания один желток“: Der Zweck wird zum Zusatz
 const FOR_WHAT = rx(/^((?:zum|zur|für (?:die|den|das)|for(?: the)?|для) \p{L}{3,})(?: ?[:–-] ?| )(?=[\p{L}\d½¼¾⅓⅔])(.+)$/iu);
 
@@ -296,6 +298,9 @@ const SMOOTH = [
   [rx(`^(${NUM}) (?:lg|lrg)\\.? (?=\\p{L}{3})`, 'iu'), '$1 large '], [rx(`^(${NUM}) med\\.? (?=\\p{L}{3})`, 'iu'), '$1 medium '], [rx(`^(${NUM}) sm\\.? (?=\\p{L}{3})`, 'iu'), '$1 small '],
   [rx(/(\d+(?:[.,]\d+)?) ?(?:dkg|dag|deka)(?!\p{L})\.?/iu), (all, n) => `${Math.round(toNumber(n) * 100) / 10} g`], // österreichisch: „10 dag Zucker“
   [rx(/^(\d+) ?-(?=(?:inch|cm)(?!\p{L}))/iu), '$1 '],
+  [rx(`(${NUM}(?:${TO}${NUM})? ?(?:${UNIT})\\.?),? (\\d{1,2}(?: ?[-–] ?\\d{1,2})? ?%)$`, 'iu'), '$1 ($2)', /%$/], [/^([^()]*\p{L}) optional$/iu, '$1 (optional)'], [/^(oder|or|или|або): (?=[\p{L}\d])/iu, '$1 '],
+  [rx(/^(\p{L}[^\d()]*?) ?[–—:-]? ?(\d+(?:[.,]\d+)?) ?(шт|stk|stück|pcs)\.?,? (\d+ ?(?:г|гр|g|gr|мл|ml|кг|kg))\.?$/iu), '$1 $2 $3 ($4)'],
+  [rx(/^paar (?=\p{L})/iu), 'ein paar '], [/^cup (?=\p{Lu})/u, ''], // „Paar Tropfen Zitronensaft“, „cup Tong Ho“
   [rx(/^(?:(?:1|one|an?) )?(?:dozen|dutzend) (?=\p{L})/iu), '12 '], [rx(/^(?:1 )?десяток (?=\p{L})/iu), '10 '],
   // Zahlwörter nur vor Einheiten und Dingen, die man zählt: „Ein Klassiker aus Omas Küche“ ist keine Zutat
   [rx(`^(?:eine?n? halbe[nrs]?|half an?|a half) (?=(?:(?:${SIZE}) )?(?:${COUNTABLE}|${UNIT})(?!\\p{L}))`, 'iu'), '½ ', /^(?:eine?n? halbe|half an?|a half) ?/i],
@@ -326,7 +331,11 @@ const SMOOTH = [
   [/(?:\s+[-–—]|[\s,;])+$/, ''], [rx(/(\p{L}{3}|[\p{L}\d]\)|(?:^|\s)[EeÖö][il])[.!]+$/u), '$1'], // Punkt am Ende der Zeile
 ];
 const PLUS_MINUS = /(?:\+ ?\/ ?[-–]|±) ?(?=\d)/g; // „+/- 9 g“
-const smooth = (line) => SMOOTH.reduce((s, [re, to, hint]) => (hint && !hint.test(s) ? s : s.replace(re, to)), bare(tidy(line).replace(PLUS_MINUS, 'ca. ')));
+// „1 Eigelb / Eigelbe“, „0.5 Zitrone / Zitronen (Saft)“, „2 Dose / Dosen Tomaten“: Einzahl und Mehrzahl stehen nebeneinander
+const ONE_MANY = rx(`^(\\P{L}*${NUM}) ?(\\p{L}{2,}) ?/ ?(\\p{L}{2,})(?!\\p{L})`, 'u');
+const stemOf = (w) => w.toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u');
+const oneOrMany = (all, n, one, many) => (many.length >= one.length && many.length <= one.length + 3 && stemOf(many).startsWith(stemOf(one).slice(0, Math.max(2, one.length - 1))) ? `${n} ${toNumber(n.match(/[\d½⅓⅔¼¾⅛].*$/u)?.[0] || '') > 1 ? many : one}` : all);
+const smooth = (line) => SMOOTH.reduce((s, [re, to, hint]) => (hint && !hint.test(s) ? s : s.replace(re, to)), bare(tidy(line).replace(PLUS_MINUS, 'ca. ')).replace(ONE_MANY, oneOrMany));
 const ASIDE_LAST = rx(/^([^()]*\p{L}[^()]*?),? \(((?:[^()]|\([^()]*\))+?)\)(?:,? \(((?:[^()]|\([^()]*\))+)\))?$/u);
 // Der Zusatz steht oft schon in Klammern: „Eier, (Größe M)“
 const unwrap = (s) => s.replace(/^\(((?:[^()]|\([^()]*\))*)\)(?=$|, )/, '$1').trim();
@@ -339,6 +348,15 @@ const parsed = memo((line) => {
   const s = smooth(line);
   const out = (amount, amountMax, about, u, rest, extra = '') => {
     const said = amount && (DASH_NOTE(rest) || (/(?:^|\s)(?:ich|gibt\S*|gekauft|у|я|i) /iu.test(rest) && rest.match(MY_CHOICE)));
+    const also = amount && !said && rest.includes('/') && rest.match(/^([^()/]*\p{L}{3}) ?(?:\(([^()]+)\) ?)?\/ ?(?=[\d½¼¾⅓⅔])([^()]+)$/u);
+    if (also) { // „frische Hefe (bei 3 Stunden Gehzeit) / 15 g bei 1 Stunde“, „Zucker / 2 EL Honig“, „Mehl / 500 g flour“
+      const other = parseIngredient(also[3]);
+      const twin = other.amount === amount && other.id === u.id && /\p{L}{3}/u.test(other.name);
+      const own = !twin && /^\p{L}{3}/u.test(other.name) && !/^(?:bei|für|zum|zur|mit|for|with|при|для|на|с)(?!\p{L})/iu.test(other.name);
+      const or = /[а-яё]/iu.test(also[3]) ? 'или' : /cups?|tbsp|tsp|oz|lbs?|ounce|pound/i.test(also[3]) ? 'or' : 'oder';
+      const base = out(amount, amountMax, about, u, also[1], extra);
+      return { ...base, note: [base.note, also[2] && !own && !twin ? `${also[2]} / ${also[3]}` : [also[2], twin ? '' : own ? `${or} ${also[3]}` : also[3]].filter(Boolean).join(', ')].filter(Boolean).join(', ') };
+    }
     let [name, note] = said ? [said[1].replace(/^[\s.,:)–—-]+/, ''), said[2]] : splitNote(rest);
     const [, food, aside, second] = (name.endsWith(')') && name.match(ASIDE_LAST)) || []; // „Eier (Größe M)“
     if (food) { name = food; note = [aside, second, unwrap(note)].filter(Boolean).join(', '); }
@@ -444,7 +462,7 @@ const parsed = memo((line) => {
     const also = t.inside && MEASURED.test(u.id) ? parsed(`${t.inside} x`) : null;
     const twice = also?.unit && also.name === 'x'; // „Mehl 250 g (2 cups)“
     const loose = t.name.match(LOOSE);
-    return out(toNumber(t.a), t.b ? toNumber(t.b) : 0, t.about, u, loose ? t.name.slice(loose[0].length) : t.name, [loose?.[1], plain(t.big || t.size || ''), twice ? '' : t.inside, t.note, t.more?.trim()].filter(Boolean).join(', '));
+    return out(toNumber(t.a), t.b ? toNumber(t.b) : 0, t.about, u, loose ? t.name.slice(loose[0].length) : t.name, [loose && looseNote(loose[1]), plain(t.big || t.size || ''), twice ? '' : t.inside, t.note, t.more?.trim()].filter(Boolean).join(', '));
   }
   m = s.length < 90 && KIND_FIRST(s);
   const main = m && parseIngredient(m[2]);
@@ -465,7 +483,7 @@ const parsed = memo((line) => {
   const meant = m && parseIngredient(m[2]);
   if (meant?.amount || (m && (LOOSE.test(m[2]) || /^[Zz]u[mr] \p{Lu}\p{L}+en \p{Lu}/u.test(s)))) return { ...meant, note: [m[1].charAt(0).toLowerCase() + m[1].slice(1), meant.note].filter(Boolean).join(', ') };
   m = s.match(LOOSE);
-  if (m) return out(0, 0, false, { id: '', unit: '' }, s.slice(m[0].length), m[1].replace(/:$/, ''));
+  if (m) return out(0, 0, false, { id: '', unit: '' }, s.slice(m[0].length), looseNote(m[1]));
   return out(0, 0, false, { id: '', unit: '' }, s);
 });
 export const parseIngredient = (line) => ({ ...parsed(line) });
