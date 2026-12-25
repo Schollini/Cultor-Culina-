@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage } from './helfer.mjs';
-import { cleanRecipeLink, extractLinkInput, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
+import { cleanRecipeLink, extractLinkInput, facebookPost, facebookView, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
 
 test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist bleiben', () => {
   const { url, extraText } = extractLinkInput('Probier das https://youtu.be/abcdefghijk?si=test&t=24');
@@ -85,6 +85,42 @@ test('Instagram: Vom Text der Ansicht bleibt nur, was unter dem Beitrag steht', 
   assert.deepEqual(instagramPost(`${kopf}\nKommentieren … Instagram`), { desc: '' });
   assert.deepEqual(instagramPost('koch.name und firma\nView profile\nkoch.name\n3,392 posts · 107K followers\nView more on Instagram\n115 likes\nkoch.name\nPotatoes\nView all 5 comments\nAdd a comment... Instagram'), { desc: 'Potatoes' });
   assert.deepEqual(instagramPost('Instagram\nEntweder funktioniert der Link für dieses Foto oder Video nicht oder der Beitrag wurde entfernt.\nZu Instagram'), { gone: true });
+});
+
+test('Facebook: Jede Adresse eines Videos oder Beitrags führt zu der Ansicht, die seinen Text zeigt', () => {
+  const reel = 'https://www.facebook.com/reel/708096667632102/';
+  for (const url of [reel, 'https://m.facebook.com/torten.koch/videos/708096667632102/?extid=x', 'https://www.facebook.com/koch/videos/zutaten-f%C3%BCr-den-teig/708096667632102/', 'https://www.facebook.com/watch/?v=708096667632102',
+    'https://m.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Freel%2F708096667632102%2F', 'https://m.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fkoch%2Fvideos%2F708096667632102%2F']) assert.equal(facebookView(url), reel);
+  const beitrag = (url) => new URL(facebookView(url)).searchParams.get('href');
+  assert.equal(beitrag('https://www.facebook.com/koch/posts/ein-langer-titel/1224838633022254/'), 'https://www.facebook.com/koch/posts/1224838633022254');
+  assert.equal(beitrag('https://m.facebook.com/koch/photos/a.463551467717952/946588092747618/?type=3'), 'https://www.facebook.com/koch/photos/946588092747618');
+  assert.equal(beitrag('https://www.facebook.com/koch/posts/pfbid02AbCdEf'), 'https://www.facebook.com/koch/posts/pfbid02AbCdEf');
+  for (const url of ['https://www.facebook.com/photo/?fbid=341&set=a.18', 'https://m.facebook.com/story.php?story_fbid=14&id=10']) assert.equal(beitrag(url), url);
+  for (const url of ['https://www.facebook.com/share/r/1AbCdEfGh/', 'https://fb.watch/abc123/', 'https://www.facebook.com/koch', 'https://example.org/reel/708096667632102/', 'kein Link']) assert.equal(facebookView(url), '');
+  assert.equal(cleanRecipeLink('https://www.facebook.com/reel/708096667632102/?mibextid=x&rdid=y&share_url=z'), 'https://www.facebook.com/reel/708096667632102/');
+  assert.equal(cleanRecipeLink('https://www.facebook.com/watch/?v=708096667632102&ref=sharing'), 'https://www.facebook.com/watch/?v=708096667632102');
+});
+
+test('Facebook: Unter „Folgen“ steht der Text eines Videos, in der Ansicht zum Einbetten der eines Beitrags', () => {
+  const video = (text, summary) => facebookPost({ url: 'https://www.facebook.com/koch/videos/708096667632102/', text: `## Facebook\nAnmelden\nApp öffnen\nKochseite\nFolgen\n${text}\n2 Tsd.\n42\nTippen, um Stummschaltung aufzuheben\nAnmelden`, summary });
+  // Der Text hat seine Umbrüche verloren, der gekürzte Anfang in der Kopfzeile der Seite hat sie noch
+  assert.equal(video('Kuchen! Zutaten: Eier - 4 Stück Mehl - 350 g BACKEN BEI 180 °C', 'Kuchen!\n\nZutaten:\nEier - 4 Stück\nMe...'), 'Kuchen!\n\nZutaten:\nEier - 4 Stück\nMehl - 350 g BACKEN BEI 180 °C');
+  assert.equal(video('Tippen, um den Ton einzuschalten', 'Suppe\n2 Eier'), 'Suppe\n2 Eier'); // Video ohne Text darunter
+  const ohne = (summary, text = '') => facebookPost({ url: 'https://www.facebook.com/reel/708096667632102/', text, summary });
+  assert.equal(ohne('REZEPT:\n1/2 Würfel Hefe\n150 ml...'), ''); // nur der Anfang
+  assert.equal(ohne('Dondo recipe\n1 cup flour'), 'Dondo recipe\n1 cup flour'); // so kurz, dass alles da ist
+  const beitrag = (text) => facebookPost({ url: 'https://www.facebook.com/plugins/post.php?show_text=true&href=x', text });
+  assert.equal(beitrag('Backstube\nvor etwa 6 Jahren\nSchoko-Kuchen\nZutaten:\n180 g Butter ...\n4 Eier\nMehr ansehen\n35\n11'), 'Schoko-Kuchen\nZutaten:\n180 g Butter\n4 Eier');
+  assert.equal(beitrag('Backstube\nvor 3 Tagen\n8 Suppen\nRezepte: https://koch.example/…/8-suppen…/\n+4\n1,2 Tsd.\nKommentieren'), '8 Suppen\nRezepte:');
+  assert.equal(beitrag('Dieser Facebook-Beitrag ist nicht mehr verfügbar.\nHilfebereich'), '');
+});
+
+test('Umwege über Google, Facebook und YouTube: Der Link führt gleich zum Ziel', () => {
+  const ziel = 'https://www.kochseite.example/pasta?lang=de';
+  const e = encodeURIComponent(`${ziel}&utm_source=x`);
+  for (const url of [`https://www.google.com/url?sa=t&url=${e}&ved=1`, `https://www.google.de/url?q=${e}`, `https://l.facebook.com/l.php?u=${e}&h=AT0`, `https://l.instagram.com/?u=${e}&e=AT0`, `https://www.youtube.com/redirect?event=video_description&q=${e}`]) assert.equal(cleanRecipeLink(url), ziel);
+  assert.equal(cleanRecipeLink('https://www.google.com/amp/s/www.kochseite.example/pasta/amp/?x=1'), 'https://www.kochseite.example/pasta/amp/');
+  for (const url of ['https://www.google.com/url?q=pasta', 'https://www.google.com/search?q=https%3A%2F%2Fx.example', 'https://example.org/url?q=https%3A%2F%2Fx.example']) assert.equal(cleanRecipeLink(url), url);
 });
 
 test('Android-Teilen-Menü: Adressen werden bereits im Link-Feld bereinigt', () => {

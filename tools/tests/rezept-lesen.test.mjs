@@ -250,6 +250,33 @@ test('Instagram: gelöscht, gesperrt oder ohne Rezept hat je eine eigene Meldung
   assert.deepEqual(await meldung({ ok: false, status: 429 }, TEXT), [true, '', true]); // Der eingefügte Text genügt
 });
 
+const facebook = (text) => ({ ok: true, url: 'https://www.facebook.com/koch/videos/708096667632102/?extid=reels', text: `## Facebook\nAnmelden\nKochseite\nFolgen\n${text}\n12\nTippen, um Stummschaltung aufzuheben`, summary: '', images: ['https://bild.example/kuchen.jpg'] });
+test('Facebook: Ein Teilen-Link führt zum Video, dessen Text das Rezept enthält, samt Vorschaubild', async () => {
+  const seiten = [];
+  const antworten = {
+    'https://www.facebook.com/share/r/1AbCdEfGh/': { ok: true, url: 'https://www.facebook.com/reel/708096667632102/?rdid=x', text: '', summary: 'Tomatennudeln...' },
+    'https://www.facebook.com/reel/708096667632102/': () => (seiten.length < 3 ? { ok: true, url: 'https://www.facebook.com/reel/708096667632102/', text: '## Dieser Browser wird nicht unterstützt\nSafari\nChrome', summary: 'Tomatennudeln...' } : facebook(TEXT.replace(/\n+/g, ' '))),
+  };
+  const rufe = dienste((v) => rezept(v), { '/page': (url) => { seiten.push(url); const x = antworten[url]; return typeof x === 'function' ? x() : x; } });
+  const { recipe, pageImages } = await recipeFromLink('https://www.facebook.com/share/r/1AbCdEfGh/?mibextid=x');
+  assert.deepEqual([recipe.isRecipe, recipe.ingredients.length, pageImages], [true, 4, ['https://bild.example/kuchen.jpg']]);
+  assert.deepEqual(seiten, ['https://www.facebook.com/share/r/1AbCdEfGh/', 'https://www.facebook.com/reel/708096667632102/', 'https://www.facebook.com/reel/708096667632102/']);
+  assert.deepEqual(rufe, ['/page', '/page', '/page', 'text']);
+});
+
+test('Facebook: nur der Anfang zu sehen, gesperrt oder ohne Rezept hat je eine eigene Meldung, ohne Anfrage an die KI', async () => {
+  const meldung = async (antwort, extraText = '') => {
+    const rufe = dienste((v) => rezept(v), { '/page': antwort });
+    const { recipe } = await recipeFromLink('https://www.facebook.com/koch/videos/708096667632102/', { extraText });
+    return [recipe.isRecipe, recipe.problem, rufe.includes('text')];
+  };
+  assert.match((await meldung({ ...facebook(''), text: '', summary: 'REZEPT:\n500 g Mehl\n150 ml Milch\n50 g...' }))[1], /^Facebook zeigt diesen Beitrag hier nicht vollständig\. Mach Screenshots/);
+  assert.match((await meldung({ ok: true, url: 'https://m.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Freel%2F708096667632102%2F', text: 'Facebook', summary: 'Melde dich bei Facebook an' }))[1], /^Facebook zeigt diesen Beitrag hier nicht vollständig/);
+  assert.match((await meldung({ ok: false, status: 429 }))[1], /^Facebook lässt sich nicht automatisch lesen/);
+  assert.match((await meldung(facebook('So lecker!')))[1], /^In diesem Facebook-Beitrag war kein Rezept zu finden/);
+  assert.deepEqual(await meldung({ ok: false, status: 429 }, TEXT), [true, '', true]);
+});
+
 test('YouTube: erst die Beschreibung, das Video nur, wenn dort kein Rezept steht', async () => {
   const link = 'https://youtu.be/abcdefghijk';
   let rufe = dienste((v) => rezept(v));

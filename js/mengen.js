@@ -71,7 +71,7 @@ const UNITS = [
   ['other', 'blöcke|block|blocks|rollen?|riegel|tafeln?|portionen?|filets?|fillets?|streifen|strips?|ringe?n?|rings?|schalen?|schälchen|körbchen|netze?|ecken?|laibe?|röschen|fäden|paar|schnapsgl[aä]s(?:er)?|stamperl|bars?|loa(?:f|ves)|ears?|racks?|knobs?|thumbs?(?:-sized pieces?)?|inch(?:es)?(?: (?:piece|knob|chunk)s?)?|sheets?|logs?|shots?|scoops?|punnets?|bowls?|florets?|strands?|spoo?nfuls?|плитк\\p{L}*|зв[её]здоч\\p{L}+|кол(?:ец|ьц\\p{L}+|еч\\p{L}+)|кіл(?:ець|ьц\\p{L}+|еч\\p{L}+)|cm|zentimeter|дес(?:ерт\\p{L}*)?\\.? ?(?:лож\\p{L}*|л)|лож(?:к[аиу]|ек|ечк[аиу]|ечек)'],
 ];
 // Wörter, die auch ohne Zahl eine Menge sind („Prise Salz“ = 1 Prise)
-export const ALONE = 'prise|handvoll|bund|schuss|spritzer|messerspitze|pinch|handful|dash|splash|(?:drizzle|squeeze)(?= of )|small bunch|bunch|щепотка|горсть|пучок|щіпка|дрібка|стакан|(?:чайная|столовая) ложка';
+export const ALONE = 'prise|handvoll|bund|schuss|spritzer|messerspitze|pinch|handful|dash|splash|(?:drizzle|squeeze)(?= of )|small bunch|bunch|щепотка|горсть|пучок|щіпка|дрібка|стакан|(?:чайная|столовая|ч\\.|ст\\.) ?ложка';
 // „1 kleine Dose Mais“, „2 gehäufte EL Mehl“: Das Wort vor der Einheit wird zum Zusatz. „große Tasse“ ist selbst eine Einheit
 const SIZE = 'с горкой|без горки|gestr\\.?|geh\\.?|leicht geh\\.?|level|heaped|heaping|rounded|scant'
   + '|(?:gut |leicht |schwach |sehr )?(?:gehäuft|gestrichen|klein|mittelgroß|groß|gross|gut|voll|dick|dünn|knapp|ordentlich|großzügig)(?:e[nmrs]?)?(?! tasse)'
@@ -81,10 +81,10 @@ const PLURAL = '(?:\\.|\\((?:n|en|e|r|er|s|es)\\)|/n|/e)?';
 const cyrillic = (words) => words.replace(/\\p\{L\}/g, '[а-яёіїєґ]');
 export const UNIT = cyrillic(UNITS.map(([, words]) => words).join('|'));
 const UNIT_AT = new RegExp(`^ ?(?:(${SIZE}) ?)?(${UNIT})${PLURAL}(?=$|[^\\p{L}\\p{N}])(?:,? ?(?:\\((${SIZE})\\)|(${SIZE}))(?= ))?`, 'iu');
-const GLUED = /^ ?(EL|TL|ML)(?=\p{Lu})/u; // „2 ELTomatenmark“
+const GLUED = /^ ?(?:(EL|TL|ML)(?=\p{Lu})|(ml|k?g|l|мл|к?г)(?=\p{Lu}\p{Ll}))/u; // „2 ELTomatenmark“, „250 mlWasser“
 const MEASURED = /^(?:m?g|kg|[mcd]?l|tbsp|tsp|cup|oz|lb|floz|pfund)$/; // Daneben ist eine zweite Angabe nur umgerechnet
 const UNIT_TESTS = UNITS.map(([id, words, label]) => [id, new RegExp(`^(?:${cyrillic(words)})$`, 'iu'), label]);
-const LEAD = new RegExp(`^(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))?(?: ?[x×](?= |\\p{L}))?(?![\\d°%]|:\\d)(.*)$`, 'iu');
+const LEAD = new RegExp(`^(${ABOUT} ?)?(${NUM})(?:${TO}(${NUM}))?(?: ?[x×](?= |\\p{L}))?(?![\\d°%]|:\\d|[.,]\\d)(.*)$`, 'iu');
 // „Mehl 500 g“, „Mука – 5 EL (gestrichen), 2 EL zum Bestäuben“, „Butter: 100 g oder Margarine“
 const STATE = '(?:[СC][0-3]|(?:größe |gr\\.? ?)?[SMLX]{1,2}(?!\\p{L})|\\p{L}*ge\\p{L}{2,}(?:en|t)|weich|zimmerwarm|lauwarm|warm|kalt|frisch|fein|grob|roh|trocken|reif|flüssig|mehlig\\p{L}*|festkochend|fresh|soft|cold|frozen|(?:от|с)варить|(?:об|по)жарить|нарезать|порезать|натереть|измельчить|растопить|размягчить|просеять|\\p{L}{3,}(?:ed|ая|ый|ий|ое|ее|ые|ие|ой))';
 const SORT = /^(?:[СC][0-3]|[Gg]r(?:öße|\.)?|[SMLX]{1,2})(?!\p{L})/u; // „Яйцо 1 шт. С1“, „Eier 2 Stück Größe M“
@@ -128,10 +128,10 @@ const plain = (word) => {
   const w = word.toLowerCase().replace(/^((?:.* )?(?:gehäuft|gestrichen|klein|groß|gross|gut|voll|dick|dünn|knapp|ordentlich|zügig|reif|ganz|mittler|mittelgroß|großzügig))e[nmrs]?$/u, '$1');
   return { gut: 'reichlich', ordentlich: 'reichlich', good: 'generous', mittler: 'mittelgroß', mittel: 'mittelgroß' }[w] || w;
 };
-const NO_FOOD = /^[ .]{0,2}(?:(?:порци\p{L}*|персон\p{L}*|portion(?:en)?|servings?|person(?:en)?) ?(?:$|=)|(?:ème|eme|th|nd|rd|[-‑]?(?:й|я|е|го))(?!\p{L})|bild(?:er)?(?!\p{L})|fotos?(?!\p{L})|photos?(?!\p{L})|videos?(?!\p{L})|likes?(?!\p{L})|views?(?!\p{L})|follower|applaus|stern(?:e|en)?(?!\p{L})|stars?(?!\p{L}| ?anis)|mins?(?!\p{L})|minut(?!en-?steak)|std|stund|sek|h(?!\p{L})|hours?|hrs?|days?|tage?n?(?!\p{L})|woche|grad(?!\p{L})|°|[cf](?!\p{L})|k?cal|kj|uhr|%|mal(?!\p{L})|monate?n?(?!\p{L})|jahre?n?(?!\p{L})|zahlen|produkte|artikel|ausgaben|personen|portion|persons?|people|serving|zutaten|ingredients|rezepte?(?!\p{L})|recipes?|kommentar|comments?(?!\p{L})|мин|час|ч\.? ?(?=\d)|град|порци|ккал|персон|комментар|шаг|(?:dk|dakika|saat|derece|or[ae]|heures?|horas?|gradi|godz)(?!\p{L})|kişi|person[ea]|racion|osób|porcj|(?:jan|feb|mar|apr|jun|jul|aug|sept?|o[ck]t|nov|de[cz])(?:\.|$| \d{4})|januar|februar|märz|april|juni|juli|august|september|oktober|november|dezember|январ|феврал|марта|апрел|мая(?!\p{L})|июн|июл|сентябр|октябр|ноябр|декабр|€|\$|£|eur(?!\p{L})|euro(?!\p{L})|руб|\p{L}{3,}\.? (?:de )?(?:19|20)\d\d(?!\d| ?(?:g|gr|ml|г|мл)(?!\p{L})))/iu;
+const NO_FOOD = /^[ .]{0,2}(?:(?:порци\p{L}*|персон\p{L}*|portion(?:en)?|servings?|person(?:en)?) ?(?:$|=)|(?:ème|eme|th|nd|rd|[-‑]?(?:й|я|е|го))(?!\p{L})|bild(?:er)?(?!\p{L})|fotos?(?!\p{L})|photos?(?!\p{L})|videos?(?!\p{L})|likes?(?!\p{L})|views?(?!\p{L})|follower|applaus|stern(?:e|en)?(?!\p{L})|stars?(?!\p{L}| ?anis)|mins?(?!\p{L})|minut(?!en-?steak)|std|stund|sek|h(?!\p{L})|hours?|hrs?|days?|tage?n?(?!\p{L})|woche|grad(?!\p{L})|degrees?|°|[cf](?!\p{L})|k?cal|kj|uhr|%|mal(?!\p{L})|monate?n?(?!\p{L})|jahre?n?(?!\p{L})|zahlen|produkte|artikel|ausgaben|personen|portion|persons?|people|serving|zutaten|ingredients|rezepte?(?!\p{L})|recipes?|kommentar|comments?(?!\p{L})|мин|час|ч\.? ?(?=\d)|град|порци|ккал|персон|комментар|шаг|(?:dk|dakika|saat|derece|or[ae]|heures?|horas?|gradi|godz)(?!\p{L})|kişi|person[ea]|racion|osób|porcj|(?:jan|feb|mar|apr|jun|jul|aug|sept?|o[ck]t|nov|de[cz])(?:\.|$| \d{4})|januar|februar|märz|april|juni|juli|august|september|oktober|november|dezember|январ|феврал|марта|апрел|мая(?!\p{L})|июн|июл|сентябр|октябр|ноябр|декабр|€|\$|£|eur(?!\p{L})|euro(?!\p{L})|руб|\p{L}{3,}\.? (?:de )?(?:19|20)\d\d(?!\d| ?(?:g|gr|ml|г|мл)(?!\p{L})))/iu;
 // „Salz nach Geschmack“, „Соль — по вкусу“, „Sale q.b.“
-const TASTY = /geschmack|belieben|bedarf|wunsch|gusto|taste|needed|сколько|необходимост|вкусу|желанию|смаком|бажанням|кончике|q\. ?b|basta|piacere|volonté|smaku/i;
-const TASTE = /^(.*?\p{L}.*?)[\s,—–:-]+\(?((?:nach|bei) (?:geschmack|belieben|bedarf|wunsch|gusto)|to taste|as needed|по вкусу|по желанию|п(?:о|ри) необходимости|за смаком|за бажанням|на кончике ножа|сколько (?:понадобится|потребуется|нужно|уйд[её]т|возьм[её]т(?: тесто)?)|q\. ?b\.?|quanto basta|a piacere|al gusto|à volonté|do smaku)\)?(?: ?\((.*)\))?$/iu;
+const TASTY = /geschmack|belieben|bedarf|wunsch|gusto|taste|needed|сколько|необходимост|вкусу|желанию|немного|чуть-чуть|смаком|бажанням|кончике|q\. ?b|basta|piacere|volonté|smaku/i;
+const TASTE = /^(.*?\p{L}.*?)[\s,—–:-]+\(?((?:nach|bei) (?:geschmack|belieben|bedarf|wunsch|gusto)|to taste|as needed|по вкусу|по желанию|п(?:о|ри) необходимости|за смаком|за бажанням|на кончике ножа|немного|чуть-чуть|сколько (?:понадобится|потребуется|нужно|уйд[её]т|возьм[её]т(?: тесто)?)|q\. ?b\.?|quanto basta|a piacere|al gusto|à volonté|do smaku)\)?(?: ?\((.*)\))?$/iu;
 const LOOSE = /^(nach geschmack|to taste|по вкусу|сколько понадобит(?:ь)?ся|etwas(?: mehr)?|ein wenig|(?:ein )?bisschen(?: mehr)?|(?:ein )?paar|evtl\.?|eventuell|optional|(?:nach|bei) bedarf(?: etwas)?|some|a little|a few|немного|чуть-чуть|трохи|по желанию|п(?:о|ри) необходимости)(?: ?[:–-])?\s+(?=\p{L})/iu;
 // „Zum Bestreichen 1 Eigelb“, „Для смазывания один желток“: Der Zweck wird zum Zusatz
 const FOR_WHAT = /^((?:zum|zur|für (?:die|den|das)|for(?: the)?|для) \p{L}{3,})(?: ?[:–-] ?| )(?=[\p{L}\d½¼¾⅓⅔])(.+)$/iu;
@@ -169,7 +169,7 @@ export const unitName = (id, lang) => unitLabel(id, lang) || (NAMES[lang] || NAM
 // „1-1/2 cups“ sind anderthalb, kein Bereich
 const MIXED = /(^|[^\d/⁄.,])(\d{1,2}) ?[-–] ?(\d ?[/⁄] ?\d)(?![\d/⁄])/g;
 const PLUS_HALF = /^([^\p{L}\d]*\d{1,2}) ?(?:[+&]|und |and ) ?(\d ?[/⁄] ?\d(?![\d/⁄])|[½¼¾⅓⅔⅛])/u; // „1 + 1/2 lbs“, „1 & ½ cups“
-export const tidy = (s) => String(s ?? '').replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff\ufe0f\u2800]/g, '').replace(/[\s\u00a0]+/g, ' ').replace(MIXED, '$1$2 $3').replace(PLUS_HALF, '$1 $2').trim();
+export const tidy = (s) => String(s ?? '').normalize('NFC').replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff\ufe0f\ufffc\u2800]/g, '').replace(/[\s\u00a0]+/g, ' ').replace(MIXED, '$1$2 $3').replace(PLUS_HALF, '$1 $2').trim();
 export const bare = (s) => tidy(s).replace(new RegExp(`^(?:(?!${FR})[^\\p{L}\\p{N}(„“"'~≈#])+`, 'u'), '').trim();
 
 // „Trockenhefe oder 8 g frische Hefe“
@@ -249,6 +249,9 @@ const SMOOTH = [
   [new RegExp(`^(?:eine?n? halbe[nrs]?|half an?|a half) (?=(?:(?:${SIZE}) )?(?:${COUNTABLE}|${UNIT})(?!\\p{L}))`, 'iu'), '½ '],
   [/(^|[—–:-] ?)пол[- ]?кило(?:грамм\p{L}*)?(?!\p{L})/iu, '$1½ кг'], [/(^|[—–:-] ?)(?:пол[- ]?(?=(?:стакан|литр|чайн|столов|ч\.|ст\.|луков|лимон|банк|пач))|половин[ау] (?=\p{L}))/iu, '$1½ '], [/^полтор[аы] (?=\p{L})/iu, '1½ '], [/^(?:anderthalb|eineinhalb) (?=\p{L})/iu, '1½ '],
   [new RegExp(`^(one|two|three|four|five|six|eine?|einen|zwei|drei|vier|fünf|sechs|один|одна|одно|два|две|три|четыре|пять) (?=(?:(?:${SIZE}) )?(?:${COUNTABLE})(?!\\p{L}))`, 'iu'), (all, w) => `${WORDS[w.toLowerCase()]} `],
+  [new RegExp(`(^|[—–:-] ?)(two|three|four|five|six|zwei|drei|vier|fünf|sechs|два|две|три|четыре|пять) (?=(?:${UNIT})(?!\\p{L}))`, 'iu'), (all, before, w) => `${before}${WORDS[w.toLowerCase()]} `],
+  [/(\d)\.(?=(?:чл|стл|ч\.л|ст\.л)(?!\p{L}))/iu, '$1 '], // „1.чл“
+  [/([—–:-]) ?(?=(?:ст|ч)\p{L}*\.? ?ложка(?: (?:с|без) гор|$))/iu, '$1 1 '], // „Сахар — ст. ложка с горкой“
   [new RegExp(`^(${NUM} (?:${UNIT})\\.?) (?:plus|&|and|und) (?=${NUM} (?:${UNIT})\\.? \\p{L})`, 'iu'), '$1 + '], // „1 cup plus 2 tbsp flour“
   [new RegExp(`(^|\\s)(${FR}|half|1/2|1/4) an? (?=\\p{L}{3})`, 'iu'), '$1$2 '], // „½ a lemon“
   [/(?:\s*[\u203c\u2049\u2600-\u27bf\u25a0-\u25ff\u2b00-\u2bff\u{1f000}-\u{1faff}])+$/u, ''], // „2 TL Kapern 🛒“
@@ -347,7 +350,7 @@ const parsed = memo((line) => {
         if (!MEASURED.test(u.id)) extra = [extra, other[0].replace(/^[\s(/=]+|[\s)]+$/g, '')].filter(Boolean).join(', '); // „1 Dose (400 g) Tomaten“
       }
     } else if (glued) {
-      u = unitOf(glued[1]);
+      u = unitOf(glued[1] || glued[2]);
       rest = rest.slice(glued[0].length);
     }
     if (hit && !/\p{L}/u.test(rest) && ((u.id === 'other' && !/^(?:cm|zentimeter|inch)/i.test(hit[2])) || /^(?:cloves|ribs?)$/i.test(hit[2]))) return out(toNumber(a), max, about, { id: '', unit: '' }, hit[2], extra);
@@ -377,7 +380,7 @@ const parsed = memo((line) => {
   if (m && !/\d.* (?:oder|or|или|або)$|(?:^|\s)[\d½]+ \p{L}+$/iu.test(m[1])) return out(1, 0, false, unitOf(m[2].replace(/^small /i, '')), m[1]);
   m = s.length < 140 && TAIL(s);
   const t = m?.groups;
-  if (t && (t.unit || (/[—–:=-] ?(?:ca\. )?\S*$/.test(s) && !YEAR.test(t.b || t.a))) && !/\([^)]*$|^\d+ ?(?:порци|portion|serving|person|персон)/iu.test(t.name) && (!/^\p{Lu}/u.test(t.state || '') || SORT.test(t.state))) {
+  if (t && (t.unit || (/[—–:=-] ?(?:ca\. )?\S*$/.test(s) && !YEAR.test(t.b || t.a))) && !/\([^)]*$|^\d+ ?(?:порци|portion|serving|person|персон)|\d ?[x×х]$/iu.test(t.name) && (!/^\p{Lu}/u.test(t.state || '') || SORT.test(t.state))) {
     const u = t.unit ? unitOf(t.unit) : { id: '', unit: '' };
     const also = t.inside && MEASURED.test(u.id) ? parsed(`${t.inside} x`) : null;
     const twice = also?.unit && also.name === 'x'; // „Mehl 250 g (2 cups)“

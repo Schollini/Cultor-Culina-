@@ -759,3 +759,62 @@ test('Name des Gerichts aus kurzen Beiträgen: Bilder im Namen, Hashtags, „The
   assert.equal(titel('Good for busy days ✨\nServes 4', '#ofenkartoffelauflauf'), 'Ofenkartoffelauflauf');
   assert.equal(titel('Pesto Salmon and Potatoes with @firma! 🤤'), 'Pesto Salmon and Potatoes');
 });
+
+test('Alles in einer Zeile, der Name steht vor der Menge: Jede Menge bleibt bei ihrer Zutat', () => {
+  const zeilen = (text) => zeige(ohneKi(text));
+  // Der Anfang hat noch Umbrüche, der Rest steht in einer Zeile (so liefert es Facebook)
+  const kohl = ohneKi('Kohl-Sandwich!\n\nZutaten:\nKohl- 1 kg\nSalz - 10 g\nKarotte - 1 Stück Joghurt - 50 g Salz - 10 g schwarzer Pfeffer - 5 g Tablettgröße 20 x 25 cm IM BACKOFEN 180 °C/1 STUNDE');
+  assert.deepEqual(zeige(kohl), ['1 kg Kohl', '10 g Salz', '1 Stück Karotte', '50 g Joghurt', '10 g Salz', '5 g Schwarzer Pfeffer']);
+  assert.deepEqual(saetze(kohl), ['Tablettgröße 20 x 25 cm IM BACKOFEN 180 °C/1 STUNDE']);
+  const brot = ohneKi('Brot in der Tüte! Zutaten: Mehl - 500 g Wasser - 250 ml Hefe - 8 g AUFGEHEN LASSEN 45 Minuten Schinken - 200 g Käse - 150 g Backbeutel - 1 Stück 35 min aufgehen lassen.');
+  assert.deepEqual(zeige(brot), ['500 g Mehl', '250 ml Wasser', '8 g Hefe', '200 g Schinken', '150 g Käse', '1 Stück Backbeutel']);
+  const pirog = recipeFromSource(readSource('Пирог «Три стакана»\nРецепт:\nМанка 1 стакан (160 гр)\nМука 1 стакан (130 гр)\nМасло сливочное 30 гр Молоко 1 стакан (200 мл) Лимонный сок 2-3 ст. ложки Изюм по желанию Орехи 80 гр Выпекать в духовке при 180°С 45 минут'), 'ru');
+  assert.deepEqual(zeige(pirog), ['1 стакан Манка', '1 стакан Мука', '30 г Масло сливочное', '1 стакан Молоко', '2–3 ст. л. Лимонный сок', 'Изюм', '80 г Орехи']);
+  assert.deepEqual(saetze(pirog), ['Выпекать в духовке при 180°С 45 минут']);
+  // Steht die Menge davor, bleibt es dabei
+  assert.deepEqual(zeilen('Pfannkuchen\nZutaten: Teig 250 g Mehl 500 ml Milch 3 Eier Salz\nZubereitung: Alles verrühren und 3 Minuten braten.'), ['250 g Mehl', '500 ml Milch', '3 Eier', 'Salz']);
+  // Mal davor, mal dahinter, durch Kommas getrennt
+  assert.deepEqual(zeige(recipeFromSource(readSource('Кексы Рецепт: 1 стакан муки, пол стакана сахара, 2 яйца, сливочное масло 200 гр., ванильный сахар 1 пачка (8-10 гр.), чайная ложка разрыхлителя. Приятного аппетита! 🥧'), 'ru')), ['1 стакан Муки', '0.5 стакана Сахара', '2 Яйца', '200 г Сливочное масло', '1 пачка Ванильный сахар', '1 ч. л. Разрыхлителя']);
+});
+
+test('Hinter der letzten Zutat geht der Text ohne Punkt weiter: Anweisung, Gruß, Link, Bild', () => {
+  const en = recipeFromSource(readSource('INGREDIENTS\n125g butter melted\n2 eggs\n1 teaspoon of vanilla 6 crushed oreos 50 g of hazelnut chocolate chopped Mix all the ingredients in a bowl until combined. Bake for 30 min on 170 degrees Celsius.'), 'en');
+  assert.deepEqual(zeige(en).slice(2), ['1 tsp Vanilla', '6 Crushed oreos', '50 g Hazelnut chocolate']);
+  assert.deepEqual(saetze(en), ['Mix all the ingredients in a bowl until combined. Bake for 30 min on 170 degrees Celsius.']);
+  const punkte = recipeFromSource(readSource('Ingredients\n• 1/2 cup butter\n• 2 cups flour • 2 1/2 cups of fresh blueberries\ufffc, washed and dry • 2 tablespoons sugar (we use the raw brand)\ufffc ➡️⁉️ Did you try this recipe? ➡️ please share this!'), 'en');
+  assert.deepEqual(punkte.ingredients.map((i) => [i.name, i.note]), [['Butter', ''], ['Flour', ''], ['Fresh blueberries', 'washed and dry'], ['Sugar', 'we use the raw brand']]);
+  const ru = recipeFromSource(readSource('Ингредиенты:\nБананы - 2 шт.\nСахар - 50 г.\nРазрыхлитель - 7 г. Соль - щепотка https://kurz.example/1\n1 ч.л Дрожжи\nРаст.масло немного Тёплая вода 550 мл Приятного аппетита!'), 'ru');
+  assert.deepEqual(ru.ingredients.map((i) => [i.amount, i.name, i.note]), [[2, 'Бананы', ''], [50, 'Сахар', ''], [7, 'Разрыхлитель', ''], [1, 'Соль', ''], [1, 'Дрожжи', ''], [0, 'Раст.масло', 'немного'], [550, 'Тёплая вода', '']]);
+  // Eine Zeile, die nur aus einem unsichtbaren Zeichen bestand
+  assert.deepEqual(saetze(recipeFromSource(readSource('Ладно, держи рецепт. \u2800 Мука — стакан\nСахар — ст. ложка с горкой\nЯйцо — 1 шт.\nМасло — две ст. ложки \u2800 Взбиваешь яйца с сахаром и жаришь 5 минут.'), 'ru')), ['Взбиваешь яйца с сахаром и жаришь 5 минут.']);
+});
+
+test('Aufzählung mit Punkten oder Strichen in einer einzigen Zeile, Trennzeichen direkt am Wort', () => {
+  assert.deepEqual(zeige(ohneKi('Ингредиенты: • Творог — 500 г • Яйцо — 1 шт. • Мука — 60 г • Сахар — 2 ст. л. Этот рецепт подойдёт всем на завтрак.', 'ru')), ['500 г Творог', '1 шт. Яйцо', '60 г Мука', '2 ст. л. Сахар']);
+  assert.deepEqual(zeige(ohneKi('Состав: 250г - творога 2 - яйца 60г - сметаны 30г - сахара', 'ru')).slice(0, 3), ['250 г Творога', '2 Яйца', '60 г Сметаны']);
+  const gans = ohneKi('Gans mit KlößenZutaten für 4 Personen:- 1 Gans- 2 Äpfel- 3 Zwiebeln- 500 ml Brühe\nZubereitung: Die Gans 3 Stunden braten.');
+  assert.deepEqual([zeige(gans), saetze(gans)], [['1 Gans', '2 Äpfel', '3 Zwiebeln', '500 ml Brühe'], ['Die Gans 3 Stunden braten.']]);
+});
+
+test('Zweite Liste: „Начинка:“ unter den Schritten vom Teig, oder nur im Text der Seite', () => {
+  const r = recipeFromSource(readSource('Капустный пирог\nТесто:\n250 мл кефира\n300 г муки\n2 яйца\nСмешать кефир с яйцами, добавить муку.\nНачинка:\n500 г капусты\n1 луковица\nКапусту тушить 15 минут.\nСЕКРЕТЫ ВКУСНОГО ПИРОГА:\nКапусту нужно хорошо отжать.'), 'ru');
+  assert.deepEqual(r.ingredients.map((i) => i.group), ['Тесто', 'Тесто', 'Тесто', 'Начинка', 'Начинка']);
+  assert.deepEqual([r.steps.length, r.tips], [2, ['Капусту нужно хорошо отжать.']]);
+  const seite = block(['300 г муки', '100 г масла'], ['Замесить тесто.', 'Выпекать 40 минут.'], 'Ингредиенты для теста\n300 г муки\n100 г масла\nИнгредиенты для начинки\n500 г капусты\n2 яйца\nПриготовление\nЗамесить тесто.\nВыпекать 40 минут.', 'ru');
+  assert.deepEqual(seite.ingredients.map((i) => `${i.group}: ${i.name}`), ['Для теста: Муки', 'Для теста: Масла', 'Для начинки: Капусты', 'Для начинки: Яйца']);
+});
+
+test('Seiten, deren Rezept nur in der Kurzbeschreibung steht, und Zähler, Daten und Anreißer daneben', () => {
+  const text = 'Сырники\nПросмотров: 12 345\n2 года назад\n15 января 2024\n10 классных способов приготовить курицу\nВойти';
+  const r = recipeFromSource(pageSource({ text, title: 'Сырники - смотреть видео онлайн бесплатно', summary: 'Сырники из творога\nИнгредиенты:\nТворог — 500 г\nЯйцо — 1 шт.\nМука — 60 г\nПриготовление:\nТворог размять вилкой и смешать с яйцом.\nДобавить муку, сформировать сырники и обжарить их на сковороде по 3 минуты с каждой стороны до золотистого цвета.\nПодавать горячими.' }), 'ru');
+  assert.deepEqual([zeige(r), r.steps.length], [['500 г Творог', '1 шт. Яйцо', '60 г Мука'], 3]);
+  for (const x of ['12 345 просмотров', '2 года назад', '1.234 Aufrufe', 'Gefällt 31.128 Mal']) assert.equal(rolle(`Suppe\n${x}\nZutaten:\n2 Eier\n100 g Mehl`, x), 'noise', x);
+});
+
+test('Umlaute aus zwei Zeichen, „Zubereitung“ mit dem Namen dahinter und Schritte ohne Punkt hinter der Nummer', () => {
+  assert.deepEqual(zeige(ohneKi('Zutaten:\n2 Esslöffel Öl\n3 Äpfel\n1 Prise Salz'.normalize('NFD'))), ['2 EL Öl', '3 Äpfel', '1 Prise Salz']);
+  const src = readSource('Pfeffi-Kuchen oder\nWaldmeister-Kuchen\nZutaten für\n10 Personen\nPfeffi-Kuchen für Erwachsene\nTeig:\n4 Eier\n200 g Zucker\nPfeffi-Creme:\n400 ml Milch\nRezept Zubereitung Pfeffi-Kuchen für Erwachsene\n1 Eier mit Zucker dickcremig schlagen. Auf einem Blech backen.\n2 Aus Milch einen Pudding kochen.\n3 Backzeit: 10 - 15 Minuten bei 180 °C');
+  const r = recipeFromSource(src, 'de');
+  assert.deepEqual([titleIn(src), servingsIn(src), r.ingredients.map((i) => i.name)], ['Pfeffi-Kuchen', [10], ['Eier', 'Zucker', 'Milch']]);
+  assert.deepEqual(saetze(r), ['Eier mit Zucker dickcremig schlagen. Auf einem Blech backen.', 'Aus Milch einen Pudding kochen.', 'Backzeit: 10 - 15 Minuten bei 180 °C']);
+});
