@@ -124,14 +124,14 @@ test('Ansehen: die wenigen Anfragen der großen Modelle bleiben für die Rezepte
 });
 
 test('Ansehen: Die Bild-KI bekommt eine Beschreibung nach Bild, Zutaten und Schritten, auch wenn der Name nicht stimmt', async (t) => {
-  const log = gemini(t, () => ({ images: [{ index: 0, stage: 'none' }], looks: ' golden baked rice paper rolls: "chicken" ' }));
+  const log = gemini(t, () => ({ images: [{ index: 0, stage: 'none' }], dishName: 'rice paper rolls.', looks: ' golden baked rice paper rolls: "chicken" ' }));
   const rezept = { title: 'Bei ESN und Oace den', ingredients: [{ name: 'Reispapier' }], steps: [{ text: 'Reispapier füllen und rollen.' }] };
   const [v] = await AI.viewPhotos([foto()], rezept);
-  assert.equal(v.looks, 'golden baked rice paper rolls chicken');
+  assert.deepEqual([v.dishName, v.looks], ['rice paper rolls', 'golden baked rice paper rolls chicken']);
   const text = log[0].body.contents[0].parts.at(-1).text;
   assert.match(text, /Zutaten: Reispapier\. Zubereitung: Reispapier füllen und rollen\./);
   assert.match(text, /Name des Rezepts kann unpassend sein/);
-  assert.equal(await AI.dishLooks(rezept), 'golden baked rice paper rolls chicken'); // ohne Bild
+  assert.deepEqual(await AI.dishLooks(rezept), { dishName: 'rice paper rolls', looks: 'golden baked rice paper rolls chicken' }); // ohne Bild
   assert.equal(log[1].body.contents[0].parts.length, 1);
   // Internetfotos brauchen das nicht
   await AI.viewPhotos([foto()], rezept, { web: true });
@@ -177,7 +177,11 @@ test('Bild-KI: bekommt eine Beschreibung des Gerichts, wenn es eine gibt, sonst 
   const looks = 'golden baked rice paper rolls filled with chicken and cheese, topped with chives';
   await AI.paintCover('neu', { ...REZEPT, title: 'Bei ESN und Oace den' }, null, { looks });
   await AI.paintCover('neu', REZEPT, null, { looks: `${looks}, served with a very long list of other things` });
-  const [f, lang] = [await formular(log[0]), await formular(log[1])];
+  await AI.paintCover('putzen', { ...REZEPT, title: 'Bei ESN und Oace den', imageQuery: [] }, foto(), { looks, dishName: 'rice paper rolls' });
+  await AI.paintCover('putzen', REZEPT, foto(), { looks, dishName: 'rice paper rolls' });
+  const [f, lang, ohneName, mitName] = await Promise.all(log.map(formular));
+  // Mit Foto zählt das Foto: nur der Name, und zwar der des Rezepts, wenn er von der KI stammt
+  assert.deepEqual([ohneName.get('gericht'), mitName.get('gericht')], ['rice paper rolls', 'Honig-Chipotle-Quesadillas (honey chipotle quesadillas)']);
   assert.deepEqual([f.get('gericht'), f.get('zutaten'), f.has('bild')], [looks, '', false]);
   assert.equal(lang.get('gericht'), `${looks}, served with a very long list of other`); // endet nie mitten im Wort
 });

@@ -1542,19 +1542,21 @@ async function askAboutImages(blobs, prompt, fields, { timeoutMs, more = {}, lik
   }
 }
 
-// Wie das fertige Gericht aussieht, auf Englisch für die Bild-KI. Der Name allein genügt ihr nicht: Er ist manchmal
-// erfunden, oder sie kennt das Gericht nicht („Reispapier“ wurde zu Hähnchen in einer Schüssel).
-const LOOKS = 'looks: auf Englisch in 8 bis 14 Wörtern, wie das fertige Gericht aussieht, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
+// Was für ein Gericht es ist (dishName) und wie es fertig aussieht (looks), auf Englisch für die Bild-KI. Der Name des
+// Rezepts genügt ihr nicht: Er ist manchmal nur ein Satzrest, oder sie kennt das Gericht nicht.
+const LOOKS = 'dishName: auf Englisch in 2 bis 5 Wörtern, was für ein Gericht es ist, z. B. „blueberry pancakes“. looks: auf Englisch in 8 bis 14 Wörtern, wie das fertige Gericht aussieht, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
 const LOOKS_NOT = 'Nur das Essen, kein Besteck, keine Personen, keine Schrift, keine Markennamen.';
 const aboutDish = (recipe) => {
   const [zutaten, schritte] = [mainIngredients(recipe, 14), stepsOf(recipe)];
   return `Rezept „${recipe.title}“${zutaten ? `, Zutaten: ${zutaten}` : ''}${schritte ? `. Zubereitung: ${schritte}` : ''}`;
 };
-const cleanLooks = (s) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim();
+const LOOKS_FIELDS = { dishName: { type: 'string' }, looks: { type: 'string' } };
+const plainWords = (s) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim();
+const looksIn = (data) => ({ dishName: plainWords(data?.dishName), looks: plainWords(data?.looks) });
 // Ohne Bild: aus Zutaten und Schritten
 export async function dishLooks(recipe, { timeoutMs = 30000 } = {}) {
-  const { looks } = await askAboutImages([], [`${aboutDish(recipe)}.`, `Der Name kann unpassend sein, dann zählen Zutaten und Zubereitung.`, `${LOOKS} ${LOOKS_NOT}`, 'images: leere Liste.'].join('\n'), {}, { timeoutMs, more: { looks: { type: 'string' } } });
-  return cleanLooks(looks);
+  const prompt = [`${aboutDish(recipe)}.`, 'Der Name kann unpassend sein, dann zählen Zutaten und Zubereitung.', `${LOOKS} ${LOOKS_NOT}`, 'images: leere Liste.'].join('\n');
+  return looksIn(await askAboutImages([], prompt, {}, { timeoutMs, more: LOOKS_FIELDS }));
 }
 
 // Was ist auf den Bildern zu sehen: das Gericht, wie weit es ist, und alles, was stört (je mit Box).
@@ -1584,12 +1586,12 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
     food: BOX,
     things: { type: 'array', items: { type: 'object', properties: { label: { type: 'string', enum: ['text', 'logo', 'sticker', 'app', 'skin', 'clothes', 'face', 'cutlery', 'packaging'] }, box_2d: BOX }, required: ['label', 'box_2d'] } },
     appeal: { type: 'integer' },
-  }, { timeoutMs, more: web ? {} : { looks: { type: 'string' } } });
-  const looks = cleanLooks(answer.looks);
+  }, { timeoutMs, more: web ? {} : LOOKS_FIELDS });
+  const words = looksIn(answer);
   return answer.images.map((x) => {
     const food = clampBox(x?.food) || clampBox(x?.dish);
     return {
-      looks,
+      ...words,
       seen: String(x?.seen || ''),
       stage: food && ['finished', 'cooking', 'raw'].includes(x.stage) ? x.stage : 'none',
       sameDish: x?.sameDish === true,
@@ -1651,16 +1653,18 @@ async function formBytes(fields, photo) {
   parts.reduce((at, x) => { body.set(x, at); return at + x.length; }, 0);
   return { body, headers: { 'Content-Type': `multipart/form-data; boundary=${edge}` } };
 }
-// looks: wie das Gericht aussieht (englisch), sonst Name und Zutaten.
+// Mit Foto genügt der Name des Gerichts (dishName, wenn das Rezept keinen von der KI hat): Eine genaue Beschreibung zöge
+// das Essen vom Foto weg. Ohne Foto zählt, wie es aussieht (looks), sonst Name und Zutaten.
 // cutlery: Auf dem Foto steckt Besteck im Essen. Es muss weg, sonst malt die Bild-KI es verbogen nach.
-export async function paintCover(task, recipe, photo = null, { attempt = 1, looks = '', cutlery = false, timeoutMs = 40000 } = {}) {
+export async function paintCover(task, recipe, photo = null, { attempt = 1, dishName = '', looks = '', cutlery = false, timeoutMs = 40000 } = {}) {
   const without = cutlery ? ', no fork, no knife, no spoon' : '';
   const max = 120 - without.length;
-  const words = looks || [recipe.title, recipe.imageQuery?.[0] ? `(${recipe.imageQuery[0]})` : ''].filter(Boolean).join(' ');
+  const query = recipe.imageQuery?.[0];
+  const words = (!photo && looks) || (query ? `${recipe.title} (${query})` : dishName || recipe.title);
   const form = {
     aufgabe: task,
     gericht: (words.length > max ? words.slice(0, max).replace(/[\s,(&-]+[^\s,]*$/, '') : words) + without,
-    zutaten: looks ? '' : (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200),
+    zutaten: words === looks ? '' : (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200),
     versuch: attempt,
   };
   const limit = timeLimit(timeoutMs);

@@ -270,13 +270,14 @@ const templates = (seen) => {
     ...good.filter((v) => v.stage === 'cooking' && v.appeal >= 7).sort(byWorth((v) => v.appeal)),
   ];
 };
-// Wie das Gericht aussieht: looks in Worten für die Bild-KI, like als Bild für die Endkontrolle. Daran misst sie, ob ein
-// gemaltes Bild wirklich dieses Gericht zeigt. Ein Bild von der Zubereitung taugt dafür nicht
+// Wie das Gericht aussieht: in Worten für die Bild-KI (dishName, looks), als Bild für die Endkontrolle (like). Daran misst
+// sie, ob ein gemaltes Bild wirklich dieses Gericht zeigt. Ein Bild von der Zubereitung taugt dafür nicht
 async function model(seen, recipe) {
-  const looks = (seen.find((v) => finished(v) && v.looks) || seen.find((v) => v.looks))?.looks || '';
+  const { dishName, looks } = seen.find((v) => finished(v) && v.looks) || seen.find((v) => v.looks) || await AI.dishLooks(recipe);
   const [best] = seen.filter((v) => finished(v) && v.wide).sort(byWorth((v) => v.appeal * 1.5 - v.wide.cost * 0.15));
   return {
-    looks: looks || await AI.dishLooks(recipe),
+    dishName,
+    looks,
     like: best ? await Img.shrink(best.blob, 768, inside(best.wide.box, best.size), 0.85) : null,
   };
 }
@@ -291,7 +292,7 @@ const inside = (box, { rim }) => box.map((v, i) => (i < 2 ? Math.max(v, rim[i]) 
 export const PAINT_WAIT = 3600000;
 let paintPause = 0;
 export const usedUp = () => Date.now() < paintPause;
-// job.looks: wie das Gericht aussieht. job merkt sich auch, warum kein Bild kam: trouble = Störung der Bild-KI,
+// job enthält, wie das Gericht aussieht (model). Es merkt sich auch, warum kein Bild kam: trouble = Störung der Bild-KI,
 // used = aufgebraucht. Später lohnt ein neuer Versuch
 async function paint(job, recipe, v, attempt) {
   if (usedUp()) { job.used = true; return null; }
@@ -299,7 +300,7 @@ async function paint(job, recipe, v, attempt) {
   try {
     const photo = v ? await Img.shrink(v.blob, PAINT_PX, inside(v.wide.box, v.size), 0.9) : null;
     const cutlery = !!v && v.things.some((t) => t.label === 'cutlery' && overlap(t.box, v.wide.box));
-    const blob = await AI.paintCover(task, recipe, photo, { attempt, cutlery, looks: job.looks });
+    const blob = await AI.paintCover(task, recipe, photo, { attempt, cutlery, dishName: job.dishName, looks: job.looks });
     // Aus noch nicht fertigem Essen wird ein neues Bild: Das ist kein Bild aus dem Original mehr
     return { blob, ai: v?.stage === 'finished' ? 'clean' : 'new', credit: v?.credit };
   } catch (ex) {
