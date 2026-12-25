@@ -336,7 +336,7 @@ const INGREDIENT = {
 
 const MICROS_SCHEMA = {
   type: 'object',
-  description: 'Optionale geschätzte Kern-Mikronährstoffe (nur ungefähre Richtwerte)',
+  description: 'Geschätzte Kern-Mikronährstoffe derselben Portion (nur ungefähre Richtwerte)',
   properties: {
     sugar: { type: 'number', description: 'Zucker in g' },
     satFat: { type: 'number', description: 'Gesättigte Fettsäuren in g' },
@@ -347,39 +347,25 @@ const MICROS_SCHEMA = {
     calcium: { type: 'number', description: 'Kalzium in mg' },
     magnesium: { type: 'number', description: 'Magnesium in mg' },
   },
+  required: ['sugar', 'satFat', 'salt', 'vitC', 'vitD', 'iron', 'calcium', 'magnesium'],
 };
 
-const NUTRITION_FIELDS = {
-  kcal: { type: 'integer', description: 'Kalorien (kcal)' },
-  protein: { type: 'number', description: 'Eiweiß in Gramm' },
-  carbs: { type: 'number', description: 'Kohlenhydrate in Gramm' },
-  fat: { type: 'number', description: 'Fett in Gramm' },
-  fiber: { type: 'number', description: 'Ballaststoffe in Gramm' },
-  micros: MICROS_SCHEMA,
-};
-
-const NUTRITION_BLOCK = {
-  type: 'object',
-  properties: NUTRITION_FIELDS,
-  required: ['kcal', 'protein', 'carbs', 'fat', 'fiber'],
-};
-
+// Nur die Werte einer Portion, die je 100 g rechnet die App aus (normNutrition). Nie als ganze Zahl verlangen: Will die KI
+// „288.5“ schreiben, ist ihr dort der Punkt verboten, und sie hängt stattdessen Tausende Nullen an
 const NUTRITION_SCHEMA = {
   type: 'object',
-  description: 'Ungefähre Nährwerte des fertigen Gerichts pro 100 g und pro Portion',
+  description: 'Ungefähre Nährwerte einer Portion des fertigen Gerichts',
   properties: {
-    per100g: NUTRITION_BLOCK,
-    perServing: {
-      type: 'object',
-      properties: {
-        ...NUTRITION_FIELDS,
-        grams: { type: 'integer', description: 'Ungefähres Gewicht einer Portion des fertigen Gerichts in Gramm' },
-      },
-      required: ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'grams'],
-    },
+    grams: { type: 'number', description: 'Ungefähres Gewicht einer Portion des fertigen Gerichts in Gramm' },
+    kcal: { type: 'number', description: 'Kalorien (kcal)' },
+    protein: { type: 'number', description: 'Eiweiß in Gramm' },
+    carbs: { type: 'number', description: 'Kohlenhydrate in Gramm' },
+    fat: { type: 'number', description: 'Fett in Gramm' },
+    fiber: { type: 'number', description: 'Ballaststoffe in Gramm' },
+    micros: MICROS_SCHEMA,
     note: { type: 'string', description: 'Kurzer Hinweis (max. 1 Satz), falls Mengen geschätzt wurden, sonst leer' },
   },
-  required: ['per100g', 'perServing', 'note'],
+  required: ['grams', 'kcal', 'protein', 'carbs', 'fat', 'fiber', 'micros', 'note'],
 };
 
 // Kategorien wie in js/catalog.js (CATEGORIES)
@@ -393,14 +379,14 @@ const RECIPE_SCHEMA = {
     isRecipe: { type: 'boolean', description: 'Ist ein Rezept zu erkennen?' },
     title: { type: 'string' },
     description: { type: 'string', description: 'Ein bis zwei Sätze, worum es geht und wie es schmeckt' },
-    servings: { type: 'integer', description: 'Portionen laut Vorlage, sonst aus den Mengen geschätzt; 0, wenn nicht abzuschätzen' },
+    servings: { type: 'number', description: 'Portionen laut Vorlage, sonst aus den Mengen geschätzt; 0, wenn nicht abzuschätzen' },
     servingsGuess: { type: 'boolean', description: 'true, wenn servings nicht in der Vorlage steht, sondern geschätzt ist' },
     yield: { type: 'string', description: 'Form oder Ausbeute, falls genannt, z. B. „Springform 26 cm“ oder „9 Brötchen“, sonst leer' },
-    prepMinutes: { type: 'integer', description: 'Vorbereitung in Minuten; 0, wenn unbekannt' },
-    totalMinutes: { type: 'integer', description: 'Gesamtzeit in Minuten (mit Garen, ohne lange Kühlzeiten); 0, wenn unbekannt' },
+    prepMinutes: { type: 'number', description: 'Vorbereitung in Minuten; 0, wenn unbekannt' },
+    totalMinutes: { type: 'number', description: 'Gesamtzeit in Minuten (mit Garen, ohne lange Kühlzeiten); 0, wenn unbekannt' },
     difficulty: { type: 'string', enum: ['leicht', 'mittel', 'anspruchsvoll', ''] },
     ingredients: { type: 'array', items: INGREDIENT },
-    steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'integer', description: 'Nur eine in der Vorlage genannte Wartezeit oder Garzeit dieses Schritts in Minuten (auch im Schritttext nennen), sonst 0' } }, required: ['text', 'minutes'] } },
+    steps: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, minutes: { type: 'number', description: 'Nur eine in der Vorlage genannte Wartezeit oder Garzeit dieses Schritts in Minuten (auch im Schritttext nennen), sonst 0' } }, required: ['text', 'minutes'] } },
     tips: { type: 'array', items: { type: 'string' }, description: 'Hinweise aus der Vorlage, die beim Nachkochen helfen (Ersatz, Trick, Aufbewahrung), je ein kurzer Satz; keine eigenen; sonst leer' },
     tags: { type: 'array', items: { type: 'string' }, description: 'Bis zu 4 Stichworte, gern inkl. Kategorie & Land/Küche, z. B. „italienisch“, „Dessert“, „Backen“, „Plätzchen“, „Pasta“, „vegetarisch“, „schnell“' },
     nutrition: NUTRITION_SCHEMA,
@@ -439,7 +425,7 @@ export function rulesForLang(lang = getLang()) {
     'Übernimm Mengen genau so wie angegeben, erfinde keine. Ohne Angabe ist amount 0. Ein Bereich wie „2–3 EL“ ist amount 2 und amountMax 3, nie der Mittelwert. Bei „ca.“ und „etwa“ ist about true.',
     'Schritte kurz und klar in eigenen Worten, ein Arbeitsschritt pro Eintrag, in der richtigen Reihenfolge. Nenne darin alle Temperaturen und Zeiten der Vorlage. Zeiten im Wortlaut übernehmen („10–14 Stunden“, „über Nacht“), nicht umrechnen. minutes ist die Garzeit oder Wartezeit dieses Schritts, bei einem Bereich der größere Wert. Erfinde keine Zeit: steht keine in der Vorlage, ist minutes 0.',
     'servings: Nennt die Vorlage keine Portionen, schätze sie aus den Mengen und setz servingsGuess auf true. Ist ein ganzer Kuchen, ein Brot oder ein Blech als „1 Portion“ angegeben, nimm stattdessen die übliche Stückzahl (z. B. 12) mit servingsGuess true.',
-    'nutrition: Schätze realistische Nährwerte des fertigen Gerichts pro 100 g (per100g) und pro Portion inkl. Portionsgewicht in Gramm (perServing) anhand der Zutaten und Mengen. Fehlen Mengen, nutze typische Mengen und vermerke das kurz in nutrition.note.',
+    'nutrition: Schätze realistische Nährwerte einer Portion des fertigen Gerichts und ihr Gewicht in Gramm (grams) anhand der Zutaten und Mengen. Fehlen Mengen, nutze typische Mengen und vermerke das kurz in nutrition.note.',
     'Ist kein Rezept zu erkennen, setze isRecipe auf false und beschreib in problem, warum.',
   ];
 }
@@ -448,8 +434,12 @@ export function normNutrition(n) {
   if (!n || typeof n !== 'object') return null;
   const int0 = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
   const num1 = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v) * 10) / 10) : 0);
-  const p100 = n.per100g || {};
-  const pSrv = n.perServing || {};
+  // Die KI nennt nur die Werte einer Portion und ihr Gewicht
+  const one = !n.per100g && !n.perServing;
+  const share = one && n.grams >= 20 && n.grams <= 3000 ? 100 / n.grams : 0;
+  const part = (from) => Object.fromEntries(Object.entries(from || {}).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, v * share]));
+  const p100 = one ? { ...part(n), micros: part(n.micros) } : n.per100g || {};
+  const pSrv = one ? { ...n, grams: share ? n.grams : 0 } : n.perServing || {};
   const normM = (m) => {
     if (!m || typeof m !== 'object') return null;
     const cap = (v, max, dec = 1) => {
@@ -562,6 +552,8 @@ export function thinkingConfigFor(model, level = 'MINIMAL') {
 // Antwortformen, die Google nicht angenommen hat (manchmal sind sie ihm zu groß): Dort steht die Form im Text der Anfrage
 const refusedForms = new WeakSet();
 // Eine Anfrage mit fester Antwortform. Liefert die Rohdaten der KI und das Modell, das geantwortet hat.
+// Eingerückt über viele Zeilen ist die Antwort fast doppelt so lang, und so lange wartet man auch
+const COMPACT = 'Schreib das JSON in eine einzige Zeile, ohne Einrückungen und ohne Zeilenumbrüche.';
 async function ask(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'MINIMAL', mediaResolution = '', schema = RECIPE_SCHEMA, hedgeMs } = {}) {
   const limit = timeLimit(timeoutMs, signal);
   const run = async (model, sig) => {
@@ -569,7 +561,7 @@ async function ask(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'M
     const tc = thinkingConfigFor(model, thinking);
     if (tc) generationConfig.thinkingConfig = tc;
     if (mediaResolution) generationConfig.mediaResolution = mediaResolution;
-    const send = (extra, form) => call({ contents: [{ role: 'user', parts: [...parts, ...extra] }], generationConfig: { ...generationConfig, ...form } }, sig, model);
+    const send = (extra, form) => call({ contents: [{ role: 'user', parts: [...parts, { text: COMPACT }, ...extra] }], generationConfig: { ...generationConfig, ...form } }, sig, model);
     if (!refusedForms.has(schema)) {
       try {
         return parseJson(textOf(await send([], { responseJsonSchema: schema })));
@@ -1510,6 +1502,7 @@ async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
     'Steht auf einer Rezeptseite ein Rezept-Block (Zutatenliste mit Mengen und Zubereitungsschritte, oft unten auf der Seite), übernimm genau dieses Rezept vollständig.',
     'Wichtig: Erfinde KEIN Rezept. Kannst du die Seite nicht öffnen oder steht dort kein Rezept, setze isRecipe auf false und erkläre kurz in problem, was auf der Seite steht.',
     ...rulesForLang(),
+    COMPACT,
     `Antworte nur mit JSON nach diesem Schema, ohne weiteren Text:\n${JSON.stringify(RECIPE_SCHEMA)}`,
   ].filter(Boolean).join('\n');
   const run = async (model, sig) => {
@@ -1787,8 +1780,7 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
     recipe?.servings ? `Angegebene Portionen: ${recipe.servings}` : 'Portionen nicht angegeben (gehe von einer üblichen Hauptgerichts-Portion aus).',
     recipe?.description ? `Beschreibung: ${recipe.description}` : '',
     ingrLines ? `Zutaten:\n${ingrLines}` : 'Zutatenliste leer – schätze typische Werte für dieses Gericht.',
-    'Berechne per100g (Werte pro 100 g des fertigen Gerichts) und perServing (Werte pro 1 Portion inkl. ungefährem Portionsgewicht grams in g).',
-    'Schätze nach Möglichkeit auch micros (sugar, satFat, salt in g; vitC, iron, calcium, magnesium in mg; vitD in µg) als grobe Richtwerte.',
+    'Gib die Werte einer Portion an und ihr ungefähres Gewicht (grams in g), dazu micros (sugar, satFat, salt in g; vitC, iron, calcium, magnesium in mg; vitD in µg) als grobe Richtwerte.',
     'Berücksichtige typische Garverluste / Wasseraufnahme (z. B. gekochte Nudeln oder Reis). Wenn Mengen fehlen, nutze übliche Mengen und vermerke das kurz in note.',
     `Schreib note in folgender Sprache: ${getLang() === 'ru' ? 'Russisch (Русский)' : getLang() === 'en' ? 'English' : 'Deutsch'}.`,
   ].filter(Boolean).join('\n');
@@ -1989,6 +1981,7 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
     '- Übersetze Einheiten passend (z. B. EL/TL ↔ tbsp/tsp ↔ ст. л./ч. л., Stück ↔ pcs ↔ шт., Prise ↔ pinch ↔ щепотка; g/kg/ml/l in Russisch г/кг/мл/л).',
     '- Lass leere Felder leer.',
     '- Angaben in geschweiften Klammern wie {1 TL|1,5 TL|2 TL} behalten diese Form (gleich viele Werte, durch | getrennt); übersetze darin nur die Einheiten.',
+    `- ${COMPACT}`,
     '',
     JSON.stringify(payload),
   ].join('\n');

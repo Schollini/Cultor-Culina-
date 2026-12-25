@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
-import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromPhotos, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
+import { applyRecipeTranslation, fetchTikTokMeta, normNutrition, recipeFromLink, recipeFromPhotos, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
 
 const TEXT = 'Zutaten:\n300 g Nudeln\n2-3 EL Tomatenmark\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln kochen.\n2. Zwiebel 3-4 Min. anbraten.\n3. Tomatenmark und Sahne dazugeben und servieren.';
 const rezept = (v, mehr = {}) => ({
@@ -313,4 +313,15 @@ test('GROSSBUCHSTABEN der KI werden ruhig geschrieben, Abkürzungen bleiben', as
   dienste((v) => rezept(v, { title: 'CREMIGE Tomatennudeln BBQ', ingredients: [{ line: v.zeile('Nudeln'), name: 'NUDELN', amount: 300, unit: 'g', group: 'FÜR DIE PASTA' }, { line: v.zeile('Zwiebel'), name: 'TK-Zwiebel', amount: 1, unit: '' }] }));
   const { recipe } = await recipeFromText(TEXT);
   assert.deepEqual([recipe.title, recipe.ingredients[0].name, recipe.ingredients.find((i) => /zwiebel/i.test(i.name)).name], ['Cremige Tomatennudeln BBQ', 'Nudeln', 'TK-Zwiebel']);
+});
+
+test('Nährwerte: Die KI nennt nur eine Portion, die Werte je 100 g rechnet die App aus', () => {
+  const n = normNutrition({ grams: 300, kcal: 418.5, protein: 52.5, carbs: 31.5, fat: 8, fiber: 2, micros: { salt: 1.5, vitC: 12 }, note: 'geschätzt' });
+  assert.deepEqual([n.perServing.kcal, n.perServing.protein, n.perServing.grams, n.perServing.micros.salt], [419, 52.5, 300, 1.5]);
+  assert.deepEqual([n.per100g.kcal, n.per100g.protein, n.per100g.carbs, n.per100g.micros.salt, n.per100g.micros.vitC], [140, 17.5, 10.5, 0.5, 4]);
+  // Verrennt sich die KI beim Gewicht, bleiben die Werte der Portion brauchbar
+  const wild = normNutrition({ grams: Number(`2885${'0'.repeat(400)}`), kcal: 418, protein: 52.5, carbs: 31.5, fat: 8, fiber: 2 });
+  assert.deepEqual([wild.perServing.kcal, wild.perServing.grams, wild.per100g.kcal], [418, 0, 0]);
+  // Ältere Rezepte und die Nährwerte von Rezeptseiten haben beide Angaben schon
+  assert.equal(normNutrition({ per100g: { kcal: 180 }, perServing: { kcal: 700, grams: 390 } }).per100g.kcal, 180);
 });
