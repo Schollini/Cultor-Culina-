@@ -41,6 +41,39 @@ export async function shrink(blob, max = 1600, crop = null, q = 0.85, rotate = 0
   }
 }
 
+// Hauchdünne Linien ganz außen (manche TikToks haben links und rechts 1 bis 3 weiße Pixel):
+// das Bild ohne sie, in 0–1000 [ymin, xmin, ymax, xmax]
+function rimOf(img) {
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const N = 160;
+  // Streifen von 10 Pixeln an einer Seite; Rückgabe: so viele Pixel gehören zur Linie
+  const deep = (x, y, sw, sh) => {
+    const flat = sh === 10;
+    const c = document.createElement('canvas');
+    c.width = flat ? N : 10;
+    c.height = flat ? 10 : N;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, x, y, sw, sh, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    // Die i-te Linie vom Bildrand aus, als Helligkeiten
+    const line = (i) => Array.from({ length: N }, (_, n) => { const k = x || y ? 9 - i : i; const o = (flat ? k * N + n : n * 10 + k) * 4; return 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; });
+    let end = 0;
+    for (let i = 0; i < 7; i += 1) {
+      const row = line(i);
+      const next = line(i + 2);
+      const mid = [...row].sort((p, q) => p - q)[N / 2];
+      const plain = row.filter((v) => Math.abs(v - mid) <= 12).length >= N * 0.86; // einfarbig
+      const lighter = row.filter((v, n) => v - next[n] > 12).length; // heller oder dunkler als das Bild daneben
+      const darker = row.filter((v, n) => next[n] - v > 12).length;
+      const step = Math.max(lighter, darker);
+      if (step >= N * 0.85 || (plain && step >= N * 0.4)) end = i + 2;
+      else if (!plain) break;
+    }
+    return end;
+  };
+  return [deep(0, 0, W, 10) / H, deep(0, 0, 10, H) / W, 1 - deep(0, H - 10, W, 10) / H, 1 - deep(W - 10, 0, 10, H) / W].map((v) => v * 1000);
+}
 // Größe und ein grober Fingerabdruck (16 × 16 Helligkeiten), um gleiche Bilder in verschiedenen Größen zu erkennen
 export async function info(blob) {
   const { img, url } = await load(blob);
@@ -55,7 +88,7 @@ export async function info(blob) {
     const print = Array.from({ length: 256 }, (_, i) => 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]);
     // Überall gleich: leer oder beschädigt. Manche Seiten liefern Fotos, die der Browser nur schwarz zeichnet
     if (Math.max(...print) - Math.min(...print) < 2) throw new Error('Das Foto ist leer.');
-    return { w: img.naturalWidth, h: img.naturalHeight, print };
+    return { w: img.naturalWidth, h: img.naturalHeight, print, rim: rimOf(img) };
   } finally {
     URL.revokeObjectURL(url);
   }

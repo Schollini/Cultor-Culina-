@@ -85,6 +85,20 @@ try {
     });
     ok('Balken am Bildrand', balken[0].length === 1 && Math.abs(balken[0][0][0] - 888) < 8 && balken[0][0][2] === 1000 && !balken[1].length, JSON.stringify(balken));
 
+    // Hauchdünne weiße Linien ganz außen kommen weg, ein heller Tisch bis zum Rand bleibt
+    const linien = await p.evaluate(async () => {
+      const Img = await import('/js/images.js');
+      const bild = async (weiss) => {
+        const c = document.createElement('canvas'); c.width = 1000; c.height = 1400; const x = c.getContext('2d');
+        x.fillStyle = '#efe9e0'; x.fillRect(0, 0, 1000, 1400);
+        for (let i = 0; i < 700; i += 1) { x.fillStyle = `hsl(${20 + (i % 30)} 60% ${30 + (i % 45)}%)`; x.beginPath(); x.arc((i * 137) % 1000, (i * 311) % 1100, 34, 0, 7); x.fill(); }
+        if (weiss) { x.fillStyle = '#fff'; x.fillRect(0, 0, 3, 1400); x.fillStyle = 'rgba(255,255,255,.7)'; x.fillRect(999, 0, 1, 1400); }
+        return (await Img.info(await new Promise((fertig) => { c.toBlob(fertig, 'image/jpeg', 0.92); }))).rim.map((v, i) => Math.round(i % 2 ? v : v * 1.4));
+      };
+      return [await bild(true), await bild(false)];
+    });
+    ok('dünne weiße Linien am Bildrand', linien[0][0] === 0 && [3, 4, 5].includes(linien[0][1]) && linien[0][2] === 1400 && [998, 997].includes(linien[0][3]) && linien[1].join() === '0,0,1400,1000', JSON.stringify(linien));
+
     // 1. Gutes Foto: bleibt echt, keine Bild-KI
     await importiere();
     ok('Hinweis, solange das Bild entsteht', (await p.textContent('.recipe')).includes('Titelbild entsteht') || await p.locator('[data-hero-img]').count() === 1);
