@@ -22,7 +22,7 @@ function google(ki, worker = null) {
     const modell = url.pathname.match(/models\/([^:]+)/)[1];
     modelle.push(modell);
     const body = JSON.parse(init.body);
-    const data = ki({ modell, body, v: vorlage(body) });
+    const data = await ki({ modell, body, v: vorlage(body) });
     return data instanceof Response ? data : kiAntwort(data);
   };
   return modelle;
@@ -81,9 +81,9 @@ test('YouTube: privates oder gelöschtes Video wird so benannt und nicht dem Sch
 test('Tageskontingent leer: Das nächste Modell springt ein, beim nächsten Rezept gleich zuerst', async () => {
   const modelle = google(({ modell, v }) => (modell === MODELS[0].id ? TAG_LEER() : rezept(v)));
   await recipeFromText(TEXT);
-  assert.deepEqual(modelle, [MODELS[0].id, MODELS[1].id]);
+  assert.deepEqual(modelle, [MODELS[0].id, 'gemini-3.5-flash-lite']); // das schnelle mit dem größten Kontingent
   await recipeFromText(TEXT);
-  assert.deepEqual(modelle.slice(2), [MODELS[1].id]);
+  assert.deepEqual(modelle.slice(2), ['gemini-3.5-flash-lite']);
 });
 
 test('Alle Kontingente leer: Text wird trotzdem ein Rezept, bei Fotos steht da, ab wann es weitergeht', async () => {
@@ -94,4 +94,59 @@ test('Alle Kontingente leer: Text wird trotzdem ein Rezept, bei Fotos steht da, 
   assert.equal(new Set(modelle).size, 5);
   globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,eA=='; queueMicrotask(() => this.onload()); } };
   await assert.rejects(recipeFromPhotos([new Blob(['x'], { type: 'image/jpeg' })]), /für heute sind aufgebraucht\. Neue gibt es ab \d\d:\d\d Uhr/);
+});
+
+// Ab hier läuft die Uhr der App in großen Schritten, zwei Tage später: Leere Kontingente und Pausen von oben gelten nicht mehr
+const HAENGT = () => new Promise(() => {});
+async function mitUhr(t, tage, lauf) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() + tage * 86400000 });
+  let fertig = false;
+  const start = Date.now();
+  const antwort = lauf().finally(() => { fertig = true; });
+  antwort.catch(() => {});
+  while (!fertig && Date.now() - start < 120000) {
+    for (let k = 0; k < 4; k += 1) await new Promise((r) => setImmediate(r));
+    if (!fertig) t.mock.timers.tick(250);
+  }
+  return { ...(await antwort), sekunden: Math.round((Date.now() - start) / 1000) };
+}
+
+test('Hängt das gewählte Modell, rechnet nach 7 Sekunden ein schnelles mit und gewinnt', async (t) => {
+  const modelle = google(({ modell, v }) => (modell === MODELS[0].id ? HAENGT() : rezept(v)));
+  const { recipe, sekunden } = await mitUhr(t, 2, () => recipeFromText(TEXT));
+  assert.deepEqual([recipe.title, recipe.noAi, modelle], ['Cremige Tomatennudeln', undefined, [MODELS[0].id, 'gemini-3.5-flash-lite']]);
+  assert.ok(sekunden >= 7 && sekunden <= 9, `${sekunden} s`);
+});
+
+test('Beide großen Modelle hängen, ein schnelles ist überlastet: Das nächste antwortet, beim nächsten Mal kommt es zuerst', async (t) => {
+  const modelle = google(({ modell, v }) => (/flash$/.test(modell) ? HAENGT() : modell === 'gemini-3.5-flash-lite' ? fehler(503, 'high demand') : rezept(v)));
+  const { recipe, sekunden } = await mitUhr(t, 4, () => recipeFromText(TEXT));
+  assert.deepEqual([recipe.title, modelle], ['Cremige Tomatennudeln', [MODELS[0].id, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']]);
+  assert.ok(sekunden <= 9, `${sekunden} s`); // am 25.12.2026 hat genau dieser Fall die ganzen 30 Sekunden gekostet, ohne Rezept
+});
+
+test('Alle Modelle kurz überlastet: Nach einer Pause fragt die App noch einmal, statt aufzugeben', async (t) => {
+  const oft = {};
+  const modelle = google(({ modell, v }) => { oft[modell] = (oft[modell] || 0) + 1; return oft[modell] < 2 ? fehler(503, 'overloaded') : rezept(v); });
+  const { recipe, sekunden } = await mitUhr(t, 6, () => recipeFromText(TEXT));
+  assert.deepEqual([recipe.title, recipe.noAi, new Set(modelle).size, modelle.length], ['Cremige Tomatennudeln', undefined, 5, 6]);
+  assert.ok(sekunden >= 3 && sekunden <= 5, `${sekunden} s`);
+});
+
+test('KI weg: Name aus den Zutaten, Nährwerte aus dem Beitrag, und das Original ist zum Fertigstellen gemerkt', async (t) => {
+  const desc = 'dann könnt ihr gerne\nbei FITNA und PROTI den\nRabattcode: KOCH10\nbenutzen\n*Anzeige\n\nNährwerte (alles insgesamt)\n837kcal, 63g K, 105g E, 16g F\n\nPerfekt für 2 Portionen\n\nZutaten:\n- 300g Hähnchen Geschnetzeltes\n- 50g Frischkäse\n- 1 Packung Mozzarella\n- 9x Reispapier\n\n- Alles einrollen und mit Öl benetzen (~2g)\nBACKOFEN: 180 Grad Umluft ~ 20min';
+  google(() => fehler(503, 'overloaded'));
+  const { recipe: roh, src } = await mitUhr(t, 8, () => recipeFromLink('https://www.tiktok.com/@koch/video/2', { meta: { desc } }));
+  assert.deepEqual([roh.title, roh.noAi, roh.servings, roh.ingredients.length, roh.steps.map((s) => s.text)], ['Reispapier mit Hähnchen und Mozzarella', true, 2, 5, ['Alles einrollen und mit Öl benetzen (ca. 2 g)', 'Backofen: 180 Grad Umluft ca. 20 min']]);
+  assert.deepEqual([roh.nutrition.perServing.kcal, roh.nutrition.perServing.protein, roh.nutrition.note], [419, 52.5, 'Nährwerte laut Beitrag']);
+  t.mock.timers.reset();
+
+  // Später: Die KI bekommt das Original zu sehen, nicht die gespeicherte Notlösung. Ihre Schätzung ersetzt die Angabe im Beitrag nicht
+  let gesehen = '';
+  google(({ v }) => { gesehen = v.text; return { ...rezept(v), title: 'Knusprige Reispapier-Rollen', servings: 2, servingsGuess: false,
+    ingredients: [['Geschnetzeltes', 300, 'g'], ['Frischkäse', 50, 'g'], ['Mozzarella', 1, 'Packung'], ['Reispapier', 9, '']].map(([name, amount, unit]) => ({ line: v.zeile(name), name, amount, unit })),
+    steps: [['Alles einrollen und mit Öl benetzen.', 'einrollen'], ['Bei 180 °C Umluft 20 Minuten backen.', '180 Grad']].map(([text, wort]) => ({ text, lines: [v.zeile(wort)], minutes: 0 })) }; });
+  const { recipe } = await mitUhr(t, 10, () => finishRecipe(JSON.parse(JSON.stringify(roh)), JSON.parse(JSON.stringify(src))));
+  assert.match(gesehen, /300g Hähnchen Geschnetzeltes/);
+  assert.deepEqual([recipe.title, recipe.noAi, recipe.nutrition.perServing.kcal, recipe.ingredients.length >= 4, recipe.steps.length], ['Knusprige Reispapier-Rollen', undefined, 419, true, 2]);
 });

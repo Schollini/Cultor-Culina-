@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, numberedText, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, nameByFood, numberedText, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -727,7 +727,7 @@ Dazugeben und erhitzen, bis sie weich sind`);
   const r = recipeFromSource(src, 'de');
   assert.deepEqual([r.dish, servingsIn(src), stepsBetween(src)], ['Rauchiger Bohnentopf', [4], true]);
   assert.deepEqual(r.ingredients.map((i) => i.name), ['Zwiebel', 'Knoblauch', 'Tomatenmark', 'Kokosmilch', 'Bohnen', 'Salz']);
-  assert.deepEqual(saetze(r), ['Zwiebel, Knoblauch: In Öl 3-4min anbraten', 'Tomatenmark, Kokosmilch: Verrühren und 5-10min köcheln', 'Bohnen, Salz: Dazugeben und erhitzen, bis sie weich sind']);
+  assert.deepEqual(saetze(r), ['Zwiebel, Knoblauch: In Öl 3-4 min anbraten', 'Tomatenmark, Kokosmilch: Verrühren und 5-10 min köcheln', 'Bohnen, Salz: Dazugeben und erhitzen, bis sie weich sind']);
   assert.equal(stepsBetween(readSource(PASTA)), false);
 });
 
@@ -1064,6 +1064,109 @@ test('Der Name des Gerichts: Portion, Werbung, Tags und Sätze', () => {
   assert.equal(name('Яйця - 3 шт.\nЦукор - 200 г\nМолоко - 800 г\n#кремдлямедовика #медовик #тортмедовик #торт #варшаваторт'), 'Медовик');
   assert.equal(name(`Perfekt für ein Picknick, als Dessert oder einfach so: Käsekuchen Muffins ohne Boden!${rest}`), 'Käsekuchen Muffins ohne Boden');
   assert.equal(name('Making one-pot hot pot for dinner tonight! It’s super easy.\n\nIngredients:\n1 lb beef\n2 cups broth\n1 onion'), 'One-pot hot pot');
+});
+
+// Ein Fitness-Beitrag, wie ihn die App am 25.12.2026 ohne KI abbekommen hat: kein Name, Werbung über mehrere Zeilen, Anweisungen als Aufzählung
+const FITNESS = `ZUM REZEPT ⬇️
+.
+Wenn euch meine Rezepte gefallen und ihr mich unterstützen wollt,
+dann könnt ihr gerne
+bei FITNA und PROTI den
+Rabattcode: ❗️👉🏼KOCH10👈🏼❗️
+benutzen, um den höchsten Rabatt zu erhalten
+*ANZElGE
+.
+Nährwerte (alles insgesamt)
+837kcal, 63g K, 105g E, 16g F
+.
+- Perfekt geeignet für 2 Portionen
+.
+Mengenangaben:
+.
+- 300g Hähnchen Geschnetzeltes
+- 1 kleine Zwiebel
+- Gewürze (Salz, Paprika-Pulver)
+- 50g Frischkäse
+- 1 Packung (125g) Mozzarella Light
+.
+- Die Masse circa 30min abkühlen lassen
+.
+- 9x Reispapier
+( 3 Sekunden beidseitig einweichen )
+- mit Öl benetzen (~2g)
+.
+BACKOFEN: 180 Grad Umluft ~ 20min
+.
+#highprotein #rezept`;
+
+test('Beitrag ohne Namen, mit Werbung und Anweisungen in der Liste: Name aus den Zutaten, saubere Schritte', () => {
+  const src = readSource(FITNESS);
+  const r = recipeFromSource(src, 'de');
+  assert.equal(titleIn(src), ''); // nicht „bei FITNA und PROTI den“
+  assert.equal(nameByFood(r.ingredients, 'de', saetze(r)), 'Reispapier mit Hähnchen und Mozzarella');
+  assert.deepEqual(zeige(r), ['300 g Hähnchen Geschnetzeltes', '1 Kleine Zwiebel', 'Salz', 'Paprika-Pulver', '50 g Frischkäse', '1 Packung Mozzarella Light', '9 Reispapier', '2 g Öl']);
+  assert.deepEqual(saetze(r), ['Die Masse circa 30 min abkühlen lassen', 'Reispapier 3 Sekunden beidseitig einweichen', 'Mit Öl benetzen (ca. 2 g)', 'Backofen: 180 Grad Umluft ca. 20 min']);
+  assert.deepEqual(servingsIn(src), [2]);
+  assert.deepEqual(nutritionIn(src, 2), { calories: 418.5, carbohydrateContent: 31.5, proteinContent: 52.5, fatContent: 8 }); // „alles insgesamt“ geteilt durch 2
+});
+
+test('Steht kein Name im Text, sagen ihn die Zutaten, sonst bleibt er leer', () => {
+  const name = (text, lang = 'de') => { const r = ohneKi(text, lang); return nameByFood(r.ingredients, lang, saetze(r)); };
+  assert.equal(name('Zutaten:\n250 g Nudeln\n200 g Hackfleisch\n1 Dose Tomaten\n\nNudeln kochen.\nHackfleisch 5 Minuten anbraten.'), 'Nudeln mit Hackfleisch und Tomaten');
+  assert.equal(name('Zutaten:\n800 g Lammkeule\n1 kg Kartoffeln\n3 Tomaten\n\nLamm anbraten.\n60 Minuten schmoren.'), 'Kartoffeln mit Lamm und Tomaten');
+  assert.equal(name('Ingredients:\n1 lb ground beef\n2 cups rice\n1 onion\n\nCook the rice.\nFry the beef for 5 minutes.', 'en'), 'Rice with ground meat');
+  assert.equal(name('Ингредиенты:\nКуриное филе - 500 г\nКартофель - 1 кг\nСыр - 100 г\n\nНарезать картофель. Запекать 40 минут.', 'ru'), 'Картофель с курицей и сыром');
+  assert.equal(name('Zutaten:\n2 Eier\n100 g Zucker\n250 g Mehl\n\nAlles verrühren, 24 Muffins formen und 20 Minuten backen.\nMuffins abkühlen lassen.'), 'Muffins'); // die Schritte sagen es
+  assert.equal(name('Zutaten:\n2 Eier\n100 g Zucker\n250 g Mehl\n\nAlles verrühren und 20 Minuten backen.'), '');
+});
+
+test('Nährwerte aus dem Beitrag: viele Schreibweisen, je Portion umgerechnet, Unsinn bleibt weg', () => {
+  const werte = (text, portionen = 2, geschaetzt = 0) => { const n = nutritionIn(readSource(`Pasta\n\nZutaten:\n250 g Nudeln\n200 g Sahne\n2 Eier\n\nNudeln kochen und mit Sahne vermengen.\n\n${text}`), portionen, geschaetzt); return n && [n.calories, n.proteinContent, n.carbohydrateContent, n.fatContent, n.servingSize].filter((x) => x !== undefined); };
+  const gut = [612, 52, 60, 18];
+  ['Kcal: 612\nProtein: 52g\nKohlenhydrate: 60g\nFett: 18g', '612kcal 52g protein 60g carbs 18g fat', '612 kcal - 52 E - 60 KH - 18 F', '(612 kcal, 52P/60C/18F)', 'Nährwerte pro Portion:\n612 kcal | 52 g Eiweiß | 60 g Kohlenhydrate | 18 g Fett',
+    'Макросы на порцию:\nКалории 612\nБелки 52 г\nЖиры 18 г\nУглеводы 60 г', 'КБЖУ: 612/52/18/60', 'Nutrition per serving: Calories 612, Protein 52g, Carbs 60g, Fat 18g'].forEach((t) => assert.deepEqual(werte(t), gut, t));
+  assert.deepEqual(werte('Gesamt: 1200 kcal, 100g Protein, 120g Carbs, 36g Fett', 4), [300, 25, 30, 9]);
+  assert.equal(werte('Gesamt: 1200 kcal, 100g Protein, 120g Carbs, 36g Fett', 0), null); // für wie viele, steht nirgends
+  assert.deepEqual(werte('Nährwerte: 1200 kcal\nEiweiß 100 g\nFett 36 g\nKohlenhydrate 120 g', 2), [1200, 100, 120, 36]); // „Eiweiß 100 g“ heißt nicht „je 100 g“
+  assert.deepEqual(werte('Nährwerte: 1200 kcal\nEiweiß 100 g\nFett 36 g\nKohlenhydrate 120 g', 2, 560), [600, 50, 60, 18]); // die Schätzung zeigt, dass alles gemeint ist
+  assert.deepEqual(werte('КБЖУ на 100 г: 181 ккал, Б 12, Ж 8, У 14'), [181, 12, 14, 8, '100 g']);
+  assert.deepEqual(werte('Kalorien pro Stück: 120', 12), [120]);
+  assert.equal(werte('Kalorien pro Stück: 120', 2), null);
+  assert.equal(werte('Nur 90 Kalorien und 80g Protein!'), null);
+  // „45 g Protein pro Portion“ ist keine Zutat, „30 g Protein (Vanille)“ schon
+  assert.deepEqual(lang('Zutaten:\n30 g Protein (Vanille)\n250 g Quark\n100 ml Milch\n45g Protein pro Portion\n\nAlles verrühren.\nKalt stellen.'), ['30 g Protein {Vanille}', '250 g Quark', '100 ml Milch']);
+});
+
+test('Einstellungen am Thermomix, trockene und feuchte Zutaten, Nummern mit Strich', () => {
+  const teig = ohneKi('Pizzateig\n\nZutaten:\n300 g Wasser\n10 g Hefe\n500 g Mehl\n\nZubereitung:\nWasser und Hefe in den Mixtopf geben.\n3 Min./37°C/Stufe 2\nMehl zugeben.\n5 Min. Teigstufe\nIm Ofen backen.');
+  assert.deepEqual([zeige(teig).length, saetze(teig)], [3, ['Wasser und Hefe in den Mixtopf geben. 3 Min./37°C/Stufe 2', 'Mehl zugeben.', '5 Min. Teigstufe', 'Im Ofen backen.']]);
+  const text = 'Bread\n\nIngredients\nDry Ingredients:\n200 g flour\n1 tsp salt\nWet Ingredients:\n2 eggs\n100 g butter\n\nMethod\nMix Dry Ingredients: In another bowl whisk flour and salt.\nBake for 12 minutes.';
+  assert.deepEqual(lang(text, 'en'), ['[Dry Ingredients] 200 g Flour', '[Dry Ingredients] 1 tsp Salt', '[Wet Ingredients] 2 Eggs', '[Wet Ingredients] 100 g Butter']);
+  assert.deepEqual(saetze(ohneKi(text, 'en')), ['Mix Dry Ingredients: In another bowl whisk flour and salt.', 'Bake for 12 minutes.']);
+  const salat = ohneKi('Nudelsalat\n\nZutaten:\nGewürze (Salz, Paprika-Pulver)\n250 g Nudeln\nMehl für die Arbeitsfläche\n\n1- Nudeln kochen.\n2- Alles vermengen.');
+  assert.deepEqual([mitGruppe(salat), saetze(salat)], [['Salz', 'Paprika-Pulver', '250 g Nudeln', 'Mehl (für die Arbeitsfläche)'], ['Nudeln kochen.', 'Alles vermengen.']]);
+});
+
+test('Russisch: erzählte Schritte, „А также:“, „З ст.л.“ mit dem Buchstaben statt der Ziffer', () => {
+  const plow = ohneKi('Плов\n\nРис - 500 г\nБаранина - 500 г\nМорковь - 3 шт\nА также:\nСоль\nЗира\n\nЛук обжарила до золотистого цвета. Добавила морковь. Тушила 40 минут.\nСверху посыпала зеленью.', 'ru');
+  assert.deepEqual([zeige(plow), saetze(plow).length], [['500 г Рис', '500 г Баранина', '3 шт. Морковь', 'Соль', 'Зира'], 2]);
+  assert.deepEqual(lang('Торт\n\nТесто:\nМука      5 ст.л.\nЗ ст.л. сахар\n2 яйца\n\nВзбить яйца с сахаром. Выпекать 30 минут.', 'ru'), ['5 ст. л. Мука', '3 ст. л. Сахар', '2 Яйца']);
+});
+
+test('Mehrere Zutaten in einer Zeile, Zutaten in Anweisungen, Ofenangaben über zwei Zeilen', () => {
+  const r = ohneKi('Käsekuchen\n\nZutaten:\n200g Kekse+100g Butter\n300 g Frischkäse\n1 Bund Dill 2 Eier, 3 EL Öl\nrote Linsen, gewaschen\n\nKekse zerbröseln.\nBacken bei 180 Grad\nOber - Unterhitze\nMittlere Schiene');
+  assert.deepEqual([zeige(r), saetze(r)], [['200 g Kekse', '100 g Butter', '300 g Frischkäse', '1 Bund Dill', '2 Eier', '3 EL Öl', 'Rote Linsen'], ['Kekse zerbröseln.', 'Backen bei 180 Grad Ober - Unterhitze. Mittlere Schiene']]);
+  const rollen = ohneKi('Hähnchenrollen\n\nZutaten:\n300 g Hähnchen\n9 Reispapier\n( 3 Sekunden beidseitig einweichen )\n\nAlles einrollen.\nMit Öl benetzen (~2g)\nMit 1 Ei bestreichen.');
+  assert.deepEqual([mitGruppe(rollen), saetze(rollen)], [['300 g Hähnchen', '9 Reispapier (3 Sekunden beidseitig einweichen)', '2 g Öl', '1 Ei'], ['Alles einrollen.', 'Mit Öl benetzen (ca. 2 g)', 'Mit 1 Ei bestreichen.']]);
+});
+
+test('Der Name des Gerichts: halbe Sätze, Ankündigungen und Zusätze', () => {
+  const name = (zeile) => titleIn(readSource(`${zeile}\n\nZutaten:\n500 g Mehl\n2 Eier\n250 ml Milch`));
+  [['3 Mal perfekter Plätzchenteig', 'Perfekter Plätzchenteig'], ['Dubai Schokolade wie ich sie mach', 'Dubai Schokolade'], ['Variante vom gehypten Kartoffelsalat', 'Kartoffelsalat'], ['Blätterteig- Flammkuchen', 'Blätterteig-Flammkuchen'],
+    ['Käsekuchen für 18 bis 20 cm Backform', 'Käsekuchen'], ['Den perfekten Cheesecake findet ihr in meinem Backbuch!', 'Cheesecake'], ['Habt ihr schon meine leckeren Hackfleisch Rouladen gekostet?', 'Hackfleisch Rouladen'], ['(Originales) Gulasch', 'Originales Gulasch'],
+    ['Antwort auf @name DUBAI CHEESECAKE', 'Dubai Cheesecake'], ['Das Rezept reicht für 3 bis 4 Portionen', '']].forEach(([zeile, soll]) => assert.equal(name(zeile), soll, zeile));
+  assert.equal(titleIn(readSource('Моё любимое тесто для пельменей\n\nМука - 500 г\nВода - 200 мл\nЯйцо - 1 шт')), 'Тесто для пельменей');
+  assert.equal(titleIn(readSource('Dubai Schokolade:\n200 g Schokolade\n100 g Pistaziencreme\n50 g Kadayif\n\n#schokolade')), 'Dubai Schokolade');
 });
 
 test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {

@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, numberedText, numbersIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, nameByFood, numberedText, numbersIn, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
 export { warmUp } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
@@ -15,8 +15,9 @@ export const MODELS = [
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (neuer, öfter überlastet)' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (schneller, einfacher)' },
 ];
-// Springen ein, wenn keins der drei antwortet: Jedes hat ein eigenes kostenloses Tageskontingent
-const SPARE_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
+// Springen ein, wenn das gewählte Modell nicht antwortet: Jedes hat ein eigenes kostenloses Tageskontingent. Die beiden kleinen
+// zuerst, denn sie antworten in Sekunden, auch wenn die großen gerade überlastet sind, und haben das größte Kontingent
+const SPARE_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash'];
 export const modelName = (id) => (MODELS.find((m) => m.id === id)?.label || id).replace(/\s*\(.*\)$/, '');
 
 const store = {
@@ -65,12 +66,15 @@ async function call(body, signal, model = getModel(), key = getKey()) {
       signal,
     });
   } catch (ex) {
-    throw new AiError(tr_(ex.name === 'AbortError' ? 'ai_slow' : 'ai_offline'));
+    const err = new AiError(tr_(ex.name === 'AbortError' ? 'ai_slow' : 'ai_offline'));
+    err.offline = ex.name !== 'AbortError'; // Am Handy oft nur kurz: Wechsel zwischen WLAN und Mobilfunk
+    throw err;
   }
   let data = null;
   try { data = await res.json(); } catch { /* leere Antwort */ }
   if (!res.ok) {
     const msg = data?.error?.message || '';
+    if (res.status >= 500) busyUntil.set(model, Date.now() + BUSY_MS);
     if (res.status === 429 && /PerDay/i.test(JSON.stringify(data?.error?.details || ''))) emptyUntil.set(model, nextQuota());
     const err = new AiError(explainError(res.status, msg, model));
     err.status = res.status;
@@ -88,6 +92,10 @@ async function call(body, signal, model = getModel(), key = getKey()) {
 // Modelle, deren kostenloses Tageskontingent leer ist: Bis es neu beginnt, kommen sie zuletzt dran, statt jedes Mal erst zu scheitern
 const emptyUntil = new Map();
 const isEmpty = (model) => emptyUntil.get(model) > Date.now();
+// Gerade überlastete Modelle (Serverfehler oder lange keine Antwort) kommen einige Minuten lang nach den anderen dran
+const busyUntil = new Map();
+const BUSY_MS = 5 * 60000;
+const isBusy = (model) => busyUntil.get(model) > Date.now();
 // Google füllt die Tageskontingente um Mitternacht kalifornischer Zeit auf (in Deutschland meist 9 Uhr)
 function nextQuota() {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date());
@@ -142,14 +150,18 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(t); reject(new AiError(tr_('ai_slow'))); }, { once: true });
 });
 
-const retryable = (ex) => ex instanceof AiError && (ex.askNext || ex.status >= 500 || ex.status === 429 || ex.status === 404);
+const retryable = (ex) => ex instanceof AiError && (ex.askNext || ex.offline || ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
 // Feste Obergrenzen für alles zusammen (nicht pro Versuch)
 export const LIMIT_TEXT = 30000; // Text, Rezeptseiten, TikTok
 export const LIMIT_VIDEO = 90000; // YouTube und eigene Videos
 export const LIMIT_PHOTO = 90000; // mehrere Kochbuchseiten auf einmal
 const HEDGE_PHOTO_MS = 20000; // viele Fotos: Ersatzmodell später, sonst zählt jedes Einlesen doppelt
-const HEDGE_MS = 8000; // so lange wartet die App, bevor sie zusätzlich ein zweites Modell fragt
+const HEDGE_VIDEO_MS = 12000;
+const HEDGE_MS = 7000; // so lange wartet die App, bevor sie zusätzlich das nächste Modell fragt
+const REST_MS = 3000; // Pause, bevor ein überlastetes Modell noch einmal gefragt wird
+const MAX_TRIES = 3; // je Modell
+const MAX_OPEN = 3; // so viele Modelle rechnen höchstens gleichzeitig
 
 // Abbruch-Signal mit Zeitlimit, das auch mit einem übergeordneten Limit abbricht
 export function timeLimit(ms, parent = null) {
@@ -164,37 +176,59 @@ export function timeLimit(ms, parent = null) {
   };
 }
 
-// Erst das gewählte Modell. Antwortet es nach 8 s nicht, läuft zusätzlich ein zweites mit und die
-// erste brauchbare Antwort gewinnt. Bei Serverfehler oder Kontingent kommt sofort das nächste dran.
+// Erst das gewählte Modell. Kommt hedgeMs lang nichts, rechnet zusätzlich das nächste mit, und so weiter: Die erste brauchbare
+// Antwort gewinnt. Bei Serverfehler oder leerem Kontingent ist sofort das nächste dran, und ein überlastetes Modell bekommt nach
+// einer Pause weitere Versuche. Ein Modell, das hängt, hält so die anderen nie auf.
 // only: genau diese Modelle, statt des gewählten und seiner Ersatzmodelle.
 function withFallback(run, signal, { hedgeMs = HEDGE_MS, only = null } = {}) {
-  const models = only || [...new Set([getModel(), ...MODELS.map((m) => m.id), ...SPARE_MODELS])];
-  const queue = [...models.filter((id) => !isEmpty(id)), ...models.filter(isEmpty)];
+  const models = only || [...new Set([getModel(), ...SPARE_MODELS])];
+  const rank = (model) => (isEmpty(model) ? 2 : isBusy(model) ? 1 : 0);
+  const queue = [0, 1, 2].flatMap((n) => models.filter((model) => rank(model) === n)).map((model) => ({ model, tries: 0, from: 0 }));
   return new Promise((resolve, reject) => {
-    const open = new Set();
-    const retried = new Set();
+    const open = new Map(); // Abbruch → { model, since }
     let lastErr = null;
     let settled = false;
     let hedgeTimer = 0;
-    let retryTimer = 0;
+    let restTimer = 0;
     let onAbort = null;
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(hedgeTimer);
-      clearTimeout(retryTimer);
+      clearTimeout(restTimer);
       signal?.removeEventListener('abort', onAbort);
-      open.forEach((c) => c.abort());
+      open.forEach(({ model, since }, controller) => {
+        if (Date.now() - since > HEDGE_MS * 1.5) busyUntil.set(model, Date.now() + BUSY_MS);
+        controller.abort();
+      });
       fn(value);
     };
     onAbort = () => finish(reject, new AiError(tr_('ai_slow')));
+    const fail = () => {
+      if (lastErr instanceof AiError) lastErr.message = `${tr_('ai_none')} ${lastErr.message}`;
+      finish(reject, lastErr);
+    };
+    // Rechnet eins und kommt lange nichts, macht das nächste mit
+    const hedge = () => {
+      clearTimeout(hedgeTimer);
+      if (hedgeMs) hedgeTimer = setTimeout(() => { if (open.size < MAX_OPEN) start(); hedge(); }, hedgeMs);
+    };
     const start = () => {
-      const model = queue.shift();
+      if (settled) return;
+      clearTimeout(restTimer);
+      const at = queue.findIndex((x) => x.from <= Date.now());
+      if (at < 0) {
+        if (queue.length) restTimer = setTimeout(start, Math.min(...queue.map((x) => x.from)) - Date.now() + 5); else if (!open.size) fail();
+        return;
+      }
+      const [next] = queue.splice(at, 1);
+      const { model } = next;
       const controller = new AbortController();
-      open.add(controller);
+      open.set(controller, { model, since: Date.now() });
+      hedge();
       Promise.resolve()
         .then(() => run(model, controller.signal))
-        .then((data) => finish(resolve, { data, model }), (ex) => {
+        .then((data) => { busyUntil.delete(model); open.delete(controller); finish(resolve, { data, model }); }, (ex) => {
           open.delete(controller);
           if (settled) return;
           lastErr = ex;
@@ -202,21 +236,16 @@ function withFallback(run, signal, { hedgeMs = HEDGE_MS, only = null } = {}) {
             if (!open.size) finish(reject, ex);
             return;
           }
-          // Serverfehler sind oft nach Sekunden vorbei: dasselbe Modell am Ende noch einmal
-          if (ex.status >= 500 && !retried.has(model)) { retried.add(model); queue.push(model); }
-          if (open.size) return;
-          if (!queue.length) {
-            if (lastErr instanceof AiError) lastErr.message = `${tr_('ai_none')} ${lastErr.message}`;
-            finish(reject, lastErr);
-            return;
-          }
-          if (retried.has(queue[0])) retryTimer = setTimeout(start, 1500); else start();
+          const tries = next.tries + 1;
+          // Google sagt oft, wie lange die Pause dauert. Mehr als einige Sekunden wartet hier niemand
+          const wait = ex.offline ? 1500 : ex.status >= 500 ? REST_MS * tries : ex.status === 429 && !isEmpty(model) && ex.retryAfter <= 10 ? ex.retryAfter * 1000 + 200 : 0;
+          if (wait && tries < MAX_TRIES) queue.push({ model, tries, from: Date.now() + wait });
+          if (open.size < 2) start();
         });
     };
     if (signal?.aborted) { onAbort(); return; }
     signal?.addEventListener('abort', onAbort, { once: true });
     start();
-    if (hedgeMs) hedgeTimer = setTimeout(() => { if (!settled && open.size === 1 && queue.length) start(); }, hedgeMs);
   });
 }
 
@@ -465,6 +494,7 @@ export function normNutrition(n) {
     per100g,
     perServing,
     note: String(n.note ?? '').trim().slice(0, 180),
+    ...(/^(?:serving|100g)$/.test(n.stated) ? { stated: n.stated } : {}), // welche der beiden Angaben so im Rezept steht, die andere ist geschätzt
     estimatedAt: String(n.estimatedAt || new Date().toISOString()),
   };
 }
@@ -693,8 +723,8 @@ function servingsOf(data, src) {
   return { servings: known[0], servingsGuess: false, pieces: piecesIn(src, known[0]) };
 }
 
-// Stehen Nährwerte auf der Rezeptseite, gehen sie vor die Schätzung der KI
-function siteNutrition(site, estimate, src, servings) {
+// Stehen Nährwerte auf der Rezeptseite oder im Beitrag, gehen sie vor die Schätzung der KI
+function siteNutrition(site, estimate, src, servings, note = 'nutri_from_site') {
   const value = (x) => Number(String(x ?? '').replace(',', '.').match(/\d+(?:\.\d+)?/)?.[0] || 0);
   const kj = /kj/i.test(site?.calories || '') && !/kcal/i.test(site.calories);
   const per100 = /100 ?(?:g|ml)/i.test(site?.servingSize || '');
@@ -710,8 +740,9 @@ function siteNutrition(site, estimate, src, servings) {
   const scaled = (from, factor) => ({ ...from, ...Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'fiber'].map((k) => [k, own[k] * factor])) });
   return normNutrition({
     per100g: per100 ? own : grams ? scaled(estimate.per100g, 100 / grams) : estimate?.per100g,
-    perServing: per100 ? scaled(estimate?.perServing, grams / 100) : { ...own, grams },
-    note: tr_('nutri_from_site'),
+    perServing: per100 ? (grams ? scaled(estimate?.perServing, grams / 100) : null) : { ...own, grams },
+    note: tr_(note),
+    stated: (found.protein && found.carbs && found.fat) || !estimate ? (per100 ? '100g' : 'serving') : '',
   });
 }
 
@@ -735,15 +766,17 @@ function recipeWithoutAi(src) {
   const { others = 0, dish = '', ...own } = recipeFromSource(src, getLang()) || {};
   if (!own.ingredients) return null;
   const food = mainFood(own.ingredients);
-  const title = dish || titleIn(src) || (food.length > 1 ? tr_('recipe_with', { list: food.map((x) => (getLang() === 'de' ? x : x.charAt(0).toLowerCase() + x.slice(1))).join(', ') }) : tr_('recipe_fallback'));
+  const title = dish || titleIn(src) || nameByFood(own.ingredients, getLang(), own.steps.map((s) => s.text)) || (food.length > 1 ? tr_('recipe_with', { list: food.map((x) => (getLang() === 'de' ? x : x.charAt(0).toLowerCase() + x.slice(1))).join(', ') }) : tr_('recipe_fallback'));
   const intro = introOf(src.facts.description);
   const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, pieces: piecesIn(src, servingsIn(src)[0]), yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });
+  const told = src.facts.nutrition || nutritionIn(src, recipe.servings);
+  if (told) recipe.nutrition = siteNutrition(told, null, src, recipe.servings, src.facts.nutrition ? undefined : 'nutri_from_post');
   return { ...recipe, incomplete: !recipe.steps.length || bakes(recipe), problem: [others ? tr_('source_more') : '', tr_('source_no_ai')].filter(Boolean).join(' '), noAi: true };
 }
 
 // media: ein Video, das zur Vorlage gehört. Dann dürfen Zutaten und Schritte auch von dort kommen.
-// alone: Antwortet die KI nicht, entsteht das Rezept ohne sie.
+// alone: Antwortet die KI nicht, entsteht das Rezept ohne sie, und src geht mit zurück: Damit stellt finishRecipe es später fertig.
 async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, media = null, rules = SOURCE_RULES, alone = !media, ...options } = {}) {
   const lang = getLang();
   const limit = timeLimit(timeoutMs, signal);
@@ -755,7 +788,7 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
       // Ungültiger Schlüssel und Abbruch melden, sonst nicht in einer Sackgasse enden
       const own = ex.badKey || signal?.aborted || !alone ? null : recipeWithoutAi(src);
       if (!own) throw ex;
-      return { recipe: own, model: '' };
+      return { recipe: own, model: '', src };
     }
     const { data, model } = answer;
     const opts = { lang, language: languageOf(src, data, lang), open: !!media };
@@ -778,7 +811,8 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
     const inSource = numbersIn(numberedText(src).replace(/^\d+\| /gm, '') + ' ' + (src.facts.yield || ''));
     const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, pieces, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
     recipe.problem = [sourceHints(data, recipe), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');
-    if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings);
+    const told = !src.facts.nutrition && nutritionIn(src, servings, recipe.nutrition?.perServing?.kcal);
+    if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings); else if (told) recipe.nutrition = siteNutrition(told, recipe.nutrition, src, servings, 'nutri_from_post');
     if (recipe.isRecipe && lacksParts(recipe, data)) recipe.incomplete = true;
     return { recipe, model };
   } finally {
@@ -791,9 +825,10 @@ export async function recipeFromText(text, { timeoutMs = LIMIT_TEXT, signal = nu
   return readSourceText(readSource(String(text || '').slice(0, 20000)), { timeoutMs, signal });
 }
 
-// Ein Rezept fertigstellen, das ohne KI entstanden ist: Seine gespeicherten Zeilen sind die Vorlage, so geht nichts verloren.
+// Ein Rezept fertigstellen, das ohne KI entstanden ist. source: die Vorlage von damals. Ist sie nicht mehr da, sind die
+// gespeicherten Zeilen des Rezepts die Vorlage, so geht nichts verloren.
 // Liefert nur, was die KI neu geschrieben hat. Bild, Quelle und Datum behält die App.
-export async function finishRecipe(r) {
+export async function finishRecipe(r, source = null) {
   const minutes = (n) => (n ? `PT${n}M` : '');
   let group = '';
   const ingredients = (r.ingredients || []).flatMap((i) => {
@@ -802,7 +837,7 @@ export async function finishRecipe(r) {
     group = i.group || '';
     return [...head, line];
   });
-  const src = pageSource({ recipe: {
+  const src = source || pageSource({ recipe: {
     name: r.title, description: r.description, ingredients, yield: r.servings && !r.servingsGuess ? `${r.servings} ${r.pieces ? 'Stück' : 'Portionen'}` : '',
     steps: [...(r.steps || []).map((s) => s.text), ...(r.tips || []).map((x) => `Tipp: ${x}`)], prepTime: minutes(r.prepMinutes), totalTime: minutes(r.totalMinutes),
   } });
@@ -1201,7 +1236,8 @@ async function uploadVideoFile(file, mime, signal, key = getKey()) {
   const meta = JSON.stringify({ file: { display_name: String(file?.name || 'recipe-video').slice(0, 80) } });
   const pre = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`;
   const post = `\r\n--${boundary}--\r\n`;
-  const body = new Blob([pre, file, post], { type: `multipart/related; boundary=${boundary}` });
+  // slice: Safari auf iOS 26 verschickt Dateien aus der Mediathek in einem Blob sonst manchmal leer (WebKit-Fehler 319985)
+  const body = new Blob([pre, file.slice(0, file.size, file.type), post], { type: `multipart/related; boundary=${boundary}` });
   let res;
   try {
     res = await fetch(UPLOAD_URL, {
@@ -1261,7 +1297,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
     const data = await blobToBase64(file);
     return structured(
       [{ inline_data: { mime_type: mime, data }, videoMetadata: { fps: 0.5 } }, { text: prompt }],
-      { timeoutMs: LIMIT_VIDEO, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' },
+      { timeoutMs: LIMIT_VIDEO, hedgeMs: HEDGE_VIDEO_MS, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' },
     );
   }
 
@@ -1280,7 +1316,7 @@ export async function recipeFromVideo(file, { onStage = null, timeoutMs = 240000
     return await structured([
       { file_data: { mime_type: uploaded.mimeType || mime, file_uri: uploaded.uri }, videoMetadata: { fps: 0.5 } },
       { text: prompt },
-    ], { timeoutMs: LIMIT_VIDEO, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+    ], { timeoutMs: LIMIT_VIDEO, hedgeMs: HEDGE_VIDEO_MS, thinking: 'LOW', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
   } finally {
     clearTimeout(timer);
     deleteUploadedFile(uploadedName);
@@ -1435,7 +1471,7 @@ async function readYouTube(id, meta, extraText, { onStage, signal }) {
   try {
     const res = await readSourceText(src, {
       media: { file_data: { file_uri: `https://www.youtube.com/watch?v=${id}` }, videoMetadata: { fps } },
-      rules: [...VIDEO_TASK, ...VIDEO_RULES], timeoutMs: LIMIT_VIDEO, signal, thinking: 'LOW', mediaResolution: short ? 'MEDIA_RESOLUTION_HIGH' : 'MEDIA_RESOLUTION_LOW',
+      rules: [...VIDEO_TASK, ...VIDEO_RULES], timeoutMs: LIMIT_VIDEO, hedgeMs: HEDGE_VIDEO_MS, signal, thinking: 'LOW', mediaResolution: short ? 'MEDIA_RESOLUTION_HIGH' : 'MEDIA_RESOLUTION_LOW',
     });
     if (!meta && !extraText && res.recipe.isRecipe) res.recipe.problem = [res.recipe.problem, tr_('yt_no_desc')].filter(Boolean).join(' ');
     return res.recipe.isRecipe || !partial ? res : partial;
@@ -1716,7 +1752,7 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
     return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal, { hedgeMs: 0 });
+    const { data, model } = await withFallback(run, controller.signal);
     const nutrition = normNutrition(parseJson(textOf(data)));
     if (!nutrition) throw new AiError('Die KI konnte keine Nährwerte schätzen. Versuch es noch einmal.');
     return { nutrition, model };
@@ -1917,7 +1953,7 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
     return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal, { hedgeMs: 0 });
+    const { data, model } = await withFallback(run, controller.signal);
     const tr = parseJson(textOf(data));
     const translated = mergeRecipeSnapshot(recipe, tr, target, i18n);
     translated.i18n = { ...i18n, [target]: recipeTextSnapshot(translated) };
@@ -1961,7 +1997,7 @@ export async function translateBookMeta(book, targetLang = getLang(), { timeoutM
     return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data } = await withFallback(run, controller.signal, { hedgeMs: 0 });
+    const { data } = await withFallback(run, controller.signal);
     const tr = parseJson(textOf(data));
     const title = String(tr?.title || '').trim() || book?.title || '';
     const subtitle = String(tr?.subtitle || '').trim();
