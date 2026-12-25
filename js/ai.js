@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkRecipe, fillIn, germanAndEnglish, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -513,7 +513,7 @@ function normRecipe(r) {
     textLang: getLang(),
     language: str(r?.language).toLowerCase().slice(0, 2),
     dishPhoto: dp && !dp.person && Number.isInteger(dp.page) && dp.page >= 0 && Array.isArray(dp.box) && dp.box.length === 4 ? { page: dp.page, box: dp.box.map(Number), rotate: TURN_FOR_TOP[dp.textTop] || 0 } : null,
-    problem: str(r?.problem),
+    problem: /^(?:keine?s?(?: probleme?)?|nichts|none|no(?: problems?)?|n\/a|leer|нет|-+)[.!]?$/i.test(str(r?.problem)) ? '' : str(r?.problem),
     imageQuery: (Array.isArray(r?.imageQuery) ? r.imageQuery : []).map(str).filter(Boolean).slice(0, 3),
   };
 }
@@ -557,7 +557,18 @@ async function ask(parts, { timeoutMs = LIMIT_TEXT, signal = null, thinking = 'M
 }
 async function structured(parts, options) {
   const { data, model } = await ask(parts, options);
-  return { recipe: normRecipe(data), model };
+  return { recipe: withoutText(data), model };
+}
+// Fotos, Videodatei und Geminis Seitenleser: Hier hat die App keinen Text, mit dem sie die Antwort vergleichen kann
+function withoutText(data) {
+  const list = (Array.isArray(data?.ingredients) ? data.ingredients : []).filter(Boolean);
+  const columns = data?.servingOptions?.length >= 2; // „2P | 3P | 4P“: mehrere Mengen in einer Zeile
+  const language = String(data?.language || getLang()).toLowerCase().slice(0, 2);
+  const recipe = normRecipe({ ...data, ingredients: columns ? list : checkCopied(list, { lang: getLang(), language }) });
+  recipe.steps = checkTimers(recipe.steps, getLang());
+  recipe.problem = [sourceHints(data, recipe), recipe.problem].filter(Boolean).join(' ');
+  if (recipe.isRecipe && lacksParts(recipe, data)) recipe.incomplete = true;
+  return recipe;
 }
 
 // Fotos zusätzlich: Mengen je Personenzahl, Drehung des Titelbilds, keine Personen darauf
@@ -570,10 +581,12 @@ const PHOTO_SCHEMA = {
       type: 'array',
       items: {
         ...INGREDIENT,
-        properties: { ...INGREDIENT.properties, amounts: { type: 'array', items: { type: 'number' }, description: 'Menge je Eintrag in servingOptions, gleiche Reihenfolge; leer, wenn servingOptions leer ist' } },
-        required: [...INGREDIENT.required, 'amounts'],
+        properties: { raw: { type: 'string', description: 'Zuerst abschreiben: die Zutat mit ihrer Menge Zeichen für Zeichen so, wie sie dasteht, z. B. „2–3 EL Zucker, gesiebt“. Leer, wenn sie nur in einem Schritt vorkommt' }, ...INGREDIENT.properties, amounts: { type: 'array', items: { type: 'number' }, description: 'Menge je Eintrag in servingOptions, gleiche Reihenfolge; leer, wenn servingOptions leer ist' } },
+        required: ['raw', ...INGREDIENT.required, 'amounts'],
       },
     },
+    complete: { type: 'boolean', description: 'Stehen alle Zutaten und alle Schritte auf den Fotos? false, wenn eine Seite fehlt oder etwas abgeschnitten ist' },
+    recipes: { type: 'integer', description: 'Wie viele verschiedene Rezepte mit eigener Zutatenliste sind auf den Fotos?' },
     dishPhoto: {
       ...RECIPE_SCHEMA.properties.dishPhoto,
       properties: {
@@ -584,15 +597,20 @@ const PHOTO_SCHEMA = {
       required: ['page', 'box', 'textTop', 'person'],
     },
   },
-  required: [...RECIPE_SCHEMA.required, 'servingOptions'],
+  required: [...RECIPE_SCHEMA.required, 'servingOptions', 'complete', 'recipes'],
 };
 
-// Eine oder mehrere Fotos von Kochbuchseiten
-export async function recipeFromPhotos(blobs, { context = '', timeoutMs = LIMIT_PHOTO, signal = null } = {}) {
+// Ein oder mehrere Fotos von Kochbuchseiten. slides: die Bilder eines TikTok-Fotobeitrags, context ist dann sein Text
+export async function recipeFromPhotos(blobs, { slides = false, context = '', timeoutMs = LIMIT_PHOTO, signal = null } = {}) {
   const parts = [];
   for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(b) } });
   parts.push({ text: [
-    `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten (z. B. Vorder- und Rückseite einer Rezeptkarte), die zusammen GENAU EIN Rezept ergeben` : 'ein Foto einer Kochbuch- oder Rezeptseite'}. Lies das Rezept vollständig ab. Die Fotos können gedreht sein.`,
+    slides
+      ? `Du siehst ${blobs.length > 1 ? `die ${blobs.length} Bilder (Nummer 0 bis ${blobs.length - 1})` : 'das Bild'} eines Fotobeitrags zu einem Gericht. Auf manchen Bildern steht das Rezept oder ein Teil davon, andere zeigen nur das Essen. Lies das Rezept vollständig ab.`
+      : `Du siehst ${blobs.length > 1 ? `${blobs.length} Fotos (Nummer 0 bis ${blobs.length - 1}) von Seiten (z. B. Vorder- und Rückseite einer Rezeptkarte), die zusammen GENAU EIN Rezept ergeben` : 'ein Foto eines Rezepts'}: aus einem Kochbuch, von einer Rezeptkarte, handgeschrieben oder als Bildschirmfoto. Lies das Rezept vollständig ab. Die Fotos können gedreht sein. Knöpfe, Werbung und Kommentare auf einem Bildschirmfoto gehören nicht dazu.`,
+    blobs.length > 1 ? 'Die Bilder können sich überlappen (z. B. Bildschirmfotos einer langen Seite): Was doppelt zu sehen ist, kommt nur einmal ins Rezept.' : '',
+    'Stehen mehrere Rezepte auf den Fotos (z. B. auf der linken und der rechten Buchseite), nimm nur eins: das vollständigste. Mische nichts aus den anderen dazu.',
+    'Ist etwas abgeschnitten oder unleserlich, rate nicht, sondern schreib kurz in problem, was fehlt.',
     ...rulesForLang(),
     'dishPhoto: Ist auf einem Foto ein Bild des fertigen Gerichts zu sehen, gib das Foto (page) und den Rahmen (box) genau um dieses Bild an (ohne Text). Nimm das größte, schönste Bild (meist auf der Vorderseite), nie ein kleines Bild eines Zubereitungsschritts und nie ein Bild mit Personen. Sonst page -1 und box leer.',
     'Stehen Mengen für mehrere Personenzahlen da (z. B. Spalten 2P | 3P | 4P): trage die Zahlen in servingOptions ein und gib bei jeder Zutat in amounts die gedruckte Menge je Spalte an (nicht selbst hochrechnen). amount und servings gelten für die kleinste Zahl.',
@@ -703,6 +721,8 @@ function sourceHints(data, recipe) {
 
 // Mehrere Zutaten, aber als Schritt nur „bei 180 Grad 40 Minuten backen“: Die Zubereitung fehlt
 const bakes = (recipe) => recipe.ingredients.length >= 4 && onlyBaking(recipe.steps.map((s) => s.text));
+// Fehlt etwas Wesentliches? data: Antwort der KI. Bei vielen Schritten ist ihr „complete: false“ meist ein Irrtum
+const lacksParts = (recipe, data) => !recipe.ingredients.length || !recipe.steps.length || (data?.complete === false && recipe.steps.length <= 3) || bakes(recipe);
 
 // Keine KI erreichbar: Zutaten und Schritte wörtlich aus der Vorlage, ohne Übersetzung. null, wenn das kein Rezept ergibt.
 // noAi: Die KI kann das später nachholen (finishRecipe).
@@ -753,7 +773,7 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
     const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
     recipe.problem = [sourceHints(data, recipe), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');
     if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings);
-    if (recipe.isRecipe && (!recipe.ingredients.length || !recipe.steps.length || (data.complete === false && recipe.steps.length <= 3) || bakes(recipe))) recipe.incomplete = true;
+    if (recipe.isRecipe && lacksParts(recipe, data)) recipe.incomplete = true;
     return { recipe, model };
   } finally {
     limit.done();
@@ -1199,7 +1219,7 @@ async function readTikTok(meta, extraText, { loadSlides, onStage, signal }) {
     await attempt(async () => {
       onStage?.('slides');
       const pages = await loadSlides();
-      return pages.length ? { ...(await recipeFromPhotos(pages, { context: caption, signal, timeoutMs: LIMIT_TEXT })), pages } : null;
+      return pages.length ? { ...(await recipeFromPhotos(pages, { slides: true, context: caption, signal, timeoutMs: LIMIT_TEXT })), pages } : null;
     });
     if (!textFirst && hasAmounts(caption)) await attempt(fromText);
   }
@@ -1314,7 +1334,7 @@ async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
     return own;
   }
   const { data, model } = answer;
-  const recipe = normRecipe(data);
+  const recipe = withoutText(data);
   if (!recipe.isRecipe && pin) { const own = await fromPin(); if (own) return own; }
   // Die Seite ließ sich nicht abrufen: sagen, was stattdessen hilft
   if (!recipe.isRecipe && page.status !== undefined) recipe.problem = tr_('site_blocked', { host });

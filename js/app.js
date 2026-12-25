@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.22.4';
+export const APP_VERSION = '0.22.5';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -945,7 +945,7 @@ async function runJob(token) {
     let shots = [];
     const loadEarly = (photos) => { photos.catch(() => {}); shots = photos; };
     if (j.kind === 'photo') {
-      pages = await Promise.all(j.files.map((f) => Img.shrink(f, 2200)));
+      pages = (await Promise.all(j.files.map((f) => Img.readable(f, 2200)))).flat();
       j.pages = pages;
       res = await AI.recipeFromPhotos(pages);
     } else if (j.kind === 'video') {
@@ -1026,6 +1026,7 @@ async function runJob(token) {
       return;
     }
     const cleanSourceUrl = AI.cleanRecipeLink(meta?.canonicalUrl || j.link || '');
+    if (j.kind === 'photo' && rec.incomplete) rec.problem = [rec.problem, t('photo_part', { n: MAX_PHOTOS })].filter(Boolean).join(' ');
     const r = { id: (isKept(byId(j.keepId)) && j.keepId) || uuid(), createdAt: new Date().toISOString(), ...rec, source: { kind: j.kind, url: cleanSourceUrl, pageIds: [], ...(res.viaLink ? { via: res.viaLink } : {}) }, isNew: true };
     delete r.isRecipe;
     delete r.dishPhoto;
@@ -1039,7 +1040,7 @@ async function runJob(token) {
     }
     // Fotos mit Link sind Screenshots fremder Beiträge: wie Videobilder behandeln (nie Personen)
     const ownPhoto = j.kind === 'photo' && !j.link;
-    if (ownPhoto) await cropDish(r, rec.dishPhoto, j.files?.length ? j.files : pages);
+    if (ownPhoto) await cropDish(r, rec.dishPhoto, j.files?.length === pages.length ? j.files : pages);
     // Das Titelbild entsteht danach im Hintergrund: Das Rezept ist sofort da
     const wantsImage = !ownPhoto && (j.kind !== 'text' || !!cleanSourceUrl);
     if (wantsImage) r.coverTodo = { n: 1, next: Date.now() + COVER_WAIT[0] };
