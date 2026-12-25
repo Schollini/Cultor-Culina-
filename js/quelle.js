@@ -1055,7 +1055,7 @@ const LAST_TAGS = rx(/(?:\s*#[\p{N}_]*\p{L}[\p{L}\p{N}_]*)+\s*$/u); // Hashtags 
 // Aus einem Chat kopiert: „[24.12.26, 18:03:12] Mama: 500 g Quark“ (WhatsApp), „Мама, [24.12.2026 18:03]“ als eigene Zeile (Telegram)
 const DAY_TIME = '\\[?\\d{1,4}[./-]\\d{1,2}[./-]\\d{2,4},? (?:um )?\\d{1,2}[:.]\\d{2}(?:[:.]\\d{2})?(?: ?[ap]\\.?m\\.?)?\\]?';
 const CHAT_LINE = new RegExp(`^[\\u200e\\u200f ]*${DAY_TIME}(?: ?[-–] ?| )([^:\\n]{1,40}): `, 'gim');
-// „[24.12.26, 18:06] Alex: Danke!“ unter dem Rezept ist die Antwort. Das Rezept schickt, wer am meisten schreibt
+// „[24.12.26, 18:06] Tom: Danke!“ unter dem Rezept ist die Antwort. Das Rezept schickt, wer am meisten schreibt
 function chat(text) {
   const [first, ...rest] = text.split(CHAT_LINE);
   if (!rest.length) return text;
