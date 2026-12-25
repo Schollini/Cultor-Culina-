@@ -61,7 +61,7 @@ test('Zeiten, Temperaturen und Kapitelmarken sind keine Mengen', () => {
 
 test('Einheiten erkennen und in der Sprache der App anzeigen', () => {
   assert.deepEqual(unitOf('Esslöffel'), { id: 'tbsp', unit: 'EL' });
-  assert.deepEqual(unitOf('Schöpfer'), { id: '', unit: 'Schöpfer' });
+  assert.deepEqual(unitOf('Häferl'), { id: '', unit: 'Häferl' });
   assert.equal(unitLabel('tsp', 'ru'), 'ч. л.');
   assert.equal(unitLabel('clove', 'de'), '');
 });
