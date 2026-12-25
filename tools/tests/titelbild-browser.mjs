@@ -205,16 +205,26 @@ try {
     await p.reload(); await bildDa();
     ok('danach entsteht das Bild von allein', (await rezept()).ai === 'clean');
 
-    // Kostenlose KI-Bilder des Tages aufgebraucht: Hinweis mit Uhrzeit, danach von allein weiter
+    // Kostenlose KI-Bilder des Tages aufgebraucht: ehrlicher Hinweis, stündlich nachsehen, danach von allein weiter
     malenAus = 429;
     await importiere();
     await p.waitForFunction(() => document.querySelector('.recipe')?.textContent.includes('für heute sind aufgebraucht'), null, { timeout: 30000 });
     r = await rezept();
-    ok('Kontingent leer: nächster Versuch erst nach dem Zurücksetzen', r.todo?.used && r.todo.next === new Date().setUTCHours(24, 0, 0, 0), JSON.stringify(r));
+    ok('Kontingent leer: in einer Stunde wieder nachsehen, das zählt nicht als Versuch', r.todo?.used && r.todo.n === 0 && Math.abs(r.todo.next - Date.now() - 3600000) < 60000, JSON.stringify(r));
     rufe = [];
     await p.click('[data-act="other-cover"]');
     await auswahlOffen();
-    ok('Kontingent leer: Auswahl nennt die Uhrzeit und fragt die Bild-KI nicht noch einmal', /ab \d\d:\d\d Uhr/.test(await p.textContent('.sheet .hint')) && !rufe.some((x) => /putzen|neu/.test(x)), rufe.join(','));
+    ok('Kontingent leer: Auswahl sagt es und fragt die Bild-KI nicht noch einmal', (await p.textContent('.sheet .hint')).includes('am nächsten Tag') && !rufe.some((x) => /putzen|neu/.test(x)), rufe.join(','));
+    // Auch nach vielen vergeblichen Stunden bleibt die Aufgabe stehen, statt zum Internetfoto zu greifen
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo = { n: 4, next: 0, used: true }; await DB.putRecipe(x); }, r.id);
+    rufe = [];
+    await p.reload();
+    for (let i = 0; i < 60; i += 1) { r = await rezept(); if (r.todo?.next > Date.now() + 120000) break; await p.waitForTimeout(500); }
+    ok('Kontingent lange leer: Aufgabe bleibt stehen', !r.imageId && r.todo?.used && r.todo.n === 4 && rufe.includes('putzen1+Bild'), `${JSON.stringify(r)} ${rufe.join(',')}`);
+    malenAus = 0;
+    await p.evaluate(async (id) => { const DB = await import('/js/db.js'); const x = (await DB.allRecipes()).find((y) => y.id === id); x.coverTodo.next = 0; await DB.putRecipe(x); }, r.id);
+    await p.reload(); await bildDa();
+    ok('wieder KI-Bilder da: das Titelbild kommt von allein', (await rezept()).ai === 'clean');
     malenAus = 0;
   }
 

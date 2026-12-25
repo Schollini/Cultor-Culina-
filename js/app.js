@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.22.0';
+export const APP_VERSION = '0.22.1';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -1126,7 +1126,8 @@ const imageFailed = new Set();
 const COVER_WAIT = [60000, 600000, 3 * 3600000, 12 * 3600000];
 // Macht das Titelbild im Hintergrund und hängt es an das schon gespeicherte Rezept. r.coverTodo bleibt stehen,
 // bis das geklappt hat: Wird die App vorher geschlossen, geht es beim nächsten Öffnen weiter.
-// n = wievielter Versuch, next = frühestens dann der nächste, used = kostenlose KI-Bilder des Tages aufgebraucht
+// n = wievielter Versuch, next = frühestens dann der nächste, used = kostenlose KI-Bilder des Tages aufgebraucht.
+// Aufgebraucht zählt nicht als Versuch: Bis es wieder welche gibt, kann es länger dauern
 async function addCover(id, photoList) {
   if (imagePending.has(id) || !byId(id)) return;
   imagePending.add(id);
@@ -1138,12 +1139,13 @@ async function addCover(id, photoList) {
   const r = byId(id);
   if (!r) return;
   const { n = 1 } = r.coverTodo || {};
-  const wait = cover?.failed && !r.imageId ? COVER_WAIT[n - 1] : 0;
+  const used = !!cover?.used;
+  const wait = !cover?.failed || r.imageId ? 0 : used ? Cover.PAINT_WAIT : COVER_WAIT[n - 1];
   if (cover?.failed) imageFailed.add(id); else imageFailed.delete(id);
   if (!wait) delete r.coverTodo;
   else {
-    r.coverTodo = { n, next: Math.max(Date.now() + wait, cover.until || 0), used: !!cover.until };
-    if (r.coverTodo.next - Date.now() <= 600000) setTimeout(resumeCovers, r.coverTodo.next - Date.now() + 1000);
+    r.coverTodo = { n: used ? n - 1 : n, next: Date.now() + wait, used };
+    if (wait <= Cover.PAINT_WAIT) setTimeout(resumeCovers, wait + 1000);
   }
   try {
     if (cover?.blob && !r.imageId) await storeDishImage(r, cover.blob, cover);
@@ -1161,8 +1163,8 @@ async function resumeCovers() {
   try {
     for (const { id } of recipes.filter((x) => x.coverTodo && !x.imageId)) {
       const r = byId(id);
-      const { n = 1, next = 0 } = r?.coverTodo || {};
-      if (!r?.coverTodo || r.imageId || imagePending.has(id) || Date.now() < next) continue;
+      const { n = 1, next = 0, used } = r?.coverTodo || {};
+      if (!r?.coverTodo || r.imageId || imagePending.has(id) || Date.now() < next || (used && Cover.usedUp())) continue;
       r.coverTodo = { n: n + 1, next: Date.now() + COVER_WAIT[0] };
       await DB.putRecipe(r);
       await addCover(id, sourcePhotos(r, { must: n < 3 })); // ab dem 4. Versuch geht es auch ohne das Original
@@ -1217,14 +1219,12 @@ const coverButton = (r, style, label) => (coverBusy.has(r.id)
   : `<button class="btn ${style} block" type="button" data-act="other-cover">${icon.sparkle}${esc(t(label))}</button>`);
 // Auswahl: fertige, geprüfte Titelbilder zum Antippen, dazu Screenshot und Video aus der Galerie
 let pickerUrls = [];
-// Die kostenlosen KI-Bilder des Tages sind weg: sagen, ab wann es neue gibt
-const usedText = (key, until) => t(key, { time: new Date(until).toLocaleTimeString(I18n.locale(), { hour: '2-digit', minute: '2-digit' }) });
 function openCoverPicker(r, covers, { failed = false } = {}) {
   pickerUrls.forEach((u) => URL.revokeObjectURL(u));
   pickerUrls = covers.map((c) => URL.createObjectURL(c.blob));
   openSheet(`<h2 class="sheet-title">${esc(t('cover_pick_title'))}</h2>
-    <p class="sheet-sub">${esc(covers.length ? t('cover_pick_sub') : t(failed && !Cover.usedUntil() ? 'image_ai_unavailable' : 'cover_pick_empty'))}</p>
-    ${Cover.usedUntil() ? `<p class="hint">${icon.info}<span>${esc(usedText('cover_used_up', Cover.usedUntil()))}</span></p>` : ''}
+    <p class="sheet-sub">${esc(covers.length ? t('cover_pick_sub') : t(failed && !Cover.usedUp() ? 'image_ai_unavailable' : 'cover_pick_empty'))}</p>
+    ${Cover.usedUp() ? `<p class="hint">${icon.info}<span>${esc(t('cover_used_up'))}</span></p>` : ''}
     ${covers.length ? `<div class="frame-grid">${pickerUrls.map((u, i) => `<button type="button" class="frame-opt" data-crop="${i}" aria-label="${esc(t('cover_pick_n', { n: i + 1 }))}: ${esc(coverTag(covers[i], r))}"><img src="${u}" alt=""><span class="frame-tag">${esc(coverTag(covers[i], r))}</span></button>`).join('')}</div>` : ''}
     <div class="btn-col">
       <button class="btn outline block" type="button" data-more="shot">${icon.camera}${esc(t('btn_screenshot_photo'))}</button>
@@ -1463,7 +1463,7 @@ function viewRecipe(id) {
       ${chips.length || (r.tags || []).length ? `<div class="chips">${chips.map((c) => `<span class="chip">${c}</span>`).join('')}${(r.tags || []).map((tg) => `<span class="chip soft">${esc(tg)}</span>`).join('')}</div>` : ''}
       ${translateBanner}
       ${steps.length ? `<a class="btn primary block cook-start" href="#/kochen/${esc(r.id)}">${icon.chef}${esc(t('cook_btn'))}</a>` : ''}
-      ${!img && !isKept(r) && !imagePending.has(r.id) && (['link', 'video'].includes(src.kind) || r.coverTodo) ? `<p class="hint">${icon.image}<span>${esc(r.coverTodo?.used && r.coverTodo.next > Date.now() ? usedText('cover_later_used', r.coverTodo.next) : t(r.coverTodo ? 'cover_later' : imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
+      ${!img && !isKept(r) && !imagePending.has(r.id) && (['link', 'video'].includes(src.kind) || r.coverTodo) ? `<p class="hint">${icon.image}<span>${esc(t(r.coverTodo?.used ? 'cover_later_used' : r.coverTodo ? 'cover_later' : imageFailed.has(r.id) ? 'image_ai_unavailable' : 'new_image_none'))}</span></p>
       <div class="btn-col">${coverButton(r, 'confirm', 'btn_make_cover')}</div>` : ''}
       ${imagePending.has(r.id) ? `<p class="hint">${icon.image}<span>${esc(t('new_image_pending'))}</span></p>` : ''}
       ${r.problem ? `<p class="hint">${icon.info}<span>${esc(r.problem)}</span></p>` : ''}
