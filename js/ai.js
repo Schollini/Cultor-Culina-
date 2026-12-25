@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { checkRecipe, fillIn, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkRecipe, fillIn, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -476,7 +476,7 @@ function normRecipe(r) {
   const str = (v) => String(v ?? '').trim();
   const int = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
   const ingredients = (Array.isArray(r?.ingredients) ? r.ingredients : []).map((i) => ({
-    amount: Number(i?.amount) > 0 ? Number(i.amount) : 0, unit: str(i?.unit), name: str(i?.name), note: str(i?.note), group: str(i?.group),
+    amount: Number(i?.amount) > 0 ? Number(i.amount) : 0, unit: str(i?.unit), name: calmName(str(i?.name)), note: str(i?.note), group: calmCaps(str(i?.group)),
     ...(Number(i?.amount) > 0 && Number(i?.amountMax) > Number(i.amount) ? { amountMax: Number(i.amountMax) } : {}),
     ...(Number(i?.amount) > 0 && i?.about === true ? { about: true } : {}),
   })).filter((i) => i.name);
@@ -494,7 +494,7 @@ function normRecipe(r) {
   } else steps.forEach((s) => { s.text = s.text.replace(/\{([^{}|]*)\|[^{}]*\}/g, '$1'); });
   return {
     isRecipe: r?.isRecipe !== false && !!str(r?.title) && (ingredients.length > 0 || steps.length > 0),
-    title: str(r?.title),
+    title: calmCaps(str(r?.title)), // „KNUSPRIGE KARTOFFELN“ von einer Rezeptkarte
     description: str(r?.description),
     servings: columns ? columns[0] : int(r?.servings),
     ...(columns ? { servingOptions: columns } : {}),

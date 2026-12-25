@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -586,4 +586,10 @@ test('Ganze Seite: Menüs von Läden zählen nicht, Zutaten ohne Menge schon', (
   assert.deepEqual([zeige(reis), reis.steps.length], [['1 kg Lammfleisch', '1 kg Reis', '500 g Karotten', '2 Zwiebeln', 'Salz'], 3]);
   const borschtsch = seite('## Інгредієнти\n2 л води\n500 г м’яса\n3 картоплини\nлавровий лист\nзелень кропу\n## Приготування\nМ’ясо варити 1 годину.\nДодати картоплю і варити 20 хвилин.\nПодавати із зеленню.', 'ru');
   assert.deepEqual([zeige(borschtsch).slice(3), borschtsch.steps.length], [['Лавровий лист', 'Зелень кропу'], 3]);
+});
+
+test('Namen in GROSSBUCHSTABEN werden ruhig geschrieben, Abkürzungen bleiben groß', () => {
+  const ruhig = { 'KNUSPRIGE BBQ KARTOFFELN': 'Knusprige BBQ Kartoffeln', 'LOW CARB Pizza': 'Low Carb Pizza', 'TK SPINAT': 'TK Spinat', ÖL: 'Öl', СЫР: 'Сыр', 'Салат ОЛИВЬЕ': 'Салат оливье', 'Торт «МЕДОВИК»': 'Торт «Медовик»', 'Butter OR ghee': 'Butter or ghee' };
+  Object.entries(ruhig).forEach(([laut, leise]) => assert.equal(calmName(laut), leise));
+  ['BBQ Sauce', 'NY Cheesecake', 'XXL Burger', 'MSG', 'TK-Erbsen', 'Eier (Größe M)', 'ПП завтрак'].forEach((name) => assert.equal(calmName(name), name));
 });

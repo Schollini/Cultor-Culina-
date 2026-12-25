@@ -161,3 +161,9 @@ test('Sprache eines Rezepts: „Butter“ macht aus einem englischen Rezept kein
   assert.equal(recipeLang(r('Блины', ['Молоко', 'Мука'], 'Смешать и выпекать.')), 'ru');
   assert.equal(recipeLang(r('Пирог с мясом', ['Mehl', 'Hackfleisch', 'Zwiebel'], 'Den Teig kneten und eine Stunde gehen lassen.')), 'de'); // nur der Name ist russisch
 });
+
+test('GROSSBUCHSTABEN der KI werden ruhig geschrieben, Abkürzungen bleiben', async () => {
+  dienste((v) => rezept(v, { title: 'CREMIGE Tomatennudeln BBQ', ingredients: [{ line: v.zeile('Nudeln'), name: 'NUDELN', amount: 300, unit: 'g', group: 'FÜR DIE PASTA' }, { line: v.zeile('Zwiebel'), name: 'TK-Zwiebel', amount: 1, unit: '' }] }));
+  const { recipe } = await recipeFromText(TEXT);
+  assert.deepEqual([recipe.title, recipe.ingredients[0].name, recipe.ingredients.find((i) => /zwiebel/i.test(i.name)).name], ['Cremige Tomatennudeln BBQ', 'Nudeln', 'TK-Zwiebel']);
+});

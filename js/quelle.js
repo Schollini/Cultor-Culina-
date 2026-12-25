@@ -1262,7 +1262,7 @@ const read = (line) => (line.item?.amount ? line.item : parseIngredient(spelled(
 function ingredientOf(line, lang) {
   const { amount, amountMax, about, unit, id, name, note } = read(line);
   const text = plural(name, amountMax || amount).replace(/(\p{L})\*+/gu, '$1');
-  const clean = /\p{Lu}{4}/u.test(text) ? calmCaps(text) : text.replace(/^EI$/, 'Ei'); // „450 g MEHL“
+  const clean = calmName(text); // „450 g MEHL“
   return metric({ line: line.n, amount, amountMax, about, unit: unitLabel(id, lang) || unit, name: clean.length > 1 ? capital(clean) : bare(line.text), note: plural(/\p{Lu}{4}/u.test(note) && note === note.toUpperCase() ? note.toLowerCase() : note, amount), group: line.group }, lang);
 }
 // „Salz, Pfeffer, Paprika“ in einer Zeile ohne Mengen sind drei Zutaten, „Butter, weich“ ist eine
@@ -1656,16 +1656,21 @@ const NO_NAME = /^(?:(?:das|die|der|ein|eine|einfache?s?|schnelle?s?|leckere?s?|
 const MEAL = /protein|fitne|gesund|viral|trend|thermom|airfry|fruhst|abendess|mittag|dessert|breakf|dinner|lunch|essen|kochen|backen|rezept|recipe|einfac|schnel|lecker|perfek|beste/u;
 const EMPTY_WORDS = /^(?:(?:sehr|super|ganz|so|und|einfach\p{L}*|schnell\p{L}*|lecker\p{L}*|perfekt\p{L}*|gesund\p{L}*|very|easy|quick|and|tasty|быстро|вкусно|просто|и|очень)\P{L}*)+$/iu; // „Sehr einfach und schnell“
 const DISH_TAG = /(?:auflauf|kuchen|suppe|salat|pfanne|torte|brot|brötchen|curry|eintopf|gratin|lasagne|pizza|bowl|burger|wraps?|cookies?|kekse|plätzchen|schnitten|muffins?|brownies?|cake|pie|soup|salad|stew|bread|sandwich|tacos?|quesadillas?|risotto|gulasch|frikassee|geschnetzeltes|rouladen|frikadellen|klöße|knödel|schnitzel|braten|bällchen|sticks|nudeln|spaghetti|gnocchi|waffeln|pfannkuchen|pancakes?|omelett|toast|tiramisu|cheesecake|ramen|chili|dip|суп|борщ|кекс|салат|пирог|торт|плов|печенье|блины|запеканка|котлеты|лепешки|лепёшки|сырники)$/iu;
+const ABBREVIATION = /^(?:[BCDFGHJKLMNPQRSTVWXZ]{2,4}|NYC?|USA|EU|DIY|UHT|ABC|IPA|ACV|OJ|EVOO)$/; // „BBQ“, „TK“, „XXL“ bleiben groß
 const SMALL_WORDS = /^(?:mit|und|ohne|aus|in|im|vom|von|zu|zum|zur|für|auf|à|la|der|die|das|den|dem|with|and|for|of|the|on|to|a|an|or|с|со|и|из|на|в|без|по|для|от)$/iu;
 // „KNUSPRIGE KARTOFFELBÄLLCHEN mit Dip“ → „Knusprige Kartoffelbällchen mit Dip“, „BBQ“ bleibt
-function calmCaps(s) {
+export function calmCaps(s) {
   const small = (w) => (/[İıŞşĞğ]/.test(s) ? w.toLocaleLowerCase('tr') : w.toLowerCase());
   const oneCase = s === s.toUpperCase();
+  const nextToCaps = (at, end) => /^[ -]\p{Lu}{4}/u.test(s.slice(end, end + 5)) || /\p{Lu}{4}[ -]$/u.test(s.slice(Math.max(0, at - 5), at)); // „LOW CARB Pizza“
   return s.replace(/[\p{L}\p{M}]+/gu, (w, at) => {
-    if (w !== w.toUpperCase() || !(w.length > 3 || (oneCase && s.length > 12) || (w.length > 1 && SMALL_WORDS.test(w)))) return w;
-    return at && (SMALL_WORDS.test(w) || /[а-яё]/iu.test(w)) ? small(w) : w.charAt(0) + small(w.slice(1));
+    if (w !== w.toUpperCase() || ABBREVIATION.test(w)) return w;
+    if (!(w.length > 3 || (oneCase && s.length > 12) || (w.length > 1 && (SMALL_WORDS.test(w) || nextToCaps(at, at + w.length))))) return w;
+    return at && (SMALL_WORDS.test(w) || (/[а-яё]/iu.test(w) && !/[«„“"]/.test(s[at - 1]))) ? small(w) : w.charAt(0) + small(w.slice(1)); // „Торт «Медовик»“
   });
 }
+// Auch kurze Namen: „100 ML ÖL“, „СЫР 200 Г“
+export const calmName = (s) => (s.length > 1 && s.length < 4 && s === s.toUpperCase() && !ABBREVIATION.test(s) ? s.charAt(0) + s.slice(1).toLowerCase() : calmCaps(s));
 const shorten = (s, max) => (s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,;:–-]+$/, '')}…`);
 const nameOf = (s) => tidy(s.replace(/(?:\s*[#@][^\s#@]+)+\s*$/u, ' ').replace(/#(?=\p{L})/gu, ' '))
   .replace(/^\P{L}*\((\p{L}[^()]{2,})\)\s+/u, '$1 ') // „(Originales) Gulasch“
