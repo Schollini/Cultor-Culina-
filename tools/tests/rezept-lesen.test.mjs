@@ -369,3 +369,23 @@ test('Nährwerte ohne Bezug: 54 kcal für einen Teller Eintopf gelten je 100 g',
   const { recipe: b } = await recipeFromLink('https://beispiel.ru/a');
   assert.equal(b.nutrition.perServing.kcal, 310);
 });
+
+test('Türkische Seite: Die KI übersetzt nur die Schritte. Sie bleiben deutsch, und die Namen kommen in einer zweiten Anfrage nach', async () => {
+  const text = 'Karnıyarık\n\n6 adet patlıcan\n3 yemek kaşığı zeytinyağı\n350 gram kıyma\n2 diş sarımsak\n2 adet domates\n\n350 gram kıymayı ekleyin ve kavurun.\nDomatesleri ekleyin, 5 dakika daha pişirin.\nPatlıcanları 170 derece fırında 25 dakika pişirin.';
+  const namen = ['Patlıcan', 'Zeytinyağı', 'Kıyma', 'Sarımsak', 'Domates'];
+  let gefragt = '';
+  dienste((v, { body }) => {
+    const frage = body.contents[0].parts[0].text;
+    if (/fehlen noch/.test(frage)) return { ingredients: [], steps: [] }; // „350 gram kıymayı ekleyin“ ist keine Zutat
+    if (/noch nicht übersetzt/.test(frage)) { gefragt = frage; return { texts: ['Auberginen', 'Olivenöl', 'Hackfleisch', 'Knoblauch', 'Tomaten'] }; }
+    return {
+      isRecipe: true, title: 'Gefüllte Auberginen', language: 'de', complete: true, recipes: 1, servings: 6, servingsGuess: true,
+      ingredients: [[6, 'Stück', 'patlıcan'], [3, 'EL', 'zeytinyağı'], [350, 'g', '350 gram kıyma'], [2, 'Zehe', 'sarımsak'], [2, 'Stück', 'adet domates']].map(([amount, unit, wort], k) => ({ line: v.zeile(wort), name: namen[k], amount, unit })),
+      steps: [['Das Hackfleisch hinzufügen und anbraten.', 'kavurun'], ['Die Tomaten dazugeben und 5 Minuten weitergaren.', 'Domatesleri'], ['Die Auberginen im Ofen bei 170 Grad 25 Minuten backen.', '170']].map(([text, wort]) => ({ text, lines: [v.zeile(wort)], minutes: 0 })),
+    };
+  });
+  const { recipe } = await recipeFromText(text);
+  assert.match(gefragt, /1\| Patlıcan/);
+  assert.deepEqual(recipe.ingredients.map((i) => `${i.amount} ${i.unit} ${i.name}`), ['6 Stück Auberginen', '3 EL Olivenöl', '350 g Hackfleisch', '2 Zehe Knoblauch', '2 Stück Tomaten']);
+  assert.deepEqual(recipe.steps.map((s) => s.text.slice(0, 16)), ['Das Hackfleisch ', 'Die Tomaten dazu', 'Die Auberginen i']);
+});

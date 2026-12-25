@@ -1609,7 +1609,8 @@ export function languageOf(src, data, lang = 'de') {
   const told = String(data?.language || lang).toLowerCase().slice(0, 2);
   const names = (Array.isArray(data?.ingredients) ? data.ingredients : []).map((i) => i?.name).filter(Boolean);
   // Steht kaum ein Name so in der Vorlage, ist es eine Übersetzung
-  const translated = names.length >= 3 && names.filter((x) => overlap(x, texts.join(' ')) > 0).length < names.length * 0.6;
+  const said = (Array.isArray(data?.steps) ? data.steps : []).filter((s) => tongue(String(s?.text || '')) === lang).length;
+  const translated = (names.length >= 3 && names.filter((x) => overlap(x, texts.join(' ')) > 0).length < names.length * 0.6) || (!count[lang] && said > 1); // oder die Schritte sind übersetzt, nur die Namen nicht
   // Reine Zutatenlisten haben kaum kleine Wörter: Dann zählen alle bekannten Wörter der Vorlage. Nennt die KI eine Sprache, die
   // hier niemand kennt (Türkisch, Italienisch), stimmt das
   if (!most && (told === lang || told in count)) {
@@ -1618,6 +1619,23 @@ export function languageOf(src, data, lang = 'de') {
     if (found && !(translated && found === lang)) return found;
   }
   return told === lang && translated ? '' : told;
+}
+
+// Texte, die die KI in der Originalsprache stehen ließ: Kyrillisches in einem deutschen Rezept, Sätze und Namen, die wörtlich so in der
+// Vorlage stehen. „Mozzarella“ heißt überall so, darum zählen Namen nur, wenn es die meisten betrifft
+const CYRILLIC = /[а-яёіїєґ]{3}/iu;
+export function leftAlone(recipe, src, lang) {
+  const all = src.lines.map((l) => l.text).join(' ');
+  const same = (text, least) => stems(text || '').length >= least && overlap(text, all) >= 0.9;
+  const alone = recipe.ingredients.filter((i) => same(i.name, 1)).length;
+  const names = alone >= 4 && alone >= recipe.ingredients.length * 0.6;
+  const spots = [];
+  const look = (o, key, least = 0) => { if ((lang !== 'ru' && CYRILLIC.test(o[key] || '')) || (least && same(o[key], least))) spots.push([o, key]); };
+  look(recipe, 'title', names ? 2 : 0);
+  look(recipe, 'description', 4);
+  recipe.ingredients.forEach((i) => ['unit', 'name', 'note', 'group'].forEach((key) => look(i, key, names && key !== 'unit' ? 1 : 0)));
+  recipe.steps.forEach((s) => look(s, 'text', 4));
+  return spots;
 }
 
 const WORD_NUMBERS = [[0.5, 'halbe[rsn]?|half|пол\\p{L}*'], [1, 'eine?[nmrs]?|an?|one|один|одна|одну|одно'], [1.5, 'anderthalb|eineinhalb|полтор[аы]'], [2.5, 'zweieinhalb'], [2, 'zwei|two|два|две|beide'], [3, 'drei|three|три'], [4, 'vier|four|четыре'], [5, 'fünf|five|пять'], [6, 'sechs|six|шесть'], [8, 'acht|eight|восемь'], [10, 'zehn|ten|десять'], [12, 'dutzend|dozen|zwölf']]
@@ -2064,7 +2082,8 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
     .map((i) => (!i.amount && ALONE_UNIT.test(i.unit) ? { ...i, amount: 1 } : i))
     .map((i) => (!i.amount && i.unit && /^(?:einige|ein paar|wenige|mehrere|a few|some|several|несколько)$/iu.test(i.note) ? { ...i, unit: `${i.note.toLowerCase()} ${i.unit}`, note: '' } : i)) // „einige EL Zucker“
     .map((i) => (i.unit && letters(plural(i.unit, 1)) === letters(plural(i.name, 1)) ? { ...i, unit: '' } : /\(\p{L}{1,2}\)$/u.test(i.unit) ? { ...i, unit: plural(i.unit, i.amountMax || i.amount) } : i)) // „1 Ei(er) Ei“, „1 Lorbeerblatt Lorbeerblatt“
-    .map((i) => { const [, name, how] = i.name.match(/^(\p{L}[^,():\d]{1,40}), (\p{Ll}[^,():\d]{2,40})$/u) || []; return how && !/^(?:und|oder|and|or|и|или) /u.test(how) ? { ...i, name, note: [how, i.note].filter(Boolean).join(', ') } : i; }) // „Tomaten, geschälte“
+    .flatMap((i) => { const parts = i.amount || i.unit ? [] : i.name.split(/, (?:und |and |и )?| (?:und|and|и|&) /u); return parts.length > 1 && parts.every((x) => PANTRY.test(x) && words(x) < 4) ? parts.map((name) => ({ ...i, name: lang === 'de' ? name : capital(name) })) : [i]; }) // „Salz, schwarzer Pfeffer“
+    .map((i) => { const [, name, how] = i.name.match(/^(\p{L}[^,():\d]{1,40}), (\p{Ll}[^,():\d]{2,40})$/u) || []; return how && !/\p{Lu}/u.test(how) && !PANTRY.test(how) && !/^(?:und|oder|and|or|и|или) /u.test(how) ? { ...i, name, note: [how, i.note].filter(Boolean).join(', ') } : i; }) // „Tomaten, geschälte“
     .map((i) => (ONLY_ABOUT.test(i.note) ? { ...i, note: '', about: true } : i));
   // Zählt die KI um eine Zeile daneben, stimmen fast alle Mengen in der Nachbarzeile
   const hits = (d) => told.filter((i) => i.amount && i.line && lines[i.line - 1 + d] && fitOf(i, lines[i.line - 1 + d]) === 2).length;
@@ -2239,6 +2258,7 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
   checkTimes(out.steps, lines, lang, sameLang);
   nameGroups(out.ingredients, lines, sameLang ? null : group);
   const proven = (text, line) => (line && line.kind !== 'noise' && (!sameLang || related(text, line.text))) || (sameLang && lines.some((l) => l.kind !== 'noise' && overlap(text, l.text) >= 0.5));
+  if (open) out.ingredients.push(...usedInSteps(out, lang));
   // Was schon in einem Schritt oder bei einer Zutat steht, ist kein Tipp mehr
   const allSteps = out.steps.map((s) => s.text).join(' ');
   const again = ({ line, text }) => {
@@ -2248,6 +2268,18 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
   };
   out.tips = list(data?.tips).map((x) => ({ line: num(x?.line), text: str(x?.text) })).filter((x) => x.text && proven(x.text, lines[x.line - 1]) && !again(x)).map((x) => x.text).slice(0, 6);
   return out;
+}
+
+// Im Video fällt manches nur beim Kochen: „Tomatenmark dazugeben“ gehört auch auf die Einkaufsliste. Nur Vorräte, die immer gleich heißen
+const STAPLES = {
+  de: rx(/(?:^|[^\p{L}])(Salz|Pfeffer|Knoblauch|Zwiebeln?|\p{L}*[Öö]l|Butter|Zucker|Mehl|Petersilie|Schnittlauch|Paprikapulver|Zitronensaft|Honig|Senf|Essig|Tomatenmark|Sojasauce|Sojasoße|(?:Gemüse|Rinder|Hühner)brühe)(?!\p{L})/gu),
+  en: rx(/(?:^|[^\p{L}])(salt|pepper|garlic|onions?|(?:olive |vegetable )?oil|butter|sugar|flour|parsley|chives|lemon juice|honey|mustard|vinegar|tomato paste|soy sauce|(?:vegetable|beef|chicken) (?:broth|stock))(?!\p{L})/giu),
+};
+function usedInSteps({ ingredients, steps }, lang) {
+  const have = ` ${ingredients.map((i) => `${i.name} ${i.note}`).join(' ').toLowerCase()} `;
+  const core = (w) => w.toLowerCase().replace(/^.*(?=(?:öl|brühe)$)|^(?:olive|vegetable|beef|chicken) /u, '').replace(/^(zwiebel|onion)[ns]$/, '$1');
+  const names = steps.flatMap((s) => [...s.text.matchAll(STAPLES[lang] || /$^/g)].map((m) => m[1]));
+  return names.filter((x, k) => !have.includes(core(x)) && names.findIndex((y) => core(y) === core(x)) === k).slice(0, 8).map((name) => ({ line: 0, amount: 0, amountMax: 0, about: false, unit: '', name: capital(name), note: '', group: '' }));
 }
 
 // Fehlt mitten in einem Schritt ein Satz, kommt er dort hinein, hinter den Satz aus der Zeile davor

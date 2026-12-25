@@ -1209,3 +1209,22 @@ test('„210 g Butter oder Margarine“ ist eine Zutat, „Salz und Pfeffer“ s
   }, src, { lang: 'de' });
   assert.deepEqual(ingredients.map((i) => `${i.amount} ${i.unit} ${i.name} ${i.note}`.trim()), ['280 g Mehl', '210 g Butter weich, oder Margarine', '1 TL Salz', '1 TL Pfeffer']);
 });
+
+test('Namen der KI: „Salz, schwarzer Pfeffer“ sind zwei Zutaten, „geschält“ ist ein Zusatz, „4 Gewürzgurke/n“ ist Mehrzahl', () => {
+  const src = readSource('Auflauf\nZutaten:\n800 g Tomaten, geschälte\n4 Gewürzgurke/n\nSalz, schwarzer Pfeffer\n1 Lorbeerblatt\nZubereitung:\nAlles schichten und 30 Minuten bei 180 Grad backen.');
+  const zeile = (re) => src.lines.find((l) => re.test(l.text)).n;
+  const { ingredients } = checkRecipe({
+    ingredients: [{ line: zeile(/Tomaten/), amount: 800, unit: 'g', name: 'Tomaten, geschälte' }, { line: zeile(/gurke/), amount: 4, unit: 'Stück', name: 'Gewürzgurke/n' }, { line: zeile(/Salz/), amount: 0, unit: '', name: 'Salz, schwarzer Pfeffer' }, { line: zeile(/Lorbeer/), amount: 1, unit: 'Lorbeerblatt', name: 'Lorbeerblatt' }],
+    steps: [{ lines: [zeile(/schichten/)], text: 'Alles schichten und 30 Minuten bei 180 Grad backen.' }],
+  }, src, { lang: 'de' });
+  assert.deepEqual(ingredients.map((i) => [i.amount || '', i.unit, i.name, i.note].filter(Boolean).join(' ')), ['800 g Tomaten geschälte', '4 Stück Gewürzgurken', 'Salz', 'schwarzer Pfeffer', '1 Lorbeerblatt']);
+});
+
+test('Aus dem Video: Was nur beim Kochen genannt wird, kommt ohne Menge auf die Zutatenliste', () => {
+  const src = readSource('Hackfleisch-Pasta\n300 g Pasta\n500 g Hackfleisch\n1 Zwiebel\n2 EL Olivenöl');
+  const ingredients = [[1, 300, 'g', 'Pasta'], [2, 500, 'g', 'Hackfleisch'], [3, 1, 'Stück', 'Zwiebel'], [4, 2, 'EL', 'Olivenöl']].map(([k, amount, unit, name]) => ({ line: k + 1, amount, unit, name }));
+  const steps = ['Pasta in Salzwasser kochen.', 'Zwiebeln und Hackfleisch in Öl anbraten.', 'Tomatenmark und Knoblauch dazugeben, mit Salz und Pfeffer abschmecken.', 'Knoblauch entfernen und servieren.'].map((text) => ({ lines: [], text }));
+  const namen = (open) => checkRecipe({ ingredients, steps }, src, { lang: 'de', open }).ingredients.map((i) => i.name);
+  assert.deepEqual(namen(true), ['Pasta', 'Hackfleisch', 'Zwiebel', 'Olivenöl', 'Tomatenmark', 'Knoblauch', 'Salz', 'Pfeffer']);
+  assert.deepEqual(namen(false), ['Pasta', 'Hackfleisch', 'Zwiebel', 'Olivenöl']);
+});

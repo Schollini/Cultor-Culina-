@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, nameByFood, noStar, numberedText, numbersIn, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, leftAlone, mainFood, nameByFood, noStar, numberedText, numbersIn, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
 export { warmUp } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
@@ -708,13 +708,8 @@ async function askForLines(missing, title, signal) {
 }
 
 // Manchmal lässt die KI ein Wort in der Originalsprache stehen („400 g Говядина“). Nur diese Stellen lässt die App noch einmal übersetzen
-const CYRILLIC = /[а-яёіїєґ]{3}/iu;
-async function translateRest(recipe, signal) {
-  const spots = [];
-  const look = (o, ...keys) => keys.forEach((key) => { if (CYRILLIC.test(o[key] || '')) spots.push([o, key]); });
-  look(recipe, 'title', 'description');
-  recipe.ingredients.forEach((i) => look(i, 'unit', 'name', 'note', 'group'));
-  recipe.steps.forEach((s) => look(s, 'text'));
+async function translateRest(recipe, src, signal) {
+  const spots = leftAlone(recipe, src, getLang());
   if (!spots.length) return;
   const { data } = await ask([{ text: [
     `Diese Stellen aus dem Rezept „${recipe.title}“ sind noch nicht übersetzt. Übersetze jede und gib sie in derselben Reihenfolge zurück.`,
@@ -723,7 +718,7 @@ async function translateRest(recipe, signal) {
     ...spots.map(([o, key], k) => `${k + 1}| ${o[key]}`),
   ].join('\n') }], { timeoutMs: 8000, signal, schema: { type: 'object', properties: { texts: { type: 'array', items: { type: 'string' } } }, required: ['texts'] } });
   const texts = (Array.isArray(data?.texts) ? data.texts : []).map((x) => String(x ?? '').replace(/^\d+\| ?/, '').trim());
-  if (texts.length === spots.length) spots.forEach(([o, key], k) => { if (texts[k] && !CYRILLIC.test(texts[k])) o[key] = texts[k]; });
+  if (texts.length === spots.length) spots.forEach(([o, key], k) => { if (texts[k]) o[key] = texts[k]; });
 }
 
 function servingsOf(data, src) {
@@ -829,7 +824,7 @@ async function readSourceText(src, { signal = null, timeoutMs = LIMIT_TEXT, medi
     const form = String(data.yield || '') || (opts.language === lang ? tinIn(src) : '');
     const inSource = numbersIn(numberedText(src).replace(/^\d+\| /gm, '') + ' ' + (src.facts.yield || ''));
     const recipe = normRecipe({ ...data, ...checked, servings, servingsGuess, pieces, yield: media || (form.match(/\d+/g) || []).every((n) => inSource.includes(Number(n))) ? form : '' });
-    if (lang !== 'ru' && !foreign && recipe.isRecipe) await translateRest(recipe, limit.signal).catch(() => {});
+    if (opts.language !== lang && !foreign && recipe.isRecipe) await translateRest(recipe, src, limit.signal).catch(() => {});
     recipe.problem = [sourceHints(data, recipe, src), foreign ? tr_('source_foreign') : ''].filter(Boolean).join(' ');
     const told = !src.facts.nutrition && nutritionIn(src, servings, recipe.nutrition?.perServing?.kcal);
     if (src.facts.nutrition) recipe.nutrition = siteNutrition(src.facts.nutrition, recipe.nutrition, src, servings); else if (told) recipe.nutrition = siteNutrition(told, recipe.nutrition, src, servings, 'nutri_from_post');
