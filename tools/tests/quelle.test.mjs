@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, numberedText, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -992,6 +992,20 @@ test('Ein Rezept in einem Satz: „für den Zwiebelkuchen brauchst du …“, �
   assert.deepEqual(eingefuegt('Hallo Schatz, für den Zwiebelkuchen brauchst du 500 g Mehl, 1 Würfel Hefe, 250 ml Milch, 3 Eier und 200 g Schmand. Erst den Hefeteig machen und gehen lassen, dann alles auf den Teig geben und bei 200 Grad 40 Minuten backen.'), ['Zwiebelkuchen', 0, ['500 g Mehl', '1 Würfel Hefe', '250 ml Milch', '3 Eier', '200 g Schmand'], 1]);
   assert.deepEqual(eingefuegt('Pizzateig: 500g Mehl, 1 Pck Trockenhefe, 300ml Wasser, 1TL Salz; alles kneten, 1h gehen lassen, belegen, 250 Grad 12 Min'), ['Pizzateig', 0, ['500 g Mehl', '1 Pck. Trockenhefe', '300 ml Wasser', '1 TL Salz'], 1]);
   assert.deepEqual(eingefuegt('Schneller Hefezopf - 500g Mehl - 1 Würfel Hefe - 250ml lauwarme Milch - 80g Zucker - 1 Ei - Prise Salz. Alles verkneten, flechten und bei 180°C 30 Min backen.'), ['Schneller Hefezopf', 0, ['500 g Mehl', '1 Würfel Hefe', '250 ml Lauwarme Milch', '80 g Zucker', '1 Ei', '1 Prise Salz'], 1]);
+});
+
+test('„40 Stück“, „12 Brötchen“, „20 шт.“: Stückzahl statt Portionen, und die Zeile ist keine Zutat', () => {
+  const stueck = (text) => { const src = readSource(text); const n = servingsIn(src)[0]; return [titleIn(src), n, piecesIn(src, n), recipeFromSource(src, 'de').ingredients.length]; };
+  const rest = '\n200 g Mehl\n3 Eier\n1 TL Salz';
+  assert.deepEqual(stueck(`Plätzchen mit Nuss\nZutaten für 40 Stück:${rest}`), ['Plätzchen mit Nuss', 40, true, 3]);
+  assert.deepEqual(stueck(`Pfannkuchen (ca. 10 Stück)${rest}`), ['Pfannkuchen', 10, true, 3]);
+  assert.deepEqual(stueck(`Schneller Zopf\nErgibt ca. 15 Stück${rest}`), ['Schneller Zopf', 15, true, 3]);
+  assert.deepEqual(stueck(`Burger Buns\nZutaten (für ca. 8 Brötchen):${rest}`), ['Burger Buns', 8, true, 3]);
+  assert.deepEqual(stueck('Пирожки (20 шт)\n500 г муки\n1 яйцо\n200 мл молока'), ['Пирожки', 20, true, 3]);
+  assert.deepEqual(stueck('Lasagne Bolognese\nfür 4 Personen\n500 g Hack\n12 Lasagneplatten\n1 Zwiebel'), ['Lasagne Bolognese', 4, false, 3]);
+  assert.deepEqual(stueck('Zwiebelsuppe\n4 Portionen\n1 l Brühe\n4 Brötchen\n2 Zwiebeln'), ['Zwiebelsuppe', 4, false, 3]);
+  // „Яйца (3 шт)“ über „Мука (200 г)“ bleibt eine Zutat
+  assert.equal(recipeFromSource(readSource('Шарлотка\nЯйца (3 шт)\nМука (200 г)\nСахар (150 г)'), 'ru').ingredients.length, 3);
 });
 
 test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {
