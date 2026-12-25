@@ -956,6 +956,44 @@ test('Zutaten mit eigener Anweisung, Pfeffer aus der Mühle und Leerzeilen zwisc
   assert.deepEqual([[...new Set(gans.ingredients.map((i) => i.group))], gans.ingredients[0].note], [['Für die Gans', 'Für die Sauce', 'Für die Klösse'], '5 bis 5,5 Kilo mit Innereien']);
 });
 
+// Name, Portionen, Zutaten und Zahl der Schritte aus einem eingefügten Text
+const eingefuegt = (text, lang = 'de') => { const src = readSource(text); const r = recipeFromSource(src, lang); return [titleIn(src), servingsIn(src)[0] || 0, zeige(r), r.steps.length]; };
+
+test('Eingefügt aus WhatsApp: Datum und Absender fallen weg, die Antwort „Danke!“ auch', () => {
+  assert.deepEqual(eingefuegt('[24.12.26, 18:03:12] Mama: *Käsekuchen*\n[24.12.26, 18:04:02] Mama: 500 g Quark\n3 Eier\n150 g Zucker\n[24.12.26, 18:05:10] Mama: Alles verrühren und 50 Minuten bei 170 Grad backen\n[24.12.26, 18:06:00] Alex: Danke dir!'), ['Käsekuchen', 0, ['500 g Quark', '3 Eier', '150 g Zucker'], 1]);
+  assert.deepEqual(eingefuegt('12/24/25, 6:03 PM - Mom: Banana bread\n12/24/25, 6:04 PM - Mom: 3 ripe bananas\n3/4 cup sugar\n1 egg\npinch of salt\n12/24/25, 6:05 PM - Mom: Mash the bananas. Bake at 350F for 60 minutes\n12/24/25, 6:10 PM - Me: thanks!!', 'en'), ['Banana bread', 0, ['3 Ripe bananas', '0.75 cup Sugar', '1 Egg', '1 pinch Salt'], 1]);
+  assert.deepEqual(eingefuegt('Мама, [24.12.2026 18:03]\nСырники\n\nТворог 500 г\nЯйцо 1 шт\nМука 3 ст. л.\n\nВсё смешать, сформовать сырники и обжарить с двух сторон.', 'ru'), ['Сырники', 0, ['500 г Творог', '1 шт. Яйцо', '3 ст. л. Мука'], 1]);
+});
+
+test('Eingefügt aus der Antwort einer KI: Überschriften, Fettschrift und Tabellen', () => {
+  const gpt = 'Gerne! Hier ist ein einfaches Rezept:\n\n# 🍝 Cremige Tomaten-Pasta (für 2 Personen)\n\n**Zubereitungszeit:** ca. 25 Minuten\n**Schwierigkeit:** einfach\n\n## 🛒 Zutaten\n\n**Für die Pasta:**\n- 250 g Penne\n- 1 EL Salz\n\n**Für die Soße:**\n- 1 Zwiebel, fein gewürfelt\n- 100 ml Sahne\n\n## 👩‍🍳 Zubereitung\n1. **Nudeln kochen:** Die Penne in Salzwasser kochen.\n2. **Soße ansetzen:** Zwiebel 3 Minuten dünsten, Sahne einrühren.\n\n## Tipps\n- Mit Basilikum servieren.\n\nMöchtest du auch eine vegane Variante? 😊';
+  assert.deepEqual(eingefuegt(gpt), ['Cremige Tomaten-Pasta', 2, ['250 g Penne', '1 EL Salz', '1 Zwiebel', '100 ml Sahne'], 2]);
+  assert.deepEqual([[...new Set(ohneKi(gpt).ingredients.map((i) => i.group))], ohneKi(gpt).tips], [['Für die Pasta', 'Für die Soße'], ['Mit Basilikum servieren.']]);
+  assert.deepEqual(eingefuegt('Конечно! Вот простой рецепт 😊\n\n### 🥞 Блины на молоке\n\n**Порции:** 4\n\n#### Ингредиенты:\n* Молоко — **500 мл**\n* Яйца — **3 шт.**\n* Мука — **200 г**\n\n#### Приготовление:\n1. **Смешайте** яйца с молоком и мукой.\n2. Жарьте блины по 1–2 минуты с каждой стороны.\n\nХотите рецепт начинки?', 'ru'), ['Блины на молоке', 4, ['500 мл Молоко', '3 шт. Яйца', '200 г Мука'], 2]);
+  assert.deepEqual(eingefuegt('Apfelkuchen\n\n| Zutat | Menge |\n|---|---|\n| Mehl | 300 g |\n| Äpfel | 1 kg |\n| Eier | 3 |\n\nAlles verrühren und 45 Minuten backen.'), ['Apfelkuchen', 0, ['300 g Mehl', '1 kg Äpfel', '3 Eier'], 1]);
+});
+
+test('Eingefügt aus Mail, Notizen, Instagram und Facebook: Kopfzeilen, Kästchen, Knöpfe und Kommentare zählen nicht', () => {
+  assert.deepEqual(eingefuegt('Von: Mama <mama@example.org>\nGesendet: Sonntag, 21. Dezember 2025 17:12\nAn: Alex\nBetreff: WG: Rezept Rotkohl\n\nHier das Rezept von Oma:\n\n> 1 Kopf Rotkohl\n> 2 Äpfel\n> 100 ml Rotweinessig\n>\n> Kohl fein hobeln und 1 Stunde schmoren.\n\nVon meinem iPhone gesendet'), ['Rotkohl', 0, ['1 Kopf Rotkohl', '2 Äpfel', '100 ml Rotweinessig'], 1]);
+  assert.deepEqual(eingefuegt('---\ntags: [rezept, kuchen]\n---\n# [[Käsekuchen]]\n\n> [!info] Backzeit\n> 60 Minuten bei ==160 °C==\n\n## Zutaten\n- [ ] 200 g [[Mehl]]\n- [x] 1 kg [[Quark|Magerquark]]\n- [ ] 4 Eier\n\n## Zubereitung\n1. Teig kneten.\n2. Quark und Eier verrühren und 60 Minuten backen.'), ['Käsekuchen', 0, ['200 g Mehl', '1 kg Magerquark', '4 Eier'], 2]);
+  assert.deepEqual(eingefuegt('kochenmitlea\nOriginal-Audio\nkochenmitlea\n\nBearbeitet • 3 Wo.\nOfen-Feta-Pasta 😍 Speichern nicht vergessen!\n\nDu brauchst:\n250g Cherrytomaten\n200g Feta\n300g Nudeln\n\nSo geht’s:\nTomaten und Feta bei 200 Grad 30 Minuten backen.\nAlle 87 Kommentare ansehen\nVor 3 Wochen\nÜbersetzung anzeigen'), ['Ofen-Feta-Pasta', 0, ['250 g Cherrytomaten', '200 g Feta', '300 g Nudeln'], 1]);
+  assert.deepEqual(eingefuegt('Maria Schmidt\n· 2 Std. ·\nMein russischer Zupfkuchen 😍\nFür den Teig: 300 g Mehl, 150 g Butter, 1 Ei\nFür die Füllung: 500 g Quark, 200 g Zucker\nAus den Teigzutaten einen Knetteig machen. Füllung darauf geben. 60 Min bei 180 Grad.\nAlle Reaktionen:\n123\nGefällt mir\nTeilen\nPetra Müller\nBei mir waren es 3 Eier und 100 g Butter!'), ['Russischer Zupfkuchen', 0, ['300 g Mehl', '150 g Butter', '1 Ei', '500 g Quark', '200 g Zucker'], 1]);
+  // „• 1 Zwiebel“ ist kein „• 1 Std.“
+  assert.deepEqual(eingefuegt('Auflauf\n• 1 Zwiebel\n• 1 Paprika\n• 4 Eier\nAlles 30 Minuten backen.')[2], ['1 Zwiebel', '1 Paprika', '4 Eier']);
+});
+
+test('Eingefügt von einer Rezeptseite: Der Zähler „- 4 + Portionen“ und lose Zeiten sind keine Zutaten', () => {
+  assert.deepEqual(eingefuegt('Omas Apfelkuchen\n4,6 (231 Bewertungen)\n30 Min.\nnormal\n\nZutaten\n-\n4\n+\nPortionen\n\n200 g\tMehl\n100 g\tZucker\n1 kg\tÄpfel, säuerliche\n\nZubereitung\nArbeitszeit ca. 30 Minuten\nKoch-/Backzeit ca. 45 Minuten\nMehl und Zucker verkneten.\n\nBei 180 °C 45 Minuten backen.'), ['Omas Apfelkuchen', 4, ['200 g Mehl', '100 g Zucker', '1 kg Äpfel'], 2]);
+  assert.deepEqual(eingefuegt('Spinat-Lasagne\nZutaten\nFür\n\n4\nPortionen\n450 g\nTK-Blattspinat\n1\nZwiebel\n250 g\nRicotta\n12\nLasagneplatten\n500 ml\nMilch\nZubereitung\n1\nSpinat auftauen lassen.\n\n2\nAlles schichten und 40 Minuten bei 180 °C backen.'), ['Spinat-Lasagne', 4, ['450 g TK-Blattspinat', '1 Zwiebel', '250 g Ricotta', '12 Lasagneplatten', '500 ml Milch'], 2]);
+  assert.deepEqual(eingefuegt('Hackbällchen\nZutaten\n45 Minuten\n4 Personen\n500 g Hackfleisch\n1 Ei\n\nKochschritte\n1\n\nHack und Ei verkneten.\n\n2\n\nBällchen anbraten.'), ['Hackbällchen', 4, ['500 g Hackfleisch', '1 Ei'], 2]);
+});
+
+test('Ein Rezept in einem Satz: „für den Zwiebelkuchen brauchst du …“, „Pizzateig: …; alles kneten“, „Hefezopf - 500g Mehl - …“', () => {
+  assert.deepEqual(eingefuegt('Hallo Schatz, für den Zwiebelkuchen brauchst du 500 g Mehl, 1 Würfel Hefe, 250 ml Milch, 3 Eier und 200 g Schmand. Erst den Hefeteig machen und gehen lassen, dann alles auf den Teig geben und bei 200 Grad 40 Minuten backen.'), ['Zwiebelkuchen', 0, ['500 g Mehl', '1 Würfel Hefe', '250 ml Milch', '3 Eier', '200 g Schmand'], 1]);
+  assert.deepEqual(eingefuegt('Pizzateig: 500g Mehl, 1 Pck Trockenhefe, 300ml Wasser, 1TL Salz; alles kneten, 1h gehen lassen, belegen, 250 Grad 12 Min'), ['Pizzateig', 0, ['500 g Mehl', '1 Pck. Trockenhefe', '300 ml Wasser', '1 TL Salz'], 1]);
+  assert.deepEqual(eingefuegt('Schneller Hefezopf - 500g Mehl - 1 Würfel Hefe - 250ml lauwarme Milch - 80g Zucker - 1 Ei - Prise Salz. Alles verkneten, flechten und bei 180°C 30 Min backen.'), ['Schneller Hefezopf', 0, ['500 g Mehl', '1 Würfel Hefe', '250 ml Lauwarme Milch', '80 g Zucker', '1 Ei', '1 Prise Salz'], 1]);
+});
+
 test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {
   assert.equal(warmUp(), warmUp());
   assert.equal(await warmUp(), true);

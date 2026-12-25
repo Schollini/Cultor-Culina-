@@ -899,6 +899,27 @@ export function extractLinkInput(raw) {
   return { url: cleanRecipeLink(url), extraText };
 }
 
+// „www.chefkoch.de/rezepte/…“ oder „eda.ru/recepty/…“: abgetippt oder ohne https:// kopiert
+const BARE_LINK = /(?:^|[\s(])((?:www\.(?:[a-z\d-]+\.)+[a-z]{2,}(?![a-z\d.-])|(?:[a-z\d-]+\.)+(?:de|com|net|org|at|ch|ru|eu|info|tv|be|me|it|fr|es|pl|ua|by|kz|nl|uk|tr)(?=\/[^\s/]))(?:\/[^\s<>"']*)?)/i;
+// Was jemand einfügt, ist ein Link, ein Rezept als Text oder beides, egal in welchem Fenster: { link, text }.
+// textFirst: Der Text ist das Rezept, sobald er Zutaten nennt. Ein Link darin ist dann nur die Quelle (source)
+export function sortInput(raw, { textFirst = false } = {}) {
+  const isRecipe = (s) => readSource(s.slice(0, 20000)).lines.filter((l) => l.kind === 'ingr').length > 1;
+  const { url, extraText } = extractLinkInput(raw);
+  if (url) {
+    if (!textFirst || !isRecipe(extraText)) return { link: url, text: extraText };
+    const links = String(raw).match(/https?:\/\/[^\s<>"']+/gi);
+    const source = links.length === 1 && (youTubeId(url) || isTikTokUrl(url) || isInstagramUrl(url) || isFacebookUrl(url)) ? url : recipeLinkIn(String(raw));
+    return { link: '', text: String(raw).trim(), ...(source ? { source } : {}) };
+  }
+  const bare = extraText.match(BARE_LINK)?.[1].replace(/[.,;!?)}\]]+$/, '');
+  if (bare) {
+    const rest = tidyLines(extraText.replace(bare, ' '));
+    if (!isRecipe(rest)) return { link: cleanRecipeLink(`https://${bare}`), text: rest };
+  }
+  return { link: '', text: textFirst || extraText.length >= 60 || isRecipe(extraText) ? extraText : '' };
+}
+
 // Android kann zusätzlich zur eigentlichen Adresse Links im Begleittext liefern.
 // Genau eine bereinigte Adresse voranstellen, da extractLinkInput die erste nimmt.
 export function sharedInputFromQuery(search) {

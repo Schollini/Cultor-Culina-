@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage } from './helfer.mjs';
-import { cleanRecipeLink, extractLinkInput, facebookPost, facebookView, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, recipeLinkIn, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
+import { cleanRecipeLink, extractLinkInput, facebookPost, facebookView, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, recipeLinkIn, setKey, sharedInputFromQuery, sortInput, youTubeId } from '../../js/ai.js';
 
 test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist bleiben', () => {
   const { url, extraText } = extractLinkInput('Probier das https://youtu.be/abcdefghijk?si=test&t=24');
@@ -170,4 +170,22 @@ test('Von vielen Links unter einem Video führt nur einer zum Rezept', () => {
     'Hier der Link zur Umrechnungstabelle:\nhttps://backen.example/rezepte/ratgeber/backform-umrechner',
     'ganz ohne Link',
   ]) assert.equal(recipeLinkIn(x, 'Saftiger Auflauf'), '', x);
+});
+
+test('Beide Eingabefenster nehmen Link und Rezepttext an, auch einen Link ohne https://', () => {
+  const rezept = 'Apfelkuchen\n200 g Mehl\n3 Eier\n1 kg Äpfel\nAlles verrühren und 40 Minuten backen.';
+  // Im Link-Feld: Link zuerst, sonst das Rezept, sonst nichts
+  assert.deepEqual(sortInput('Schau mal https://vm.tiktok.com/ZGd/'), { link: 'https://vm.tiktok.com/ZGd/', text: 'Schau mal' });
+  assert.deepEqual(sortInput(rezept), { link: '', text: rezept });
+  assert.deepEqual(sortInput('Pfannkuchen'), { link: '', text: '' });
+  assert.equal(sortInput('www.chefkoch.de/rezepte/123/Apfelkuchen.html').link, 'https://www.chefkoch.de/rezepte/123/Apfelkuchen.html');
+  assert.equal(sortInput('Guck mal: eda.ru/recepty/vypechka/pirog-123.').link, 'https://eda.ru/recepty/vypechka/pirog-123');
+  assert.equal(sortInput('youtu.be/abcdefghijk').link, 'https://youtu.be/abcdefghijk');
+  assert.equal(sortInput('200 g Mehl.Dann 3 Eier').link, '');
+  assert.deepEqual(sortInput(`${rezept}\nQuelle: www.meinblog.de`), { link: '', text: `${rezept}\nQuelle: www.meinblog.de` });
+  // Im Text-Feld: Das Rezept zuerst, sein Link ist die Quelle, Werbung nicht
+  assert.deepEqual(sortInput('Das Rezept müssen wir unbedingt mal zusammen ausprobieren, sieht super aus! https://vm.tiktok.com/ZGd/', { textFirst: true }).link, 'https://vm.tiktok.com/ZGd/');
+  assert.deepEqual(sortInput(`${rezept}\nhttps://www.chefkoch.de/rezepte/123/Apfelkuchen.html`, { textFirst: true }), { link: '', text: `${rezept}\nhttps://www.chefkoch.de/rezepte/123/Apfelkuchen.html`, source: 'https://www.chefkoch.de/rezepte/123/Apfelkuchen.html' });
+  assert.equal(sortInput(`${rezept}\nMehl: https://amzn.to/xyz`, { textFirst: true }).source, undefined);
+  assert.deepEqual(sortInput('Pfannkuchen', { textFirst: true }), { link: '', text: 'Pfannkuchen' });
 });
