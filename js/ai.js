@@ -1515,15 +1515,16 @@ const clampBox = (b) => {
 };
 const num10 = (v) => Math.min(10, Math.max(0, Number(v) || 0));
 const mainIngredients = (recipe, n) => (recipe?.ingredients || []).map((i) => i.name).filter(Boolean).slice(0, n).join(', ');
+const stepsOf = (recipe) => (recipe?.steps || []).map((s) => s?.text).filter(Boolean).join(' ').slice(0, 700);
 
-async function askAboutImages(blobs, prompt, fields, timeoutMs) {
+// fields: was die KI zu jedem Bild sagen soll, more: was einmal für alle. like: Vergleichsbild, zu dem nichts gefragt ist
+async function askAboutImages(blobs, prompt, fields, { timeoutMs, more = {}, like = null }) {
   const parts = [];
-  for (let i = 0; i < blobs.length; i += 1) {
-    parts.push({ text: `Bild ${i}:` });
-    parts.push({ inline_data: { mime_type: blobs[i].type || 'image/jpeg', data: await blobToBase64(blobs[i]) } });
-  }
+  const add = async (label, blob) => { parts.push({ text: label }, { inline_data: { mime_type: blob.type || 'image/jpeg', data: await blobToBase64(blob) } }); };
+  for (let i = 0; i < blobs.length; i += 1) await add(`Bild ${i}:`, blobs[i]);
+  if (like) await add('Vergleichsbild:', like);
   parts.push({ text: prompt });
-  const schema = { type: 'object', properties: { images: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, ...fields }, required: ['index', ...Object.keys(fields)] } } }, required: ['images'] };
+  const schema = { type: 'object', properties: { images: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, ...fields }, required: ['index', ...Object.keys(fields)] } }, ...more }, required: ['images', ...Object.keys(more)] };
   const limit = timeLimit(timeoutMs);
   const run = async (model, sig) => {
     const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0 };
@@ -1531,14 +1532,29 @@ async function askAboutImages(blobs, prompt, fields, timeoutMs) {
     if (tc) generationConfig.thinkingConfig = tc;
     const data = parseJson(textOf(await call({ contents: [{ role: 'user', parts }], generationConfig }, sig, model)));
     if (!Array.isArray(data?.images)) throw new AiError(tr_('ai_cut'));
-    return data.images;
+    return data;
   };
   try {
     const { data } = await withFallback(run, limit.signal, { only: EYE_MODELS, hedgeMs: HEDGE_EYE_MS });
-    return blobs.map((_, i) => data.find((x) => x?.index === i) || null);
+    return { ...data, images: blobs.map((_, i) => data.images.find((x) => x?.index === i) || null) };
   } finally {
     limit.done();
   }
+}
+
+// Wie das fertige Gericht aussieht, auf Englisch für die Bild-KI. Der Name allein genügt ihr nicht: Er ist manchmal
+// erfunden, oder sie kennt das Gericht nicht („Reispapier“ wurde zu Hähnchen in einer Schüssel).
+const LOOKS = 'looks: auf Englisch in 8 bis 14 Wörtern, wie das fertige Gericht aussieht, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, sichtbare Hauptzutaten, Soße und Belag, z. B. „golden baked rice paper rolls filled with chicken and cheese, topped with chives“.';
+const LOOKS_NOT = 'Nur das Essen, kein Besteck, keine Personen, keine Schrift, keine Markennamen.';
+const aboutDish = (recipe) => {
+  const [zutaten, schritte] = [mainIngredients(recipe, 14), stepsOf(recipe)];
+  return `Rezept „${recipe.title}“${zutaten ? `, Zutaten: ${zutaten}` : ''}${schritte ? `. Zubereitung: ${schritte}` : ''}`;
+};
+const cleanLooks = (s) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim();
+// Ohne Bild: aus Zutaten und Schritten
+export async function dishLooks(recipe, { timeoutMs = 30000 } = {}) {
+  const { looks } = await askAboutImages([], [`${aboutDish(recipe)}.`, `Der Name kann unpassend sein, dann zählen Zutaten und Zubereitung.`, `${LOOKS} ${LOOKS_NOT}`, 'images: leere Liste.'].join('\n'), {}, { timeoutMs, more: { looks: { type: 'string' } } });
+  return cleanLooks(looks);
 }
 
 // Was ist auf den Bildern zu sehen: das Gericht, wie weit es ist, und alles, was stört (je mit Box).
@@ -1548,16 +1564,17 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
   const n = blobs.length;
   const zutaten = mainIngredients(recipe, 10);
   const answer = await askAboutImages(blobs, [
-    `${n} Bild(er) ${web ? 'aus dem Internet' : 'aus einem Kochvideo'} zum Rezept „${recipe.title}“${zutaten ? ` (Zutaten: ${zutaten})` : ''}. Beschreibe JEDES Bild (index 0 bis ${n - 1}) für einen Bildbearbeiter, der daraus das Titelbild eines Kochbuchs macht. Alle Boxen: [ymin, xmin, ymax, xmax], 0–1000, eng anliegend, auf das ganze Bild bezogen.`,
+    `${n} Bild(er) ${web ? `aus dem Internet zum Rezept „${recipe.title}“${zutaten ? ` (Zutaten: ${zutaten})` : ''}` : `aus einem Kochvideo. ${aboutDish(recipe)}`}. Beschreibe JEDES Bild (index 0 bis ${n - 1}) für einen Bildbearbeiter, der daraus das Titelbild eines Kochbuchs macht. Alle Boxen: [ymin, xmin, ymax, xmax], 0–1000, eng anliegend, auf das ganze Bild bezogen.`,
     'seen: in höchstens 15 Wörtern, was zu sehen ist.',
     'stage: finished = das fertige Gericht (angerichtet, fertig gebacken oder fertig gekocht), auch wenn gerade jemand garniert, schneidet oder hineingreift; cooking = Zubereitung, noch nicht fertig; raw = rohe Zutaten; none = kein Essen zu sehen.',
     web
       ? 'sameDish: true nur, wenn es ein echtes Foto von genau dieser Art Gericht ist: gleiche Form, gleiche Hauptzutaten. Sonst false, auch bei Zeichnung, Verpackung oder Speisekarte.'
-      : 'sameDish: true, wenn das Essen zum Rezept passt.',
+      : 'sameDish: true, wenn es das Gericht des Rezepts sein kann. Der Name des Rezepts kann unpassend sein, dann zählen Zutaten und Zubereitung. false nur, wenn klar ein anderes Gericht zu sehen ist.',
     'rests: true, wenn das Essen auf Teller, Brett, Blech, in Schüssel, Form oder Pfanne liegt, auch wenn jemand das Geschirr hält oder ein Stück davon hochhebt. false, wenn das gezeigte Essen selbst in der Luft gehalten, auseinandergebrochen oder gegessen wird und unter ihm kein Geschirr mit dem Gericht zu sehen ist.',
     'dish: das Essen samt Teller, Schüssel, Form, Pfanne oder Brett, auf dem es liegt. food: nur das Essen selbst. Liegen mehrere Stücke zusammen, eine Box um alle.',
     'things: jedes störende Teil mit eigener Box. text = nachträglich eingeblendete Schrift, Untertitel, Zahlen (je Block eine Box, mit Hintergrundkasten, falls einer da ist); logo = Wasserzeichen, Kanalname, TikTok-Zeichen; sticker = Emoji, Pfeil, Schildchen; app = Knöpfe, Zahlen und Leisten einer App; skin = sichtbare Haut: Finger, Hand, Arm; clothes = Kleidung an einem Menschen; face = Gesicht, Haare, Kopf; cutlery = Besteck, Löffel, Pfannenwender ohne Hand; packaging = Verpackung. Handtuch, Serviette, Brett, Deko und Gewürze stören nicht, nenne sie nicht.',
     `appeal: 1–10, wie appetitlich das Essen aussieht${web ? ', so streng wie für das Titelbild eines Kochbuchs: höchstens 4 bei unscharf, dunkel, farbstichig oder Schnappschuss' : ''}.`,
+    ...(web ? [] : [`Dazu einmal für alle Bilder ${LOOKS} Ist es auf einem Bild zu sehen, beschreib es so, wie es dort aussieht, sonst nach Zutaten und Zubereitung. ${LOOKS_NOT}`]),
   ].join('\n'), {
     seen: { type: 'string' },
     stage: { type: 'string', enum: ['finished', 'cooking', 'raw', 'none'] },
@@ -1567,10 +1584,12 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
     food: BOX,
     things: { type: 'array', items: { type: 'object', properties: { label: { type: 'string', enum: ['text', 'logo', 'sticker', 'app', 'skin', 'clothes', 'face', 'cutlery', 'packaging'] }, box_2d: BOX }, required: ['label', 'box_2d'] } },
     appeal: { type: 'integer' },
-  }, timeoutMs);
-  return answer.map((x) => {
+  }, { timeoutMs, more: web ? {} : { looks: { type: 'string' } } });
+  const looks = cleanLooks(answer.looks);
+  return answer.images.map((x) => {
     const food = clampBox(x?.food) || clampBox(x?.dish);
     return {
+      looks,
       seen: String(x?.seen || ''),
       stage: food && ['finished', 'cooking', 'raw'].includes(x.stage) ? x.stage : 'none',
       sameDish: x?.sameDish === true,
@@ -1584,24 +1603,28 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
 }
 
 // Letzte Prüfung fertiger Titelbilder. Nur ein klares „nein“ zählt: Fehlt die Antwort, fällt das Bild durch.
-export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
+// like: das Gericht, wie es im Original aussieht. looks: dasselbe in Worten.
+export async function checkCovers(blobs, recipe, { like = null, looks = '', timeoutMs = 45000 } = {}) {
   if (!blobs.length) return [];
   const answer = await askAboutImages(blobs, [
-    `${blobs.length} mögliche Titelbilder für das Rezept „${recipe.title}“ (Zutaten: ${mainIngredients(recipe, 10) || 'unbekannt'}) in einem Kochbuch. Prüfe JEDES Bild einzeln (index 0 bis ${blobs.length - 1}) und streng.`,
+    `${blobs.length} mögliche Titelbilder für das Rezept „${recipe.title}“ (Zutaten: ${mainIngredients(recipe, 10) || 'unbekannt'}${looks ? `; so sieht das fertige Gericht aus: ${looks}` : ''}) in einem Kochbuch. Prüfe JEDES Bild einzeln (index 0 bis ${blobs.length - 1}) und streng.`,
+    ...(like ? ['Das Vergleichsbild ist kein Titelbild und wird nicht geprüft. Es zeigt, wie das Gericht im Original aussieht, und zählt nur für match. Personen und Schrift darauf betreffen die Titelbilder nicht.'] : []),
     'seen: in höchstens 15 Wörtern, was zu sehen ist.',
     'people: true, sobald irgendwo auch nur teilweise ein Mensch zu sehen ist: Finger, Hand, Arm, Haut, Kleidung an einem Körper, Haare, Gesicht, auch unscharf, klein, am Rand oder gespiegelt.',
     'writing: true, sobald Schrift, Buchstaben, Zahlen, ein Logo oder ein Wasserzeichen zu sehen sind.',
     'icons: true, sobald etwas Aufgesetztes zu sehen ist: Herz, Sprechblase, Emoji, Pfeil, Sticker, Knöpfe oder Leisten einer App, einfarbiger Balken, Streifen oder Rahmen am Bildrand, auch wenn es klein ist.',
     'cropped: true, wenn der Bildrand so viel vom Gericht wegnimmt, dass man nicht erkennt, was es ist oder wie es angerichtet ist. In Stücke geschnittenes Essen ist damit nicht gemeint.',
     'odd: true, wenn ein Fehler der Bildbearbeitung zu sehen ist: Essen schwebt oder steht unmöglich in der Luft, Geschirr oder Besteck ist verformt, Teile sind verschmolzen, Schatten sind unmöglich, Reste von entfernten Dingen. Ein hoher Stapel, grobes oder unordentliches Essen und ungewöhnliche Gerichte sind kein Fehler.',
-    'match: 0–10, wie gut das Gericht zum Rezept passt.',
+    like
+      ? 'match: 0–10, wie gut das Essen mit dem im Vergleichsbild übereinstimmt: dieselbe Art Gericht, dieselbe Form, dieselben sichtbaren Zutaten. Geschirr, Tisch, Menge, Licht und Blickwinkel zählen nicht. Höchstens 3, wenn es ein anderes Gericht ist, zum Beispiel Fleischstücke in einer Schüssel statt gefüllter Rollen.'
+      : `match: 0–10, wie gut das Gericht zum Rezept passt.${looks ? ' Höchstens 3, wenn es ein anderes Gericht ist oder eine andere Form hat, zum Beispiel Fleischstücke in einer Schüssel statt gefüllter Rollen.' : ''}`,
     'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt.',
     'dish: Box [ymin, xmin, ymax, xmax], 0–1000, um das Gericht samt Teller, Schüssel, Form oder Brett.',
   ].join('\n'), {
     seen: { type: 'string' }, people: { type: 'boolean' }, writing: { type: 'boolean' }, icons: { type: 'boolean' }, cropped: { type: 'boolean' }, odd: { type: 'boolean' },
     match: { type: 'integer' }, appeal: { type: 'integer' }, dish: BOX,
-  }, timeoutMs);
-  return answer.map((x) => ({
+  }, { timeoutMs, like });
+  return answer.images.map((x) => ({
     seen: String(x?.seen || ''),
     clean: x?.people === false && x?.writing === false && x?.icons === false,
     cut: x?.cropped !== false,
@@ -1615,18 +1638,34 @@ export async function checkCovers(blobs, recipe, { timeoutMs = 45000 } = {}) {
 // Bild-KI im eigenen Dienst (kostenlos, mit Tagesgrenze). task: putzen = Störendes aus dem Foto entfernen,
 // anrichten = hochgehaltenes Essen auf einen Teller legen, neu = nur nach dem Rezept, ohne Foto.
 const PLAIN = /^(?:meer|etwas |frisch gemahlene[rs]? )?(?:salz|pfeffer|öl|olivenöl|wasser|zucker|salt|(?:black )?pepper|(?:olive )?oil|water|sugar|соль|перец|масло|вода|сахар)(?!\p{L})/iu;
+// Formular als fertige Bytes: Safari (iOS 26.5 bis 27) schickt Dateien in Formularen manchmal leer ab (WebKit-Fehler
+// 319985). Dann kam nur der Text an, und die Bild-KI dachte sich ein Gericht aus.
+async function formBytes(fields, photo) {
+  const edge = `culina${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const text = new TextEncoder();
+  const head = (name) => `--${edge}\r\nContent-Disposition: form-data; name="${name}"`;
+  const parts = Object.entries(fields).map(([k, v]) => text.encode(`${head(k)}\r\n\r\n${v}\r\n`));
+  if (photo) parts.push(text.encode(`${head('bild')}; filename="vorlage.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`), new Uint8Array(await photo.arrayBuffer()), text.encode('\r\n'));
+  parts.push(text.encode(`--${edge}--\r\n`));
+  const body = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  parts.reduce((at, x) => { body.set(x, at); return at + x.length; }, 0);
+  return { body, headers: { 'Content-Type': `multipart/form-data; boundary=${edge}` } };
+}
+// looks: wie das Gericht aussieht (englisch), sonst Name und Zutaten.
 // cutlery: Auf dem Foto steckt Besteck im Essen. Es muss weg, sonst malt die Bild-KI es verbogen nach.
-export async function paintCover(task, recipe, photo = null, { attempt = 1, cutlery = false, timeoutMs = 40000 } = {}) {
-  const form = new FormData();
-  form.append('aufgabe', task);
+export async function paintCover(task, recipe, photo = null, { attempt = 1, looks = '', cutlery = false, timeoutMs = 40000 } = {}) {
   const without = cutlery ? ', no fork, no knife, no spoon' : '';
-  form.append('gericht', [recipe.title, recipe.imageQuery?.[0] ? `(${recipe.imageQuery[0]})` : ''].filter(Boolean).join(' ').slice(0, 120 - without.length) + without);
-  form.append('zutaten', (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200));
-  form.append('versuch', String(attempt));
-  if (photo) form.append('bild', photo, 'vorlage.jpg');
+  const max = 120 - without.length;
+  const words = looks || [recipe.title, recipe.imageQuery?.[0] ? `(${recipe.imageQuery[0]})` : ''].filter(Boolean).join(' ');
+  const form = {
+    aufgabe: task,
+    gericht: (words.length > max ? words.slice(0, max).replace(/[\s,(&-]+[^\s,]*$/, '') : words) + without,
+    zutaten: looks ? '' : (recipe.ingredients || []).map((i) => i.name).filter((x) => x && !PLAIN.test(x)).slice(0, 7).join(', ').slice(0, 200),
+    versuch: attempt,
+  };
   const limit = timeLimit(timeoutMs);
   try {
-    const res = await fetch(`${TIKTOK_WORKER}/bild`, { method: 'POST', body: form, signal: limit.signal });
+    const res = await fetch(`${TIKTOK_WORKER}/bild`, { method: 'POST', ...await formBytes(form, photo), signal: limit.signal });
     if (!res.ok) {
       const err = new AiError('Die Bild-KI ist gerade nicht erreichbar.');
       err.status = res.status;

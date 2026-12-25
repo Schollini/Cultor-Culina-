@@ -1181,12 +1181,28 @@ async function resumeCovers() {
       await DB.putRecipe(r);
       await addCover(id, sourcePhotos(r, { must: n < 3 })); // ab dem 4. Versuch geht es auch ohne das Original
     }
+    for (const { id } of recipes.filter(doubtfulCover)) { doubted.add(id); await betterCover(id); }
   } catch { /* beim nächsten Öffnen wieder */ } finally { coversRunning = false; }
+}
+// Früher malte die Bild-KI manchmal ein erfundenes Gericht, obwohl das Video das echte zeigt (ohne Begründung, imageWhy).
+// Solange so ein Rezept noch neu ist: einmal nachsehen. Nur ein Bild aus dem Video ersetzt das alte
+const doubted = new Set(); // je Rezept nur einmal, bis die App neu startet
+const doubtfulCover = (r) => r.imageAi === 'new' && !r.imageWhy && r.isNew && !doubted.has(r.id) && !Cover.usedUp() && (AI.isTikTokUrl(r.source?.url) || !!AI.youTubeId(r.source?.url));
+async function betterCover(id) {
+  const old = byId(id).imageId;
+  let cover;
+  try { cover = await Cover.makeCover(await sourcePhotos(byId(id), { must: true }), byId(id)); } catch { return; }
+  const r = byId(id);
+  if (!r || r.imageId !== old || r.imageAi !== 'new' || cover?.failed) return;
+  if (cover?.blob && cover.ai !== 'new') await storeDishImage(r, cover.blob, cover); else r.imageWhy = 'unseen';
+  await DB.putRecipe(r);
+  const { page, arg } = route();
+  if (!document.querySelector('.sheet-wrap.open') && (page === 'home' || page === 'regal' || (page === 'r' && arg === id))) render();
 }
 
 // Speichert ein Gerichtsbild am Rezept (offline in IndexedDB).
-// ai: 'clean' = Foto, das die Bild-KI bereinigt hat, 'new' = nach dem Rezept gemalt, sonst leer
-async function storeDishImage(r, blob, { credit = null, ai = '' } = {}) {
+// ai: 'clean' = Foto, das die Bild-KI bereinigt hat, 'new' = nach dem Rezept gemalt, sonst leer. why: warum gemalt
+async function storeDishImage(r, blob, { credit = null, ai = '', why = '' } = {}) {
   if (!blob) return;
   try { const bm = await createImageBitmap(blob); r.imageAspect = +(bm.width / bm.height).toFixed(3); bm.close?.(); } catch { delete r.imageAspect; }
   r.imageId = `${r.id}-img`;
@@ -1197,6 +1213,7 @@ async function storeDishImage(r, blob, { credit = null, ai = '' } = {}) {
   delete r.coverTodo;
   if (credit) r.imageCredit = credit; else delete r.imageCredit;
   if (ai) r.imageAi = ai; else delete r.imageAi;
+  if (ai === 'new') r.imageWhy = why || 'picked'; else delete r.imageWhy;
 }
 const siteShots = async (url) => {
   const page = await AI.fetchRecipePage(url);
@@ -1266,7 +1283,7 @@ async function useCover(r, cover) {
     return true;
   };
   const old = r.imageId && (photos.get(r.imageId) || await DB.getPhoto(r.imageId));
-  const before = old && { blob: old, credit: r.imageCredit, ai: r.imageAi };
+  const before = old && { blob: old, credit: r.imageCredit, ai: r.imageAi, why: r.imageWhy };
   if (await put(cover)) toast(t('cover_done'), before ? { label: t('btn_undo'), run: () => put(before) } : null, before ? 8000 : 3500);
 }
 function chooseFile(accept, use) {
@@ -1523,7 +1540,7 @@ function viewRecipe(id) {
         ${Exchange.webUrl(src.url) ? `<a class="src-link" href="${esc(src.url)}" target="_blank" rel="noopener">${icon.external}<span>${esc(src.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</span></a>` : ''}
         ${(src.pageIds || []).length ? `<button class="btn outline block" type="button" data-act="pages">${icon.book}${esc(src.pageIds.length > 1 ? t('btn_orig_many') : t('btn_orig_one'))}</button>` : ''}
         ${Exchange.webUrl(r.imageCredit?.url) ? `<p class="muted small img-credit">${esc(t(r.imageCredit.symbol ? 'img_symbol' : 'img_credit'))} <a href="${esc(r.imageCredit.url)}" target="_blank" rel="noopener">${esc(r.imageCredit.source || 'Wikimedia Commons')}${r.imageCredit.article ? ` (${esc(r.imageCredit.article)})` : ''}</a>${[r.imageCredit.author, r.imageCredit.license].filter(Boolean).map((x) => ` · ${esc(x)}`).join('')}</p>` : ''}
-        ${img && r.imageAi ? `<p class="muted small img-credit">${esc(t(r.imageAi === 'new' ? 'img_ai_new' : 'img_ai_clean'))}</p>` : ''}
+        ${img && r.imageAi ? `<p class="muted small img-credit">${esc(t(r.imageAi !== 'new' ? 'img_ai_clean' : ['none', 'unseen', 'trouble', 'plain'].includes(r.imageWhy) ? `img_ai_new_${r.imageWhy}` : 'img_ai_new'))}</p>` : ''}
         <p class="muted small">${esc(t('added_on', { date: fmtDate(r.createdAt) }))}</p>
       </section>
 
@@ -3687,7 +3704,7 @@ document.addEventListener('click', async (e) => {
       el.disabled = true; // Doppeltipp: erst fertig drehen
       try {
         const blob = photos.get(r.imageId) || await DB.getPhoto(r.imageId);
-        await storeDishImage(r, await Img.shrink(blob, DISH_MAX, null, DISH_Q, 90), { credit: r.imageCredit, ai: r.imageAi });
+        await storeDishImage(r, await Img.shrink(blob, DISH_MAX, null, DISH_Q, 90), { credit: r.imageCredit, ai: r.imageAi, why: r.imageWhy });
         await DB.putRecipe(r);
       } catch (ex) { toast(ex.message); }
       render();
@@ -4349,6 +4366,7 @@ async function setRecipeImage(r, blob) {
   delete r.imageUrl;
   delete r.imageCredit;
   delete r.imageAi;
+  delete r.imageWhy;
   delete r.coverTodo;
   await DB.putRecipe(r);
 }
