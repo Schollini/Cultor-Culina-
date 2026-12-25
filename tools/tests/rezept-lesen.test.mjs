@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
-import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromPhotos, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
+import { applyRecipeTranslation, fetchTikTokMeta, normNutrition, recipeFromLink, recipeFromPhotos, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
 
 const TEXT = 'Zutaten:\n300 g Nudeln\n2-3 EL Tomatenmark\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln kochen.\n2. Zwiebel 3-4 Min. anbraten.\n3. Tomatenmark und Sahne dazugeben und servieren.';
 const rezept = (v, mehr = {}) => ({
@@ -313,4 +313,79 @@ test('GROSSBUCHSTABEN der KI werden ruhig geschrieben, Abkürzungen bleiben', as
   dienste((v) => rezept(v, { title: 'CREMIGE Tomatennudeln BBQ', ingredients: [{ line: v.zeile('Nudeln'), name: 'NUDELN', amount: 300, unit: 'g', group: 'FÜR DIE PASTA' }, { line: v.zeile('Zwiebel'), name: 'TK-Zwiebel', amount: 1, unit: '' }] }));
   const { recipe } = await recipeFromText(TEXT);
   assert.deepEqual([recipe.title, recipe.ingredients[0].name, recipe.ingredients.find((i) => /zwiebel/i.test(i.name)).name], ['Cremige Tomatennudeln BBQ', 'Nudeln', 'TK-Zwiebel']);
+});
+
+test('Nährwerte: Die KI nennt nur eine Portion, die Werte je 100 g rechnet die App aus', () => {
+  const n = normNutrition({ grams: 300, kcal: 418.5, protein: 52.5, carbs: 31.5, fat: 8, fiber: 2, micros: { salt: 1.5, vitC: 12 }, note: 'geschätzt' });
+  assert.deepEqual([n.perServing.kcal, n.perServing.protein, n.perServing.grams, n.perServing.micros.salt], [419, 52.5, 300, 1.5]);
+  assert.deepEqual([n.per100g.kcal, n.per100g.protein, n.per100g.carbs, n.per100g.micros.salt, n.per100g.micros.vitC], [140, 17.5, 10.5, 0.5, 4]);
+  // Verrennt sich die KI beim Gewicht, bleiben die Werte der Portion brauchbar
+  const wild = normNutrition({ grams: Number(`2885${'0'.repeat(400)}`), kcal: 418, protein: 52.5, carbs: 31.5, fat: 8, fiber: 2 });
+  assert.deepEqual([wild.perServing.kcal, wild.perServing.grams, wild.per100g.kcal], [418, 0, 0]);
+  // Ältere Rezepte und die Nährwerte von Rezeptseiten haben beide Angaben schon
+  assert.equal(normNutrition({ per100g: { kcal: 180 }, perServing: { kcal: 700, grams: 390 } }).per100g.kcal, 180);
+});
+
+test('Bleibt ein Wort unübersetzt stehen, lässt die App nur diese Stelle noch einmal übersetzen', async () => {
+  const text = 'Борщ\nИнгредиенты:\nГовядина 400 г\nСвёкла 300 г\nСоль 1 ч. л.\n\nПриготовление:\n1. Нарезать говядину и свёклу.\n2. Варить 60 минут.';
+  const antwort = (v, name) => ({
+    isRecipe: true, title: 'Borschtsch', language: 'ru', complete: true, recipes: 1, servings: 4, servingsGuess: true,
+    ingredients: [{ line: v.zeile('Говядина'), name, amount: 400, unit: 'g' }, { line: v.zeile('Свёкла'), name: 'Rote Bete', amount: 300, unit: 'g' }, { line: v.zeile('Соль'), name: 'Salz', amount: 1, unit: 'TL' }],
+    steps: [{ lines: [v.zeile('Нарезать')], text: 'Rindfleisch und Rote Bete schneiden.', minutes: 0 }, { lines: [v.zeile('Варить')], text: '60 Minuten kochen.', minutes: 60 }],
+  });
+  const fragen = [];
+  dienste((v, { body }) => { const t = body.contents[0].parts[0].text; fragen.push(t); return /noch nicht übersetzt/.test(t) ? { texts: ['Rindfleisch'] } : antwort(v, 'Говядина'); });
+  assert.deepEqual((await recipeFromText(text)).recipe.ingredients.map((i) => i.name), ['Rindfleisch', 'Rote Bete', 'Salz']);
+  assert.equal(fragen.length, 2);
+  assert.match(fragen[1], /1\| Говядина/);
+  // Ist alles übersetzt, bleibt es bei einer Anfrage. Antwortet die KI beim zweiten Mal nicht, bleibt das Wort stehen
+  fragen.length = 0; dienste((v, { body }) => { fragen.push(1); return antwort(v, 'Rindfleisch'); });
+  await recipeFromText(text);
+  assert.equal(fragen.length, 1);
+  dienste((v, { body }) => (/noch nicht übersetzt/.test(body.contents[0].parts[0].text) ? leer() : antwort(v, 'Говядина')));
+  assert.equal((await recipeFromText(text)).recipe.ingredients[0].name, 'Говядина');
+});
+
+test('Dasselbe Rezept in zwei Sprachen gilt nicht als zweites Rezept, ein anderes Gericht schon', async () => {
+  const zwei = `${TEXT}\n\nIngredients:\n300 g pasta\n2-3 tbsp tomato paste\n150 g cream\n1 onion\n\nInstructions:\n1. Cook the pasta.\n2. Fry the onion for 3-4 minutes.\n3. Add tomato paste and cream and serve.`;
+  dienste((v) => rezept(v, { recipes: 2 }));
+  assert.equal((await recipeFromText(zwei)).recipe.problem, '');
+  dienste((v) => rezept(v, { recipes: 2 }));
+  assert.match((await recipeFromText(`${TEXT}\n\nObstsalat\nZutaten:\n2 Äpfel\n3 Bananen\n200 g Trauben\n1 EL Honig\n\nZubereitung:\n1. Obst schneiden.\n2. Mit Honig verrühren.`)).recipe.problem, /2 Rezepte/);
+});
+
+test('Nährwerte ohne Bezug: 54 kcal für einen Teller Eintopf gelten je 100 g', async () => {
+  const seite = (calories) => ({ ok: true, url: 'https://beispiel.ru/a', recipe: { name: 'Борщ', yield: '4', ingredients: ['Говядина 400 г', 'Свёкла 300 г', 'Соль 1 ч. л.', 'Вода 2 л'], steps: ['Нарезать говядину и свёклу.', 'Варить 60 минут с солью.'], nutrition: { calories } }, text: '' });
+  const antwort = (v) => ({
+    isRecipe: true, title: 'Borschtsch', language: 'ru', complete: true, recipes: 1, servings: 4,
+    ingredients: [['Говядина', 'Rindfleisch', 400, 'g'], ['Свёкла', 'Rote Bete', 300, 'g'], ['Соль', 'Salz', 1, 'TL'], ['Вода', 'Wasser', 2, 'l']].map(([wort, name, amount, unit]) => ({ line: v.zeile(wort), name, amount, unit })),
+    steps: [{ lines: [v.zeile('Нарезать')], text: 'Rindfleisch und Rote Bete schneiden.' }, { lines: [v.zeile('Варить')], text: '60 Minuten mit Salz kochen.' }],
+    nutrition: { grams: 450, kcal: 270, protein: 18, carbs: 20, fat: 12, fiber: 5, micros: {}, note: '' },
+  });
+  dienste(antwort, { '/page': seite('54 кКал') });
+  const { recipe: a } = await recipeFromLink('https://beispiel.ru/a');
+  assert.deepEqual([a.nutrition.per100g.kcal, a.nutrition.perServing.kcal], [54, 243]);
+  dienste(antwort, { '/page': seite('310 кКал') });
+  const { recipe: b } = await recipeFromLink('https://beispiel.ru/a');
+  assert.equal(b.nutrition.perServing.kcal, 310);
+});
+
+test('Türkische Seite: Die KI übersetzt nur die Schritte. Sie bleiben deutsch, und die Namen kommen in einer zweiten Anfrage nach', async () => {
+  const text = 'Karnıyarık\n\n6 adet patlıcan\n3 yemek kaşığı zeytinyağı\n350 gram kıyma\n2 diş sarımsak\n2 adet domates\n\n350 gram kıymayı ekleyin ve kavurun.\nDomatesleri ekleyin, 5 dakika daha pişirin.\nPatlıcanları 170 derece fırında 25 dakika pişirin.';
+  const namen = ['Patlıcan', 'Zeytinyağı', 'Kıyma', 'Sarımsak', 'Domates'];
+  let gefragt = '';
+  dienste((v, { body }) => {
+    const frage = body.contents[0].parts[0].text;
+    if (/fehlen noch/.test(frage)) return { ingredients: [], steps: [] }; // „350 gram kıymayı ekleyin“ ist keine Zutat
+    if (/noch nicht übersetzt/.test(frage)) { gefragt = frage; return { texts: ['Auberginen', 'Olivenöl', 'Hackfleisch', 'Knoblauch', 'Tomaten'] }; }
+    return {
+      isRecipe: true, title: 'Gefüllte Auberginen', language: 'de', complete: true, recipes: 1, servings: 6, servingsGuess: true,
+      ingredients: [[6, 'Stück', 'patlıcan'], [3, 'EL', 'zeytinyağı'], [350, 'g', '350 gram kıyma'], [2, 'Zehe', 'sarımsak'], [2, 'Stück', 'adet domates']].map(([amount, unit, wort], k) => ({ line: v.zeile(wort), name: namen[k], amount, unit })),
+      steps: [['Das Hackfleisch hinzufügen und anbraten.', 'kavurun'], ['Die Tomaten dazugeben und 5 Minuten weitergaren.', 'Domatesleri'], ['Die Auberginen im Ofen bei 170 Grad 25 Minuten backen.', '170']].map(([text, wort]) => ({ text, lines: [v.zeile(wort)], minutes: 0 })),
+    };
+  });
+  const { recipe } = await recipeFromText(text);
+  assert.match(gefragt, /1\| Patlıcan/);
+  assert.deepEqual(recipe.ingredients.map((i) => `${i.amount} ${i.unit} ${i.name}`), ['6 Stück Auberginen', '3 EL Olivenöl', '350 g Hackfleisch', '2 Zehe Knoblauch', '2 Stück Tomaten']);
+  assert.deepEqual(recipe.steps.map((s) => s.text.slice(0, 16)), ['Das Hackfleisch ', 'Die Tomaten dazu', 'Die Auberginen i']);
 });

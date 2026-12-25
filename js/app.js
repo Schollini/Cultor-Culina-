@@ -14,10 +14,10 @@ import * as Friends from './friends.js';
 import * as Account from './account.js';
 import * as Tour from './tour.js';
 import * as Kochen from './kochen.js';
-import { parseIngredient } from './mengen.js';
+import { parseIngredient, unitText } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.23.6';
+export const APP_VERSION = '0.23.7';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -51,13 +51,13 @@ function updateTabbar() {
 }
 
 // Mengen schön: 0,5 → ½, 1,25 → 1¼
-const FRAC = [[0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾']];
+const FRAC = [[0.125, '⅛'], [0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾']];
 function fmtAmount(a) {
   if (!a) return '';
   const whole = Math.floor(a + 1e-9);
   const rest = a - whole;
   if (rest < 0.03) return String(whole);
-  const f = FRAC.find(([v]) => Math.abs(rest - v) < 0.04);
+  const f = FRAC.find(([v]) => Math.abs(rest - v) < (v === 0.125 ? 0.01 : 0.04)); // 0,1 ist noch kein Achtel
   if (f && a < 20) return `${whole || ''}${f[1]}`;
   return (Math.round(a * (a < 10 ? 10 : 1)) / (a < 10 ? 10 : 1)).toLocaleString(I18n.locale());
 }
@@ -81,8 +81,9 @@ const servingText = (r, n = r.servings) => (n ? pl(n, r.pieces ? 'piece' : 'port
 function amountText(r, i, want = r.servings || 0) {
   const a = amountFor(r, i, want);
   const from = fmtAmount(a);
-  const to = a && i.amountMax > i.amount && !i.amounts ? fmtAmount(scaleAmount({ ...i, amount: i.amountMax }, a / i.amount)) : '';
-  return [i.about && from ? t('about_short') : '', to && to !== from ? `${from}–${to}` : from, i.unit].filter(Boolean).join(' ');
+  const most = a && i.amountMax > i.amount && !i.amounts ? scaleAmount({ ...i, amount: i.amountMax }, a / i.amount) : 0;
+  const to = fmtAmount(most);
+  return [i.about && from ? t('about_short') : '', to && to !== from ? `${from}–${to}` : from, unitText(i.unit, most || a)].filter(Boolean).join(' ');
 }
 // {1 TL|1,5 TL|2 TL} in Schritten → Wert der gewählten Spalte
 const stepText = (s, column = 0) => String(s.text || '').replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => {
@@ -1890,7 +1891,7 @@ function viewShopping() {
   const done = list.filter((x) => x.done);
   const row = (x) => `<li><button type="button" class="ing ${x.done ? 'have' : ''}" data-act="shop-toggle" data-id="${esc(x.id)}" aria-pressed="${!!x.done}">
       <span class="tick" aria-hidden="true">${icon.check}</span>
-      <span class="amt">${esc([fmtAmount(x.amount), x.unit].filter(Boolean).join(' '))}</span>
+      <span class="amt">${esc([fmtAmount(x.amount), unitText(x.unit, x.amount)].filter(Boolean).join(' '))}</span>
       <span class="nm">${esc(x.name)}${x.from?.length ? `<small>${esc(x.from.join(', '))}</small>` : ''}</span></button></li>`;
   const pct = list.length ? Math.round((done.length / list.length) * 100) : 0;
   const sub = list.length
@@ -1928,7 +1929,7 @@ function addToShopping(r, want, skip) {
   return added;
 }
 function shoppingText() {
-  return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), x.unit, x.name].filter(Boolean).join(' ')}`).join('\n');
+  return shopping().filter((x) => !x.done).map((x) => `- ${[fmtAmount(x.amount), unitText(x.unit, x.amount), x.name].filter(Boolean).join(' ')}`).join('\n');
 }
 
 // ---------- Erscheinungsbild (Hell / Dunkel / System)
