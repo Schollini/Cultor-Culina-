@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage } from './helfer.mjs';
-import { cleanRecipeLink, extractLinkInput, facebookPost, facebookView, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
+import { cleanRecipeLink, extractLinkInput, facebookPost, facebookView, fetchTikTokMeta, instagramEmbeds, instagramPost, recipeFromLink, recipeLinkIn, setKey, sharedInputFromQuery, youTubeId } from '../../js/ai.js';
 
 test('YouTube-Teilen-Kennungen gehen verloren, Video-ID, Startzeit und Playlist bleiben', () => {
   const { url, extraText } = extractLinkInput('Probier das https://youtu.be/abcdefghijk?si=test&t=24');
@@ -152,4 +152,22 @@ test('Android: bei ungültiger oder fehlender Adresse zuerst Text, sonst Titel v
   }
   assert.equal(share({ 'share-title': url, 'share-text': 'Ein Rezept' }), url + ' Ein Rezept');
   assert.equal(share({ 'share-url': 'kaputt' }), '');
+});
+
+test('Von vielen Links unter einem Video führt nur einer zum Rezept', () => {
+  const blog = 'https://kueche.example/2016/07/02/naan-indisches-brot/';
+  assert.equal(recipeLinkIn(`Mein Kochbuch findest du hier:\n\nThalia: https://www.thalia.de/shop/home/artikeldetails/A1071531478\n\nRezept: ${blog}\n\nMusik: http://incompetech.com/music/`, 'NAAN - Indisches Brot'), blog);
+  assert.equal(recipeLinkIn(`** FULL WRITTEN RECIPE: **\n${blog}\n\n** COOKBOOKS! **\nhttps://kueche.example/cookbook/`, 'Naan'), blog);
+  assert.equal(recipeLinkIn('Das ganze Rezept zum Nachlesen:\nhttps://koch.example/blogs/rezepte/kartoffelgratin\n\nAlle 1.000 Rezepte zum Nachkochen:\nhttps://koch.example/blogs/rezepte', 'Kartoffelgratin'), 'https://koch.example/blogs/rezepte/kartoffelgratin');
+  assert.equal(recipeLinkIn('Link zum Rezept: https://bit.ly/2y4XwLW\nSUBSCRIBE: http://bit.ly/1mk8ehM', 'Gulasch'), 'https://bit.ly/2y4XwLW');
+  assert.equal(recipeLinkIn('Lecker!\nhttps://koch.example/spicy-asian-noodle-soup/', 'Spicy Noodle Soup'), 'https://koch.example/spicy-asian-noodle-soup/');
+  for (const x of [
+    'Lizenz: https://creativecommons.org/licenses/by/4.0/\nQuelle: http://incompetech.com/music/',
+    'SUBSCRIBE: http://bit.ly/1mk8ehM\nWEBSITE: http://www.koch.example',
+    '📓 Mein Kochbuch: https://buch.example/p/kochbuch-feierabend\n10 % Rabatt mit dem Code: https://messer.example?sca_ref=7894066.jhc8',
+    'Группа Вконтакте - https://vk.com/recepti_eda\nМой Дзен https://zen.yandex.ru/id/5e7edab3d7d06471069d436f',
+    'Buy Me A Coffee: https://www.buymeacoffee.com/nikki',
+    'Hier der Link zur Umrechnungstabelle:\nhttps://backen.example/rezepte/ratgeber/backform-umrechner',
+    'ganz ohne Link',
+  ]) assert.equal(recipeLinkIn(x, 'Saftiger Auflauf'), '', x);
 });

@@ -352,3 +352,21 @@ test('Seltene Einheiten und Smileys am Ende', () => pruefe([
   ['30 g Mehl ‼', 30, 0, 'g', 'Mehl', ''],
   ['Teig (für 1 Blech)', 0, 0, '', 'Teig', 'für 1 Blech'],
 ]));
+
+test('Punktreihen, „Ein Päckchen …“, Kilo mit drei Stellen und Becher auf Russisch', () => pruefe([
+  ['Мука пшеничная...............1 кг', 1, 0, 'кг', 'Мука пшеничная', ''],
+  ['Мясо (говядина)...............1кг200 гр', 1200, 0, 'г', 'Мясо', 'говядина'],
+  ['Вода ..........................420- 450 мл', 420, 450, 'мл', 'Вода', ''],
+  ['Красный перец молотый.1 ст.л', 1, 0, 'ст. л.', 'Красный перец молотый', ''],
+  ['Mehl Type 405 ... 500 g', 500, 0, 'g', 'Mehl Type 405', ''],
+  ['Телятина ..................1,500 кг', 1.5, 0, 'кг', 'Телятина', ''],
+  ['1.125 kg Kartoffeln', 1125, 0, 'g', 'Kartoffeln', ''],
+  ['1.500 g Mehl', 1500, 0, 'g', 'Mehl', ''],
+  ['Мука 3 кружки', 3, 0, 'кружки', 'Мука', ''],
+  ['Ein Päckchen Vanillezucker', 1, 0, 'Päckchen', 'Vanillezucker', ''],
+  ['eine kleine Dose Mais', 1, 0, 'Dose', 'Mais', 'klein'],
+  ['einen Esslöffel Öl', 1, 0, 'EL', 'Öl', ''],
+  ['Один стакан муки', 1, 0, 'стакан', 'муки', ''],
+  ['Ein Klassiker aus Omas Küche', 0, 0, '', 'Ein Klassiker aus Omas Küche', ''],
+  ['Ein Stück Heimat', 0, 0, '', 'Ein Stück Heimat', ''],
+]));
