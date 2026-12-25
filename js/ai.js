@@ -1544,7 +1544,7 @@ async function askAboutImages(blobs, prompt, fields, { timeoutMs, more = {}, lik
 
 // Wie das fertige Gericht aussieht, auf Englisch für die Bild-KI. Der Name allein genügt ihr nicht: Er ist manchmal
 // erfunden, oder sie kennt das Gericht nicht („Reispapier“ wurde zu Hähnchen in einer Schüssel).
-const LOOKS = 'looks: auf Englisch in 8 bis 14 Wörtern, wie das fertige Gericht aussieht, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, sichtbare Hauptzutaten, Soße und Belag, z. B. „golden baked rice paper rolls filled with chicken and cheese, topped with chives“.';
+const LOOKS = 'looks: auf Englisch in 8 bis 14 Wörtern, wie das fertige Gericht aussieht, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
 const LOOKS_NOT = 'Nur das Essen, kein Besteck, keine Personen, keine Schrift, keine Markennamen.';
 const aboutDish = (recipe) => {
   const [zutaten, schritte] = [mainIngredients(recipe, 14), stepsOf(recipe)];
@@ -1616,8 +1616,8 @@ export async function checkCovers(blobs, recipe, { like = null, looks = '', time
     'cropped: true, wenn der Bildrand so viel vom Gericht wegnimmt, dass man nicht erkennt, was es ist oder wie es angerichtet ist. In Stücke geschnittenes Essen ist damit nicht gemeint.',
     'odd: true, wenn ein Fehler der Bildbearbeitung zu sehen ist: Essen schwebt oder steht unmöglich in der Luft, Geschirr oder Besteck ist verformt, Teile sind verschmolzen, Schatten sind unmöglich, Reste von entfernten Dingen. Ein hoher Stapel, grobes oder unordentliches Essen und ungewöhnliche Gerichte sind kein Fehler.',
     like
-      ? 'match: 0–10, wie gut das Essen mit dem im Vergleichsbild übereinstimmt: dieselbe Art Gericht, dieselbe Form, dieselben sichtbaren Zutaten. Geschirr, Tisch, Menge, Licht und Blickwinkel zählen nicht. Höchstens 3, wenn es ein anderes Gericht ist, zum Beispiel Fleischstücke in einer Schüssel statt gefüllter Rollen.'
-      : `match: 0–10, wie gut das Gericht zum Rezept passt.${looks ? ' Höchstens 3, wenn es ein anderes Gericht ist oder eine andere Form hat, zum Beispiel Fleischstücke in einer Schüssel statt gefüllter Rollen.' : ''}`,
+      ? 'match: 0–10, wie gut das Essen mit dem im Vergleichsbild übereinstimmt: dieselbe Art Gericht, dieselbe Form, dieselben sichtbaren Zutaten. Geschirr, Tisch, Menge, Licht und Blickwinkel zählen nicht. Höchstens 3, wenn es ein anderes Gericht ist, auch wenn einige Zutaten gleich sind, zum Beispiel eine Suppe statt eines Auflaufs.'
+      : `match: 0–10, wie gut das Gericht zum Rezept passt.${looks ? ' Höchstens 3, wenn es ein anderes Gericht ist, auch wenn einige Zutaten gleich sind, zum Beispiel eine Suppe statt eines Auflaufs.' : ''}`,
     'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt.',
     'dish: Box [ymin, xmin, ymax, xmax], 0–1000, um das Gericht samt Teller, Schüssel, Form oder Brett.',
   ].join('\n'), {
