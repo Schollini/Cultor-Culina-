@@ -849,12 +849,19 @@ const SIGNATURE_PARAM = /^(?:signature|sig|x-amz-signature|x-goog-signature)$/;
 const SHARE_PARAMS = [
   [/(?:^|\.)(?:youtube\.com|youtu\.be)$/, /^(?:si|pp|feature)$/],
   [/(?:^|\.)instagram\.com$/, /^(?:igsh|igshid|ig_\w+|img_index|hl|dmpr|knvt|xmt|rcm|e|g)$/],
+  [/(?:^|\.)facebook\.com$/, /^(?:mibextid|rdid|share_url|sfnsn|wtsid|refsrc|extid|ref|_rdr|__\w+)(?:\[\d+\])?$/],
   [/(?:^|\.)tiktok\.com$/, /^(?:_r|_t|is_from_webapp|sender_device|web_id|share_app_id|share_link_id|share_iid|social_share_type|u_code|user_id|sec_user_id|timestamp)$/],
 ];
+
+// Manche Links führen erst über eine Zwischenseite: google.com/url?q=…, l.facebook.com/l.php?u=…. Ihr Ziel steht in der Adresse
+const DETOUR = [[/^(?:www\.)?google\.[a-z.]{2,6}$/, /^\/url$/], [/^lm?\.(?:facebook|instagram)\.com$/, /^\/(?:l\.php)?$/], [/(?:^|\.)youtube\.com$/, /^\/redirect$/]];
+const detourTarget = ({ hostname, pathname, searchParams }) => (DETOUR.some(([host, path]) => host.test(hostname) && path.test(pathname)) ? ['q', 'u', 'url'].map((k) => searchParams.get(k)).find((x) => /^https?:\/\//i.test(x || '')) : '') || '';
 
 // Bekannte Tracking- und Teilen-Parameter entfernen. Restliche URL unverändert lassen.
 export function cleanRecipeLink(raw) {
   if (typeof raw !== 'string') return raw;
+  const amp = raw.match(/^https?:\/\/(?:www\.)?google\.[a-z.]{2,6}\/amp\/s\/([^/?#]+\.[^?#]+)/i);
+  if (amp) return `https://${amp[1]}`;
   const hash = raw.indexOf('#');
   const base = hash < 0 ? raw : raw.slice(0, hash);
   const q = base.indexOf('?');
@@ -862,6 +869,8 @@ export function cleanRecipeLink(raw) {
   let url;
   try { url = new URL(raw); } catch { return raw; }
   if (!/^https?:$/.test(url.protocol)) return raw;
+  const target = detourTarget(url);
+  if (target) return cleanRecipeLink(target);
   const host = url.hostname.replace(/\.$/, '');
   const shareParam = SHARE_PARAMS.find(([domain]) => domain.test(host))?.[1];
   // Nur Parameternamen dekodieren, damit die übrigen Werte bytegenau erhalten bleiben.
@@ -969,6 +978,57 @@ async function readInstagram(url, extraText, { onStage, signal }) {
   }
   if (!extraText && !meta?.desc) return { recipe: { isRecipe: false, problem: meta?.gone ? tr_('post_gone', { app }) : tr_('site_blocked', { host: app }) }, model: '' };
   return readPost(meta, extraText, { app, onStage, signal });
+}
+
+// Facebook: Ein Video zeigt seinen Text auf der eigenen Seite, Fotos und Beiträge zeigen ihn in der Ansicht zum Einbetten.
+// Leer bei Teilen-Links: Wohin sie führen, verrät erst ihr Aufruf. Anmeldeseite und Videofenster nennen die eigentliche Adresse.
+const isFacebookUrl = (url) => { try { return /(?:^|\.)(?:facebook\.com|fb\.com|fb\.watch)$/i.test(new URL(url).hostname); } catch { return false; } };
+const FACEBOOK_EMBED = 'https://www.facebook.com/plugins/post.php?show_text=true&href=';
+export function facebookView(url) {
+  if (!isFacebookUrl(url)) return '';
+  const { pathname, searchParams: param } = new URL(url);
+  const inner = param.get('next') || (pathname === '/plugins/video.php' && param.get('href'));
+  if (inner) return facebookView(inner);
+  const video = pathname.match(/\/(?:videos|reels?)\/(?:.*\/)?(\d{6,})/)?.[1] || (/^\/watch\b/.test(pathname) && param.get('v'));
+  if (video) return `https://www.facebook.com/reel/${video}/`;
+  const post = pathname.match(/^(.*\/(?:posts|photos|permalink))\/(?:.*\/)?(\w{6,})\/?$/); // ohne die Wörter dazwischen, mit ihnen findet Facebook den Beitrag nicht
+  if (post) return FACEBOOK_EMBED + encodeURIComponent(`https://www.facebook.com${post[1]}/${post[2]}`);
+  return /^\/(?:photo|permalink|story)\b/.test(pathname) ? FACEBOOK_EMBED + encodeURIComponent(url) : '';
+}
+// Der Text eines Beitrags aus einer dieser Ansichten. Leer, wenn Facebook ihn nicht oder nur gekürzt zeigt
+export function facebookPost({ url, text, summary }) {
+  const rows = String(text || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const isCount = (x) => /^\+?\d[\d.,]*(?: (?:Tsd|Mio)\.)?$/.test(x);
+  if (url.includes('/plugins/')) { // Name, „vor 3 Tagen“, der Text, darunter Zahlen. „...“ steht dort, wo Facebook einen langen Text einklappt
+    const end = rows.findIndex((x) => /^(?:mehr ansehen|see more|kommentieren|comment)$/i.test(x));
+    const body = rows.slice(2, end < 0 ? rows.length : end);
+    while (body.length && isCount(body[body.length - 1])) body.pop();
+    return body.join('\n').replace(end < 0 ? '' : / ?\.\.\.$/m, '').replace(/https?:\/\/\S*…\S*/g, '').trim();
+  }
+  // Der Text eines Videos steht in einer einzigen Zeile unter „Folgen“, sein Anfang aber noch einmal mit allen Umbrüchen
+  const [, line = ''] = rows.slice(rows.findIndex((x) => /^(?:folgen|follow|подписаться)$/i.test(x)));
+  const all = String(summary || '').trim();
+  const start = all.replace(/\s*(?:…|\.{3})$/, '');
+  if (!line || isCount(line) || /^(?:tippen, um|tap to) /i.test(line)) return start === all ? all : '';
+  const same = line.match(new RegExp(start.split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*')));
+  return same ? `${line.slice(0, same.index)}${start}${line.slice(same.index + same[0].length)}` : line;
+}
+async function readFacebook(url, extraText, { onStage, signal }) {
+  const app = 'Facebook';
+  let view = facebookView(url) || url;
+  let post = null;
+  let desc = '';
+  for (let i = 0; view && i < 4 && !desc; i += 1) {
+    const { page } = await loadPage(view, { timeoutMs: 8000, signal });
+    if (!page) break;
+    post = page;
+    const next = facebookView(page.url); // bei Teilen-Links erst jetzt bekannt
+    if (page.url.includes('/plugins/post.php') || (next === view && !page.url.includes('/login'))) desc = facebookPost(page);
+    const again = next === view && /browser/i.test(page.text) && page.text.length < 200; // „Dieser Browser wird nicht unterstützt“: beim zweiten Mal klappt es
+    view = again || next !== view ? next : '';
+  }
+  if (!extraText && !desc) return { recipe: { isRecipe: false, problem: tr_(post ? 'post_hidden' : 'site_blocked', { app, host: app }) }, model: '' };
+  return { pageImages: pageImages(post), ...(await readPost({ desc }, extraText, { app, onStage, signal })) };
 }
 
 // Rezept-Webseite über den eigenen Worker lesen (schnell, ohne KI): der Rezept-Block der Seite (schema.org) und ihr Text.
@@ -1226,9 +1286,10 @@ export function recipeLinkHost(link) {
   if (isTikTokUrl(link)) return 'TikTok';
   if (youTubeId(link)) return 'YouTube';
   if (isInstagramUrl(link)) return 'Instagram';
+  if (isFacebookUrl(link)) return 'Facebook';
   try { const u = new URL(link); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : ''; } catch { return ''; }
 }
-// Beitrag bei TikTok oder Instagram: Text, vielleicht Fotos (loadSlides) und ein Link zum Rezept, in dieser Reihenfolge
+// Beitrag bei TikTok, Instagram oder Facebook: Text, vielleicht Fotos (loadSlides) und ein Link zum Rezept, in dieser Reihenfolge
 async function readPost(meta, extraText, { app, loadSlides, onStage, signal }) {
   const text = joinTexts([meta?.desc || meta?.title, extraText]);
   const link = tikTokRecipeLink(text);
@@ -1321,6 +1382,7 @@ async function readYouTube(id, meta, extraText, { onStage, signal }) {
 async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
   if (isTikTokUrl(url)) return readPost(meta, extraText, { app: 'TikTok', loadSlides, onStage, signal });
   if (isInstagramUrl(url)) return readInstagram(url, extraText, { onStage, signal });
+  if (isFacebookUrl(url)) return readFacebook(url, extraText, { onStage, signal });
   const yt = youTubeId(url);
   if (yt) return readYouTube(yt, meta, extraText, { onStage, signal });
 
