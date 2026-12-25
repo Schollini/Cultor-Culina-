@@ -273,7 +273,7 @@ const templates = (seen) => {
 // Wie das Gericht aussieht: in Worten für die Bild-KI (dishName, looks), als Bild für die Endkontrolle (like). Daran misst
 // sie, ob ein gemaltes Bild wirklich dieses Gericht zeigt. Ein Bild von der Zubereitung taugt dafür nicht
 async function model(seen, recipe) {
-  const { dishName, looks } = seen.find((v) => finished(v) && v.looks) || seen.find((v) => v.looks) || await AI.dishLooks(recipe);
+  const { dishName, looks } = seen.find((v) => finished(v) && v.looks) || await AI.dishLooks(recipe);
   const [best] = seen.filter((v) => finished(v) && v.wide).sort(byWorth((v) => v.appeal * 1.5 - v.wide.cost * 0.15));
   return {
     dishName,

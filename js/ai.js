@@ -1544,7 +1544,7 @@ async function askAboutImages(blobs, prompt, fields, { timeoutMs, more = {}, lik
 
 // Was für ein Gericht es ist (dishName) und wie es fertig aussieht (looks), auf Englisch für die Bild-KI. Der Name des
 // Rezepts genügt ihr nicht: Er ist manchmal nur ein Satzrest, oder sie kennt das Gericht nicht.
-const LOOKS = 'dishName: auf Englisch in 2 bis 5 Wörtern, was für ein Gericht es ist, z. B. „blueberry pancakes“. looks: auf Englisch in 8 bis 14 Wörtern, wie das fertige Gericht aussieht, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
+const LOOKS = 'dishName: auf Englisch in 2 bis 5 Wörtern, was für ein Gericht es ist, z. B. „blueberry pancakes“. looks: auf Englisch in 8 bis 14 Wörtern, wie das Gericht aussieht, wenn es fertig zubereitet serviert wird, als Auftrag für einen Food-Fotografen: Art des Gerichts, Form, Garzustand (nie roh, außer man isst es so), sichtbare Hauptzutaten, Soße und Belag, z. B. „tall stack of thick fluffy pancakes, topped with blueberries and maple syrup“.';
 const LOOKS_NOT = 'Nur das Essen, kein Besteck, keine Personen, keine Schrift, keine Markennamen.';
 const aboutDish = (recipe) => {
   const [zutaten, schritte] = [mainIngredients(recipe, 14), stepsOf(recipe)];
@@ -1553,7 +1553,7 @@ const aboutDish = (recipe) => {
 const LOOKS_FIELDS = { dishName: { type: 'string' }, looks: { type: 'string' } };
 const plainWords = (s) => String(s || '').replace(/[^\p{L}\p{N}\s,'&()-]/gu, ' ').replace(/\s+/g, ' ').trim();
 const looksIn = (data) => ({ dishName: plainWords(data?.dishName), looks: plainWords(data?.looks) });
-// Ohne Bild: aus Zutaten und Schritten
+// Ohne Bild vom fertigen Gericht: aus Zutaten und Schritten. Bilder von rohen Zutaten führten hier in die Irre
 export async function dishLooks(recipe, { timeoutMs = 30000 } = {}) {
   const prompt = [`${aboutDish(recipe)}.`, 'Der Name kann unpassend sein, dann zählen Zutaten und Zubereitung.', `${LOOKS} ${LOOKS_NOT}`, 'images: leere Liste.'].join('\n');
   return looksIn(await askAboutImages([], prompt, {}, { timeoutMs, more: LOOKS_FIELDS }));
@@ -1576,7 +1576,7 @@ export async function viewPhotos(blobs, recipe, { web = false, timeoutMs = 45000
     'dish: das Essen samt Teller, Schüssel, Form, Pfanne oder Brett, auf dem es liegt. food: nur das Essen selbst. Liegen mehrere Stücke zusammen, eine Box um alle.',
     'things: jedes störende Teil mit eigener Box. text = nachträglich eingeblendete Schrift, Untertitel, Zahlen (je Block eine Box, mit Hintergrundkasten, falls einer da ist); logo = Wasserzeichen, Kanalname, TikTok-Zeichen; sticker = Emoji, Pfeil, Schildchen; app = Knöpfe, Zahlen und Leisten einer App; skin = sichtbare Haut: Finger, Hand, Arm; clothes = Kleidung an einem Menschen; face = Gesicht, Haare, Kopf; cutlery = Besteck, Löffel, Pfannenwender ohne Hand; packaging = Verpackung. Handtuch, Serviette, Brett, Deko und Gewürze stören nicht, nenne sie nicht.',
     `appeal: 1–10, wie appetitlich das Essen aussieht${web ? ', so streng wie für das Titelbild eines Kochbuchs: höchstens 4 bei unscharf, dunkel, farbstichig oder Schnappschuss' : ''}.`,
-    ...(web ? [] : [`Dazu einmal für alle Bilder ${LOOKS} Ist es auf einem Bild zu sehen, beschreib es so, wie es dort aussieht, sonst nach Zutaten und Zubereitung. ${LOOKS_NOT}`]),
+    ...(web ? [] : [`Dazu einmal für alle Bilder ${LOOKS} Ist das fertige Gericht auf einem Bild zu sehen, beschreib es so, wie es dort aussieht. ${LOOKS_NOT}`]),
   ].join('\n'), {
     seen: { type: 'string' },
     stage: { type: 'string', enum: ['finished', 'cooking', 'raw', 'none'] },
@@ -1620,7 +1620,7 @@ export async function checkCovers(blobs, recipe, { like = null, looks = '', time
     like
       ? 'match: 0–10, wie gut das Essen mit dem im Vergleichsbild übereinstimmt: dieselbe Art Gericht, dieselbe Form, dieselben sichtbaren Zutaten. Geschirr, Tisch, Menge, Licht und Blickwinkel zählen nicht. Höchstens 3, wenn es ein anderes Gericht ist, auch wenn einige Zutaten gleich sind, zum Beispiel eine Suppe statt eines Auflaufs.'
       : `match: 0–10, wie gut das Gericht zum Rezept passt.${looks ? ' Höchstens 3, wenn es ein anderes Gericht ist, auch wenn einige Zutaten gleich sind, zum Beispiel eine Suppe statt eines Auflaufs.' : ''}`,
-    'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt.',
+    'appeal: 1–10, wie appetitlich und einladend das Bild als Titelbild wirkt. Höchstens 3, wenn das Essen noch roh oder nicht fertig zubereitet ist, obwohl man es so nicht isst.',
     'dish: Box [ymin, xmin, ymax, xmax], 0–1000, um das Gericht samt Teller, Schüssel, Form oder Brett.',
   ].join('\n'), {
     seen: { type: 'string' }, people: { type: 'boolean' }, writing: { type: 'boolean' }, icons: { type: 'boolean' }, cropped: { type: 'boolean' }, odd: { type: 'boolean' },
