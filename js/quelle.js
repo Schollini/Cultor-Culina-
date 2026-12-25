@@ -163,6 +163,7 @@ const spellCheck = (s) => {
   return right ? `${word === word.toUpperCase() ? right.toUpperCase() : capital(right)}${tail}` : s;
 };
 // Wörter, die nur allein in der Zeile eine Überschrift sind: „Ablauf“, „Los geht’s!“, „Состав:“
+const LONE_START = /^(?:meng|malz|сост|ингр|что|das ist|drin|die (?:h|d|u)|der a|herst|durchf|umset|ablauf|proced|prep|how|шаги|процес|приступ|yap|und |jetzt|nun|dann|los|geht|so )/i;
 const LONE_HEAD = [
   ['ingr', rx(/^(?:mengen(?:angaben)?|malzeme|состав|ингр|что взять|das ist (?:alles )?drin|drin (?:ist|sind))$/iu)],
   ['step', rx(/^(?:(?:die )?(?:herstellung|durchführung|umsetzung)|(?:der )?ablauf|procedure|prep|how to|шаги|процесс|приступаем|yapılış|und jetzt|(?:und |jetzt |nun |dann )?(?:los geht[’']?s|geht (?:es|[’']?s) los)|(?:und )?so mach(?:t|en|e)? (?:ihr|du|ich|wir|man)(?: es| das|[’']?s)?)$/iu)],
@@ -174,9 +175,9 @@ function heading(all) {
   const s = spellCheck(bare(line.replace(/^##\s+/, '').replace(/\s*https?:\/\/\S*\s*$/i, '')).replace(/(^|[^\p{L}])((?:\p{L} ){3,}\p{L})(?!\p{L})/gu, (_, a, b) => a + b.replace(/ /g, '')));
   if (!s || BUTTON.test(s) || (!marked && CAPTION.test(s))) return null;
   if (/[:?]\P{L}*$/u.test(s) && words(s) <= 8 && ANNOUNCE.test(s.replace(/\s*[:?]\P{L}*$/u, ''))) return { sec: 'ingr', group: '', rest: '' };
-  const lone = words(s) <= 6 && LONE_HEAD.find(([, re]) => re.test(s.replace(/\P{L}*$/u, '')));
+  const lone = s.length < 50 && LONE_START.test(s) && LONE_HEAD.find(([, re]) => re.test(s.replace(/\P{L}*$/u, '')));
   if (lone) return { sec: lone[0], group: '', rest: '' };
-  const [, forPart, orPart] = s.match(NEED_FOR) || [];
+  const [, forPart, orPart] = (/(?:brauch|benötig|verwend|nehm|nimm|nutz).*:|(?:brauch|benötig|verwend|nehm|nimm|nutz).* für/i.test(s) && s.match(NEED_FOR)) || [];
   if (forPart || orPart) return { sec: 'ingr', group: capital(forPart || orPart), rest: '' };
   if (/^(?:außerdem|sonstiges|zusätzlich|дополнительно)$/iu.test(s)) return { sec: '', group: capital(s), rest: '' };
   if (/:\P{L}*$/u.test(s) && LAYER_HEAD.test(s)) return { sec: '', group: capital(s.replace(/\s*:\P{L}*$/u, '').replace(/^\d{1,2}[.)] (?=(?:слои|шари|schichten|layers))/iu, '')), rest: '' }; // „1 слой:“
