@@ -10,6 +10,16 @@ function load(blob) {
 }
 const toBlob = (c, q = 0.85) => new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Foto konnte nicht verarbeitet werden.'))), 'image/jpeg', q));
 
+// Ein langes Bildschirmfoto (eine ganze Seite am Stück) wäre verkleinert nicht mehr lesbar. Es kommt in Stücken, die sich etwas überlappen
+export async function readable(blob, max) {
+  const { img, url } = await load(blob);
+  const long = img.naturalHeight / img.naturalWidth; // ein einzelner Handy-Bildschirm hat höchstens 2,4
+  URL.revokeObjectURL(url);
+  const n = long > 2.7 ? Math.min(8, Math.ceil(long / 2)) : 1;
+  const edge = n > 1 ? 80 / long : 0; // gut eine Zeile Text
+  return Promise.all(Array.from({ length: n }, (_, k) => shrink(blob, max, n > 1 ? [(k * 1000) / n - edge, 0, ((k + 1) * 1000) / n + edge, 1000] : null)));
+}
+
 // Auf höchstens max Pixel an der langen Seite verkleinern; crop = Ausschnitt in 0–1000 [ymin, xmin, ymax, xmax]
 // rotate: 90, 180 oder 270 Grad im Uhrzeigersinn (schräg fotografierte Rezeptkarten)
 export async function shrink(blob, max = 1600, crop = null, q = 0.85, rotate = 0) {

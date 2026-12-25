@@ -24,22 +24,22 @@ try {
   await p.evaluate(() => { localStorage.setItem('culina.geminiKey', 'test'); });
   await p.reload();
   const seiten = await p.evaluate(async () => {
-    const seite = async (farbe) => {
+    const seite = async (farbe, breit = 1800, hoch = 2400) => {
       const c = document.createElement('canvas');
-      c.width = 1800; c.height = 2400;
+      c.width = breit; c.height = hoch;
       const x = c.getContext('2d');
-      x.fillStyle = farbe; x.fillRect(0, 0, 1800, 2400);
+      x.fillStyle = farbe; x.fillRect(0, 0, breit, hoch);
       const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
       return [...new Uint8Array(await b.arrayBuffer())];
     };
-    return [await seite('#d9a066'), await seite('#8fbc6a')];
+    return [await seite('#d9a066'), await seite('#8fbc6a'), await seite('#d9a066', 1080, 6000)];
   });
   await p.setInputFiles('#photo-input', []).catch(() => {});
   // Über das Plus: Fotos wählen und lesen lassen
   await p.evaluate(() => { document.querySelector('[data-act="add"]')?.click(); });
   await p.locator('[data-act="add-photo"]').first().click();
   await p.locator('[data-c="gallery"]').waitFor();
-  await p.setInputFiles('#photo-input', seiten.map((b, k) => ({ name: `seite${k}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(b) })));
+  await p.setInputFiles('#photo-input', seiten.slice(0, 2).map((b, k) => ({ name: `seite${k}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(b) })));
   await p.locator('[data-c="read"]:enabled').click();
   await p.locator('[data-act="job-keep"]').waitFor();
   ok('Beide Fotos gingen an die KI', bilder === 2, bilder);
@@ -102,6 +102,20 @@ try {
   await p.waitForFunction(() => document.querySelector('.r-title')?.textContent === 'Lasagne', null, { timeout: 20000 });
   const danach = await alleRezepte();
   ok('Das fertige Rezept ersetzt den gespeicherten Link', danach.length === 2 && danach.some((x) => x.id === kurz.id && x.title === 'Lasagne' && !x.noAi && !x.incomplete && x.steps.length === 2), JSON.stringify(danach.map((x) => [x.title, x.noAi, x.incomplete])));
+
+  // Ein langes Bildschirmfoto, auf dem die Schritte fehlen
+  antwort = { ...rezept, title: 'Kürbissuppe', steps: [], complete: false, recipes: 1, problem: 'Die Schritte sind nicht zu sehen.' };
+  await p.evaluate(() => { location.hash = '#/'; });
+  await p.locator('.fab[data-act="add"]').click();
+  await p.locator('[data-pick="photo"]').click();
+  await p.locator('[data-c="gallery"]').waitFor();
+  await p.setInputFiles('#photo-input', [{ name: 'lang.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(seiten[2]) }]);
+  await p.locator('[data-c="read"]:enabled').click();
+  await p.waitForFunction(() => document.querySelector('.r-title')?.textContent === 'Kürbissuppe', null, { timeout: 20000 });
+  ok('Ein langes Bildschirmfoto geht in lesbaren Stücken an die KI', bilder === 3, bilder);
+  const halb = await p.textContent('.recipe');
+  ok('Fehlt eine Seite, steht das da, mit dem Weg zum ganzen Rezept', /Rezept unvollständig/.test(halb) && /Die Schritte sind nicht zu sehen\. Fehlt eine Seite\? Wähle alle Fotos/.test(halb), halb.slice(0, 400));
+  await foto(p, 'fotos-unvollstaendig');
   ok('keine Fehler in der App', !fehler.length, fehler.join(' | '));
 } catch (e) { ok('Durchlauf', false, e.message); }
 await ende();

@@ -1313,6 +1313,23 @@ function checkAmount(i, line, mates, lines, lang, sameLang, certain) {
   return { ...i, amount: 0, amountMax: 0, about: false, unit: i.amount ? '' : i.unit };
 }
 
+// Fotos: Es gibt keinen Text zum Vergleichen. Die KI schreibt zu jeder Zutat erst die Zeile ab, wie sie dasteht (raw). Daraus liest die
+// App die Menge noch einmal selbst, so bleibt „2–3 EL“ ein Bereich. Ohne abgeschriebene Menge gilt die Antwort der KI
+export function checkCopied(all, { lang = 'de', language = lang } = {}) {
+  // Überlappen sich die Fotos, steht dieselbe Zeile zweimal da
+  const list = all.filter((i, k) => !tidy(i.raw) || !all.some((x, y) => y < k && ['raw', 'name', 'group', 'amount'].every((key) => tidy(x[key]) === tidy(i[key]))));
+  const copies = new Map();
+  list.forEach((i) => { const text = tidy(i.raw); if (text && !copies.has(text)) copies.set(text, { n: copies.size + 1, text, kind: 'ingr', item: parseIngredient(spelled(text)) }); });
+  const lines = [...copies.values()];
+  const plain = list.map(({ raw, ...i }) => ({ ...i, amount: Number(i.amount) || 0, amountMax: Number(i.amountMax) || 0, unit: tidy(i.unit), name: tidy(i.name) }));
+  return plain.map((i, k) => {
+    const line = copies.get(tidy(list[k].raw));
+    if (!line?.item?.amount) return i;
+    const checked = checkAmount(i, line, plain.filter((_, x) => copies.get(tidy(list[x].raw)) === line), lines, lang, language === lang, true);
+    return checked.amount ? checked : i;
+  });
+}
+
 // Steht im Zusatz nur noch einmal dieselbe Menge?
 const repeats = (i) => { const x = parseIngredient(`${i.note} x`); return x.name === 'x' && !x.note && x.amount > 0 && near(x.amount, i.amount) && near(x.amountMax, i.amountMax) && (!x.id || x.id === unitOf(i.unit).id); };
 // „Zwiebel(n)“ und „Ei(er)“ auflösen
@@ -1402,6 +1419,14 @@ function showFact(f, lang) {
 }
 
 // Zeiten eines Schritts prüfen: „15–20 Min.“ darf nicht zu 15 oder 17 werden, und keine Zeit aus der Vorlage darf fehlen
+// Fotos und Videos: Der Timer richtet sich nach der Zeit, die im Schritt steht. Zweimal derselbe Schritt ist einer
+export function checkTimers(steps, lang) {
+  return steps.filter((s, k) => !steps.some((x, y) => y < k && letters(x.text) === letters(s.text))).map(({ text, minutes }) => {
+    const step = { text, minutes, lines: [] };
+    if (factsIn(text).some((f) => f.kind === 'time')) checkTimes([step], [], lang, true);
+    return { text: step.text, minutes: step.minutes };
+  });
+}
 function checkTimes(steps, lines, lang, sameLang) {
   const facts = new Map(lines.map((l) => [l.n, factsIn(l.text)]));
   const anywhere = [...facts.values()].flat().filter((f) => f.kind === 'time');

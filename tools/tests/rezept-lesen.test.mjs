@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
-import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
+import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromPhotos, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
 
 const TEXT = 'Zutaten:\n300 g Nudeln\n2-3 EL Tomatenmark\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln kochen.\n2. Zwiebel 3-4 Min. anbraten.\n3. Tomatenmark und Sahne dazugeben und servieren.';
 const rezept = (v, mehr = {}) => ({
@@ -151,6 +151,80 @@ test('TikTok-Fotobeitrag: Steht das Rezept im Text, werden die Bilder nicht gele
   assert.equal(b.recipe.title, 'Suppe');
   assert.equal(b.pages.length, 1);
   assert.deepEqual([geladen, rufe], [1, ['fotos']]);
+});
+
+const foto = () => new Blob(['x'], { type: 'image/jpeg' });
+const lesbar = () => { globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,eA=='; queueMicrotask(() => this.onload()); } }; };
+test('Foto: Die Mengen kommen aus der abgeschriebenen Zeile, Zutaten aus den Schritten bleiben, wie sie sind', async () => {
+  lesbar();
+  dienste(() => ({
+    isRecipe: true, title: 'Rührkuchen', language: 'de', servings: 12, complete: true, recipes: 1, servingOptions: [],
+    ingredients: [
+      { raw: '2–3 EL Zucker, gesiebt', name: 'Zucker', amount: 2.5, amountMax: 0, unit: 'EL', note: 'gesiebt' },
+      { raw: 'ca. 200 g Mehl', name: 'Mehl', amount: 200, amountMax: 0, unit: 'g' },
+      { raw: '1 ½ TL Backpulver', name: 'Backpulver', amount: 1, amountMax: 0, unit: 'TL' },
+      { raw: '1 Dose (400 g) Mais', name: 'Mais', amount: 400, amountMax: 0, unit: 'g' },
+      { raw: '1 cup milk', name: 'Milch', amount: 240, amountMax: 0, unit: 'ml' },
+      { raw: 'Salz', name: 'Salz', amount: 0, amountMax: 0, unit: '' },
+      { raw: '', name: 'Butter', amount: 1, amountMax: 0, unit: 'EL', group: 'Aus deiner Küche' },
+      null,
+    ],
+    steps: [{ text: 'Alles verrühren.' }, { text: 'Bei 180 °C 40 Minuten backen.', minutes: 40 }],
+  }));
+  const { recipe } = await recipeFromPhotos([foto()]);
+  assert.deepEqual(recipe.ingredients.map((i) => [i.amount, i.amountMax || 0, !!i.about, i.unit, i.name]), [
+    [2, 3, false, 'EL', 'Zucker'], [200, 0, true, 'g', 'Mehl'], [1.5, 0, false, 'TL', 'Backpulver'], [400, 0, false, 'g', 'Mais'], [240, 0, true, 'ml', 'Milch'], [0, 0, false, '', 'Salz'], [1, 0, false, 'EL', 'Butter'],
+  ]);
+  assert.deepEqual([recipe.incomplete, recipe.problem, 'raw' in recipe.ingredients[0]], [undefined, '', false]);
+});
+
+test('Foto: Spalten für mehrere Personenzahlen bleiben, wie die KI sie liest', async () => {
+  lesbar();
+  dienste(() => ({
+    isRecipe: true, title: 'Bowl', language: 'de', servings: 2, servingOptions: [2, 3, 4], complete: true, recipes: 1,
+    ingredients: [{ raw: 'Karotte 1 | 1,5 | 2 Stück', name: 'Karotte', amount: 1, unit: 'Stück', amounts: [1, 1.5, 2] }, { raw: 'Reis 150 g | 225 g | 300 g', name: 'Reis', amount: 150, unit: 'g', amounts: [150, 225, 300] }],
+    steps: [{ text: 'Reis kochen.' }, { text: 'Karotte raspeln.' }],
+  }));
+  const { recipe } = await recipeFromPhotos([foto()]);
+  assert.deepEqual(recipe.ingredients.map((i) => i.amounts), [[1, 1.5, 2], [150, 225, 300]]);
+  assert.deepEqual([recipe.servings, recipe.servingOptions], [2, [2, 3, 4]]);
+});
+
+test('Foto: Fehlen die Schritte, ist das Rezept unvollständig. Mehrere Rezepte auf der Seite werden gemeldet', async () => {
+  lesbar();
+  dienste(() => ({ isRecipe: true, title: 'Bowl', language: 'de', complete: false, recipes: 1, ingredients: [{ raw: '150 g Reis', name: 'Reis', amount: 150, unit: 'g' }], steps: [], problem: 'Die Schritte sind nicht zu sehen.' }));
+  const a = (await recipeFromPhotos([foto()])).recipe;
+  assert.deepEqual([a.isRecipe, a.incomplete, a.problem], [true, true, 'Die Schritte sind nicht zu sehen.']);
+  dienste(() => ({ isRecipe: true, title: 'Bowl', language: 'de', complete: true, recipes: 2, ingredients: [{ raw: '150 g Reis', name: 'Reis', amount: 150, unit: 'g' }], steps: [{ text: 'Reis kochen.' }] }));
+  const b = (await recipeFromPhotos([foto()])).recipe;
+  assert.deepEqual([b.incomplete, b.problem], [undefined, 'Das Original enthält 2 Rezepte. Hier ist nur eines davon.']);
+});
+
+test('Fotos, die sich überlappen: Doppelte Zeilen und Schritte kommen nur einmal ins Rezept', async () => {
+  lesbar();
+  const reis = { raw: '150 g Reis', name: 'Reis', amount: 150, unit: 'g', group: '' };
+  dienste(() => ({
+    isRecipe: true, title: 'Bowl', language: 'de', complete: true, recipes: 1, problem: 'Keine.',
+    ingredients: [reis, { raw: '1 Prise Salz', name: 'Salz', amount: 1, unit: 'Prise', group: 'Reis' }, reis, { raw: '1 Prise Salz', name: 'Salz', amount: 1, unit: 'Prise', group: 'Soße' }],
+    steps: [{ text: 'Reis kochen.' }, { text: 'Reis kochen.' }, { text: 'Servieren.' }],
+  }));
+  const { recipe } = await recipeFromPhotos([foto(), foto()]);
+  assert.deepEqual([recipe.ingredients.map((i) => `${i.name} ${i.group}`), recipe.steps.length, recipe.problem], [['Reis ', 'Salz Reis', 'Salz Soße'], 2, '']);
+});
+
+test('Foto: Der Timer richtet sich nach der Zeit im Schritt, ohne Zeitangabe bleibt er', async () => {
+  lesbar();
+  dienste(() => ({ isRecipe: true, title: 'Bowl', language: 'de', complete: true, recipes: 1, ingredients: [{ raw: '150 g Reis', name: 'Reis', amount: 150, unit: 'g' }], steps: [{ text: 'Reis 10–12 Minuten kochen.', minutes: 11 }, { text: 'Ruhen lassen.', minutes: 5 }, { text: '2 Stunden kalt stellen.', minutes: 2 }] }));
+  assert.deepEqual((await recipeFromPhotos([foto()])).recipe.steps.map((s) => s.minutes), [12, 5, 120]);
+});
+
+test('TikTok-Fotobeitrag: Stehen auf den Bildern nur Zutaten, holt sich die App die Schritte von der verlinkten Seite', async () => {
+  lesbar();
+  const rufe = dienste((v, { body }) => (body.contents[0].parts.some((p) => p.inline_data)
+    ? { isRecipe: true, title: 'Nudeln', language: 'de', complete: false, recipes: 1, ingredients: [{ raw: '300 g Nudeln', name: 'Nudeln', amount: 300, unit: 'g' }], steps: [] }
+    : rezept(v)), { '/page': { ok: true, status: 200, text: TEXT } });
+  const { recipe } = await recipeFromLink('https://www.tiktok.com/@koch/photo/1', { meta: { isPhoto: true, desc: 'So lecker! Das Rezept findest du auf https://blog.example/nudeln' }, loadSlides: async () => [foto()] });
+  assert.deepEqual([recipe.steps.length, recipe.incomplete, rufe], [3, undefined, ['fotos', '/page', 'text']]);
 });
 
 test('YouTube: erst die Beschreibung, das Video nur, wenn dort kein Rezept steht', async () => {
