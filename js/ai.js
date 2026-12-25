@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkCopied, checkRecipe, checkTimers, fillIn, germanAndEnglish, introOf, isWhole, languageOf, mainFood, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -731,7 +731,8 @@ const lacksParts = (recipe, data) => !recipe.ingredients.length || !recipe.steps
 function recipeWithoutAi(src) {
   const { others = 0, dish = '', ...own } = recipeFromSource(src, getLang()) || {};
   if (!own.ingredients) return null;
-  const title = dish || titleIn(src) || tr_('recipe_fallback');
+  const food = mainFood(own.ingredients);
+  const title = dish || titleIn(src) || (food.length > 1 ? tr_('recipe_with', { list: food.map((x) => (getLang() === 'de' ? x : x.charAt(0).toLowerCase() + x.slice(1))).join(', ') }) : tr_('recipe_fallback'));
   const intro = introOf(src.facts.description);
   const recipe = normRecipe({ ...own, isRecipe: true, title, description: plain(intro) === plain(title) ? '' : intro, servings: servingsIn(src)[0] || 0, yield: tinIn(src), prepMinutes: src.facts.prep, totalMinutes: src.facts.total });
   recipe.textLang = recipeLang({ ...recipe, textLang: '' });

@@ -50,9 +50,9 @@ const UNITS = [
   ['ml', 'ml|milliliter|millilit(?:er|re)s?', 'ml'], ['ml', 'мл|м[иі]лл?[иі]л[иі]тр(?:а|и|ов|ів)?', 'мл'], ['cl', 'cl', 'cl'], ['dl', 'dl', 'dl'],
   ['l', 'l|liter|lit(?:er|re)s?|litri|litros?|lt|ltr', 'l'], ['l', 'л|л[иі]тр(?:а|и|ов|ів)?', 'л'],
   ['tbsp', 'el|e[sß]{1,2}l(?:öffel)?', 'EL'], ['tbsp', 'tbsps?|tbl?s?|tablespoo?ns?', 'tbsp'], ['tbsp', 'с(?:т(?:ол(?:ов\\p{L}*)?)?)?[./\\\\-]? ?(?:лож\\p{L}*|л)', 'ст. л.'],
-  ['tbsp', 'yemek kaşığı|kaşık|yk|cucchiai(?:o)?|cuill[eè]res? à soupe|c\\. ?à ?s|c ?à ?s|càs|cucharadas?|łyż(?:ka|ki|ek)', 'EL'],
+  ['tbsp', 'yemek kaşığı|kaşık|yk|cucchiai(?:o)?|cuill[eè]res? à soupe|c\\. ?à ?s|c ?à ?s|càs|cucharadas?|łyż(?:ka|ki|ek)|msk|spsk', 'EL'],
   ['tsp', 'tl|teel|teelöffel|kaffeelöffel', 'TL'], ['tsp', 'tsps?|teaspoo?ns?', 'tsp'], ['tsp', 'ч(?:айн\\p{L}*)?[./\\\\-]? ?(?:лож\\p{L}*|л)', 'ч. л.'],
-  ['tsp', 'çay kaşığı|tatlı kaşığı|cucchiain[oi]|cuill[eè]res? à café|c\\. ?à ?c|c ?à ?c|càc|cucharaditas?|łyżecz(?:ka|ki|ek)', 'TL'],
+  ['tsp', 'çay kaşığı|tatlı kaşığı|cucchiain[oi]|cuill[eè]res? à café|c\\. ?à ?c|c ?à ?c|càc|cucharaditas?|łyżecz(?:ka|ki|ek)|tsk', 'TL'],
   ['cup', 'cups?'], ['cup', 'große tassen?|kleine tassen?|tassen?|tas'], ['cup', 'стакан(?:а|ов|чик\\p{L}*)?|склянк\\p{L}+|стак|ст'], ['cup', 'su bardağı|çay bardağı|bardak|bicchier[ei]|tazas?|szklan(?:ka|ki|ek)'],
   ['pint', 'pints?|pt'], ['quart', 'quarts?|qts?'], ['gallon', 'gallons?|gal'],
   ['floz', 'fl\\.? ?oz'], ['oz', 'oz|ounces?|unzen?'], ['lb', 'lbs?|pounds?'], ['pfund', 'pfund|pfd'],
@@ -68,7 +68,7 @@ const UNITS = [
   ['slice', 'scheiben?|slices?|wedges?|пласт\\p{L}*|ломти\\p{L}+|дол(?:ек|ьк\\p{L}+)|dilim|tranches?|rebanadas?|plast(?:er|ry|rów)'], ['sprig', 'zweige?|sprigs?|веточ\\p{L}+|гілоч\\p{L}+|вет(?:ок|к[аи])?|rametti?|gałązk\\p{L}+'],
   ['stalk', 'stangen?|stg|stängel|stiele?|stalks?|stems?|ribs?|cost[ae]|стеб(?:ель|л\\p{L}+)'], ['stick', 'sticks?|stiks?|палоч\\p{L}+'], ['pod', 'kapseln?|pods?|струч\\p{L}+'], ['leaf', 'blätter|blatt|leaves|leaf|лист(?:а|ов|ьев|ика|иков)?|yaprak|fogl(?:i[aeo]?)'],
   ['ball', 'kugeln?|balls?'], ['corn', 'горошин\\p{L}*'], ['cube', 'würfel|cubes?|кубик\\p{L}*'], ['head', 'köpfe|kopf|heads?|кочан\\p{L}*|вил(?:ок|к[аи])'], ['bulb', 'knollen?|bulbs?|голов(?:ок|к[аиу])|гол'], ['ladle', 'kellen?|schöpf(?:er|kellen?|löffel)|ladles?|половник\\p{L}*'],
-  ['other', 'blöcke|block|blocks|rollen?|riegel|tafeln?|portionen?|filets?|fillets?|streifen|strips?|ringe?n?|rings?|schalen?|schälchen|körbchen|netze?|ecken?|laibe?|röschen|fäden|paar|schnapsgl[aä]s(?:er)?|stamperl|bars?|loa(?:f|ves)|ears?|racks?|knobs?|thumbs?(?:-sized pieces?)?|inch(?:es)?(?: (?:piece|knob|chunk)s?)?|sheets?|logs?|shots?|scoops?|punnets?|bowls?|florets?|strands?|spoo?nfuls?|плитк\\p{L}*|зв[её]здоч\\p{L}+|кол(?:ец|ьц\\p{L}+|еч\\p{L}+)|кіл(?:ець|ьц\\p{L}+|еч\\p{L}+)|cm|zentimeter|дес(?:ерт\\p{L}*)?\\.? ?(?:лож\\p{L}*|л)|лож(?:к[аиу]|ек|ечк[аиу]|ечек)'],
+  ['other', 'blöcke|block|blocks|rollen?|riegel|tafeln?|portionen?|filets?|fillets?|streifen|strips?|ringe?n?|rings?|schalen?|schälchen|körbchen|netze?|ecken?|laibe?|röschen|fäden|paar|schnapsgl[aä]s(?:er)?|stamperl|bars?|loa(?:f|ves)|ears?|racks?|knobs?|thumbs?(?:-sized pieces?)?|inch(?:es)?(?: (?:piece|knob|chunk)s?)?|sheets?|logs?|shots?|scoops?|punnets?|bowls?|florets?|strands?|spoo?nfuls?|(?:sprüh|pump)st(?:oß|öße?)|sprays|пшик\\p{L}*|плитк\\p{L}*|зв[её]здоч\\p{L}+|кол(?:ец|ьц\\p{L}+|еч\\p{L}+)|кіл(?:ець|ьц\\p{L}+|еч\\p{L}+)|cm|zentimeter|дес(?:ерт\\p{L}*)?\\.? ?(?:лож\\p{L}*|л)|лож(?:к[аиу]|ек|ечк[аиу]|ечек)'],
 ];
 // Wörter, die auch ohne Zahl eine Menge sind („Prise Salz“ = 1 Prise)
 export const ALONE = 'prise|handvoll|bund|schuss|spritzer|messerspitze|pinch|handful|dash|splash|(?:drizzle|squeeze)(?= of )|small bunch|bunch|щепотка|горсть|пучок|щіпка|дрібка|стакан|(?:чайная|столовая|ч\\.|ст\\.) ?ложка';
@@ -191,9 +191,9 @@ const ONLY_ADJECTIVES = /^(?:(?:boneless|skinless|bone-in|skin-on|fresh|freshly|
 const SEASON = '(?:(?:schwarz|weiß|gemahlen|frisch|grob|black|white|ground|smoked|sweet|sea|kosher|dried|fresh|чёрн|черн|молот|красн|сладк|копч|душист|бел|морск|свеж|сух|суш)[\\p{L}-]* )*'
   + '(?:\\p{L}*salz|\\p{L}*pfeffer|paprika\\p{L}*|zucker|knoblauch\\p{L}*|zwiebel\\p{L}*|oregano|basilikum|thymian|rosmarin|\\p{L}*kümmel|kurkuma|curry\\p{L}*|chili\\p{L}*|muskat\\p{L}*|zimt|petersilie|dill|schnittlauch|majoran|\\p{L}*öl|essig|senf|gewürze|kräuter'
   + '|salt|pepper|sugar|garlic|onion|basil|thyme|rosemary|cumin|turmeric|chilli|nutmeg|cinnamon|parsley|coriander|cilantro|oil|vinegar|mustard'
-  + '|соль|сол[иь]|перец|перца|сахар|паприка|куркума|базилик|тимьян|розмарин|хмели-сунели|чеснок|лук|укроп|петрушка|зелень|кинза|кориандр|корица|мускатный орех|лавровый лист|специи|приправы|масло|уксус|карри|чили|ванилин)'
+  + '|соль|сол[иь]|перец|перца|сахар|паприка|куркума|базилик|тимьян|розмарин|хмели-сунели|чеснок|лук|укроп|петрушка|зелень|кинза|кориандр|корица|сіль|солі|перець|перцю|цукор|часник|цибуля|олія|оцет|кріп|спеції|мускатный орех|лавровый лист|специи|приправы|масло|уксус|карри|чили|ванилин)'
   + '(?: (?:schwarz|gemahlen|edelsüß|rosenscharf|powder|pulver|granulat|flakes|flocken|чёрный|черный|красный|молот\\p{L}+|сушён\\p{L}+|сушен\\p{L}+))*';
-export const SEASONS = new RegExp(`^${SEASON}(?:(?: ?, ?| (?:und|and|и|&) )${SEASON})*$`, 'iu');
+export const SEASONS = new RegExp(`^${SEASON}(?:(?: ?[,/] ?| (?:und|and|и|&) )${SEASON})*$`, 'iu');
 // „Zwiebel, fein gehackt“ → Name und Zusatz. „gehackte, glatte Petersilie“ und „Salz, Pfeffer, Zimt“ bleiben ganz.
 function splitNote(text) {
   const s = text.trim().replace(/^(?:(?:[Oo]f(?: an?| the)?|[Vv]on|di|de|du|des|del|della|dello)\s+|d['’](?=\p{L}))/u, '').replace(/[\s,;]+$/, '');
@@ -225,6 +225,9 @@ function splitNote(text) {
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, один: 1, одна: 1, одно: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5 };
 // Was beim Lesen einer Zutatenzeile stört, kommt weg oder bekommt die übliche Schreibweise
 const SMOOTH = [
+  [/@(?=\p{Lu}\p{Ll}+ \p{Lu}\p{Ll})/gu, ''], [/\s*\(?@[\w.]{3,}\)?(?=[\s,]|$)/gu, ''], // „used the @Jamie Oliver paste“, „Schokodrops @shop“
+  [/^(?=[^>→➡⇒]*[>→➡⇒])([^()>→➡⇒]*\p{L}{2}[^()>→➡⇒]*?)\s*(?:[-=–—]+>|[→➡⇒])\s*(?=[\p{L}\d½¼¾])([^()]+)$/u, (all, name, more) => (new RegExp(`^(?:${ABOUT} ?)?${NUM}(?:${TO}${NUM})?(?: ?(?:${UNIT})\\.?)?$`, 'iu').test(more.trim()) ? `${name} - ${more}` : `${name} (${more})`)], // „Rinderschulter -->5 Tage marinieren“
+  [new RegExp(`^(\\p{L}[^\\d():]{1,40}?(?: ?[–—:-]+ ?| )${NUM} ?(?:${UNIT})\\.?),? ((?:у меня|я (?:беру|брала?|взяла?|использ\\p{L}+)|ich (?:habe?|nehme|nutze|verwende)|i (?:use|used))(?!\\p{L})[^()]+)$`, 'iu'), '$1 ($2)'], // „Сыр - 200 гр. у меня сулугуни“
   [/(\p{L}{2}) ?[~≈] ?(?=\d)/gu, '$1 - ca. '], // „Майонез ~ 100“
   [/(\p{L}{2})&(?= \p{L})/gu, '$1 &'], // „Salz& Pfeffer“
   [/^(\d{1,2})[.,] (\d) (?=стакан|cups?|tassen?|kg|кг)/iu, '$1,$2 '], // „2. 5 стакана“
@@ -288,12 +291,17 @@ const parsed = memo((line) => {
     let [name, note] = said ? [said[1].replace(/^[\s.,:)–—-]+/, ''), said[2]] : splitNote(rest);
     const [, food, aside, second] = (name.endsWith(')') && name.match(ASIDE_LAST)) || []; // „Eier (Größe M)“
     if (food) { name = food; note = [aside, second, unwrap(note)].filter(Boolean).join(', '); }
+    const [, thing, weight] = (amount && !u.id && /\d/.test(name) && name.match(/^(\p{L}[^\d()]*?),? ((?:ca\.? ?|etwa |à |je |около |примерно )?\d[\d.,]*(?: ?[-–] ?\d[\d.,]*)? ?(?:kg|gr?|ml|l|кг|гр?|мл))\.?$/iu)) || []; // „1 Hähnchen ca 2,8kg“
+    if (thing) { name = thing; note = [weight, note].filter(Boolean).join(', '); }
     return {
       amount: Math.min(amount, amountMax || amount),
       amountMax: amountMax && amountMax !== amount ? Math.max(amount, amountMax) : 0,
-      about: !!about, unit: u.unit, id: u.id, name, note: [extra, once(unwrap(note), extra)].filter(Boolean).join(', '),
+      about: !!about, unit: u.unit, id: u.id, name: name.replace(/\s+[-–—:]+$/, '').replace(/(\p{L}{5})\.$/u, '$1'), note: [extra, once(unwrap(note), extra)].filter(Boolean).join(', '),
     };
   };
+  // „Ausstecher mit welligem Rand (4–5 cm)“, „Springform (26 cm)“: ein Gerät mit seiner Größe
+  const tool = /cm\)$/iu.test(s) && s.match(/^(\p{L}[^()\d]*?) \((\d[\d.,x×–-]* ?cm)\)$/iu);
+  if (tool && /ausstech|form(?!\p{L})|blech|ring(?!\p{L})|tülle|spieß|topf|pfanne|schüssel/iu.test(tool[1])) return { amount: 0, amountMax: 0, about: false, unit: '', id: '', name: tool[1], note: tool[2] };
   // „(optional 2 EL Rum)“: Die ganze Zeile steht in Klammern
   const [, inside] = s.match(/^\(((?:[^()]|\([^()]*\))+)\)$/) || [];
   const aside = inside && parseIngredient(inside);

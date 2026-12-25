@@ -244,6 +244,7 @@ const STRINGS = {
     reset_filters: 'Alle Rezepte zeigen',
     add_recipe_aria: 'Rezept hinzufügen',
     recipe_fallback: 'Rezept',
+    recipe_with: 'Rezept mit {list}',
 
     btn_photo: 'Kochbuchseite fotografieren',
     btn_video: 'TikTok- / Koch-Video wählen',
@@ -1057,6 +1058,7 @@ const STRINGS = {
     reset_filters: 'Show all recipes',
     add_recipe_aria: 'Add recipe',
     recipe_fallback: 'Recipe',
+    recipe_with: 'Recipe with {list}',
 
     btn_photo: 'Scan cookbook page',
     btn_video: 'Choose TikTok / cooking video',
@@ -1870,6 +1872,7 @@ const STRINGS = {
     reset_filters: 'Показать все рецепты',
     add_recipe_aria: 'Добавить рецепт',
     recipe_fallback: 'Рецепт',
+    recipe_with: 'Рецепт: {list}',
 
     btn_photo: 'Сфотографировать рецепт',
     btn_video: 'Выбрать видео TikTok / готовки',
