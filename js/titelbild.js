@@ -285,7 +285,8 @@ async function paint(job, recipe, v, attempt) {
   const task = !v ? 'neu' : v.held || v.stage === 'cooking' ? 'anrichten' : 'putzen';
   try {
     const photo = v ? await Img.shrink(v.blob, PAINT_PX, inside(v.wide.box, v.size), 0.9) : null;
-    const blob = await AI.paintCover(task, recipe, photo, { attempt });
+    const cutlery = !!v && v.things.some((t) => t.label === 'cutlery' && overlap(t.box, v.wide.box));
+    const blob = await AI.paintCover(task, recipe, photo, { attempt, cutlery });
     // Aus noch nicht fertigem Essen wird ein neues Bild: Das ist kein Bild aus dem Original mehr
     return { blob, ai: v?.stage === 'finished' ? 'clean' : 'new', credit: v?.credit };
   } catch (ex) {

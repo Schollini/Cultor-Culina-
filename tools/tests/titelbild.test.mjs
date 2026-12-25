@@ -142,6 +142,13 @@ test('Bild-KI: schickt Titel, Hauptzutaten und Vorlage an den eigenen Dienst', a
   assert.ok(f.get('bild').size > 0);
 });
 
+test('Bild-KI: Besteck, das im Essen steckt, soll weg, auch bei langen Titeln', async (t) => {
+  const log = gemini(t, () => new Response(foto(), { headers: { 'content-type': 'image/jpeg' } }));
+  await AI.paintCover('putzen', { ...REZEPT, title: 'Omas allerbester '.repeat(8) }, foto(), { cutlery: true });
+  const dish = log[0].body.get('gericht');
+  assert.ok(dish.startsWith('Omas allerbester') && dish.endsWith(', no fork, no knife, no spoon') && dish.length <= 120, dish);
+});
+
 test('Bild-KI: aufgebrauchtes Kontingent ist erkennbar', async (t) => {
   gemini(t, () => Response.json({ ok: false, used: true }, { status: 429 }));
   await assert.rejects(AI.paintCover('neu', REZEPT), (ex) => ex instanceof AI.AiError && ex.used === true);
