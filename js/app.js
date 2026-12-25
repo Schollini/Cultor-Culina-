@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient, unitText } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.24.0';
+export const APP_VERSION = '0.25.0';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -364,27 +364,62 @@ function filterBarHtml({ cat = 'all', cuisine = 'all', sort = 'newest', count = 
     </div>` : ''}`;
 }
 
-function spotlightCard(r) {
-  const img = imageUrl(r);
-  const cat = Catalog.categoryById(Catalog.primaryCategory(r));
-  const cui = Catalog.cuisineById(Catalog.primaryCuisine(r));
-  const time = r.totalMinutes ? fmtMin(r.totalMinutes) : '';
-  const kcal = r.nutrition?.per100g?.kcal > 0 ? `~${r.nutrition.per100g.kcal} kcal` : '';
-  const metaParts = [cat?.label || '', cui?.label || '', kcal || servingText(r)].filter(Boolean);
-  return `<a class="spot-card" href="#/r/${esc(r.id)}">
-    <span class="spot-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="rc-ph">${icon.pot}</span>`}
-      <span class="spot-eyebrow">${esc(t('home_spotlight'))}</span>
-      ${time ? `<span class="rc-time spot-time">${esc(time)}</span>` : ''}
-    </span>
-    <span class="spot-body">
-      <span class="spot-txt">
-        <b>${esc(r.title)}</b>
-        ${partialBadge(r)}
-        <span>${esc(metaParts.join(' · ') || t('recipe_fallback'))}</span>
-      </span>
-      <span class="spot-cta">${esc(t('home_open'))}</span>
-    </span>
-  </a>`;
+// Zufallsrezept: blättert einmal durch die Sammlung (bei Suche/Filter durch die Treffer) und bleibt bei einem stehen
+const RANDOM_FRAMES = 24; // bei großen Sammlungen reicht ein Ausschnitt, sonst dauert es zu lange
+let lastRandomId = '';
+
+function randomPool() {
+  return Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, cuisine: cuisineFilter, sort: sortBy });
+}
+
+function openRandomSheet() {
+  const pool = randomPool();
+  if (!pool.length) return;
+  // Nie zweimal hintereinander dasselbe
+  const choices = pool.length > 1 ? pool.filter((r) => r.id !== lastRandomId) : pool;
+  const winner = choices[Math.floor(Math.random() * choices.length)];
+  lastRandomId = winner.id;
+  const others = pool.filter((r) => r !== winner);
+  for (let i = others.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [others[i], others[j]] = [others[j], others[i]];
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const frames = [...(still ? [] : others.slice(0, RANDOM_FRAMES - 1)), winner];
+
+  openSheet(`<h2 class="sheet-title">${esc(t('random_btn'))}</h2>
+    <div class="rnd-stage"><span class="rnd-img"></span><b class="rnd-title"></b></div>
+    <div class="sheet-actions rnd-actions">
+      <button class="btn outline" type="button" data-act="random">${icon.dice}${esc(t('random_again'))}</button>
+      <button class="btn primary" type="button" data-act="random-open" data-id="${esc(winner.id)}">${esc(t('home_open'))}</button>
+    </div>`, (sheet) => {
+    const stage = sheet.querySelector('.rnd-stage');
+    const pic = stage.querySelector('.rnd-img');
+    const title = stage.querySelector('.rnd-title');
+    const actions = sheet.querySelector('.rnd-actions');
+    const buttons = [...actions.querySelectorAll('button')];
+    let timer = 0;
+    let i = 0;
+    const step = () => {
+      const r = frames[i];
+      const img = imageUrl(r);
+      pic.innerHTML = img ? `<img src="${esc(img)}" alt="">` : `<span class="rc-ph">${icon.pot}</span>`;
+      title.textContent = r.title;
+      i += 1;
+      if (i === frames.length) {
+        stage.classList.add('done');
+        stage.setAttribute('aria-live', 'polite');
+        title.textContent = r.title; // erst jetzt vorlesen
+        buttons.forEach((el) => { el.disabled = false; });
+        return;
+      }
+      // erst schnell, zum Ende hin immer langsamer (insgesamt höchstens rund 3 Sekunden)
+      timer = setTimeout(step, 70 + 280 * (i / frames.length) ** 3);
+    };
+    buttons.forEach((el) => { el.disabled = true; });
+    setSheetCleanup(() => clearTimeout(timer));
+    step();
+  });
 }
 
 // Konto-Einstieg auf der Startseite: ohne Rezepte immer, sonst bis man ihn wegtippt
@@ -422,11 +457,9 @@ function viewHome() {
       </div>`;
   }
   const list = Catalog.filterAndSortRecipes(recipes, { query, category: catFilter, cuisine: cuisineFilter, sort: sortBy });
-  const showSpot = !query.trim() && catFilter === 'all' && cuisineFilter === 'all' && sortBy === 'newest' && list.length >= 2;
+  const randomBtn = list.length >= 2 ? `<button class="btn outline block rnd-btn" type="button" data-act="random">${icon.dice}${esc(t('random_btn'))}</button>` : '';
   const gridHtml = list.length
-    ? (showSpot
-      ? `${spotlightCard(list[0])}<div class="rgrid">${list.slice(1).map(card).join('')}</div>`
-      : `<div class="rgrid">${list.map(card).join('')}</div>`)
+    ? `${randomBtn}<div class="rgrid">${list.map(card).join('')}</div>`
     : `<div class="empty-filter"><p class="muted">${esc(t('empty_filter'))}</p>
           <button class="btn outline sm" type="button" data-act="reset-filters">${esc(t('reset_filters'))}</button></div>`;
   return `<header class="page-hero"><h1 class="display">${esc(t('home_title'))}</h1><p class="hero-sub">${esc(t('home_count_sub', { count: pl(recipes.length, 'recipe') }))}</p>${testBadge()}</header>
@@ -3559,6 +3592,8 @@ document.addEventListener('click', async (e) => {
   const r = byId(arg);
   switch (act) {
     case 'add': openAddSheet(); break;
+    case 'random': openRandomSheet(); break;
+    case 'random-open': closeSheet(); location.hash = `#/r/${el.dataset.id}`; break;
     case 'add-manual': startManual(); break;
     case 'manual-photo': readManualForm(document.querySelector('[data-form="manual"]')); manualInput.click(); break;
     case 'manual-rm': {

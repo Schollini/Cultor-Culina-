@@ -31,6 +31,7 @@ merke('Android-Teilen-Menü', run([path.join(dir, 'tests', 'teilen-menue-browser
 merke('Speichern, Sicherung und Wiederherstellen im Browser', run([path.join(dir, 'tests', 'sicherung-browser.mjs')]));
 merke('Angriffstest: fremder Code in allen Textfeldern', run([path.join(dir, 'tests', 'fremdtext-browser.mjs')]));
 merke('Rezept selbst schreiben und Kochmodus', run([path.join(dir, 'tests', 'kochen-browser.mjs')]));
+merke('Zufallsrezept', run([path.join(dir, 'tests', 'zufall-browser.mjs')]));
 merke('Eingelesenes Rezept: Mengenbereiche, Tipps, Bearbeiten, Einkaufsliste', run([path.join(dir, 'tests', 'anzeige-browser.mjs')]));
 merke('Fotos und Links speichern, wenn die KI nicht antwortet', run([path.join(dir, 'tests', 'fotos-browser.mjs')]));
 merke('Titelbild: vom Link bis zum fertigen Bild', run([path.join(dir, 'tests', 'titelbild-browser.mjs'), 'import']) || run([path.join(dir, 'tests', 'titelbild-browser.mjs'), 'auswahl']));
