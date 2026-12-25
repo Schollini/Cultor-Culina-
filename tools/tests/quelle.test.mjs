@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, nameByFood, numberedText, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, mainFood, nameByFood, noStar, numberedText, nutritionIn, onlyBaking, pageSource, piecesIn, readSource, recipeFromSource, servingsIn, stepsBetween, tinIn, titleIn, warmUp } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -1172,4 +1172,40 @@ test('Der Name des Gerichts: halbe Sätze, Ankündigungen und Zusätze', () => {
 test('Das Vorbereiten der Muster läuft durch und nur einmal', async () => {
   assert.equal(warmUp(), warmUp());
   assert.equal(await warmUp(), true);
+});
+
+test('Amerikanische Tassen werden Gramm oder Milliliter, deutsche Tassen und Unbekanntes bleiben', () => {
+  const src = readSource('Easy Lasagna\nIngredients\n1 cup hot water\n½ cup minced onion\n2 cups all-purpose flour\n2 cups pasta shells\n2-3 cups shredded mozzarella cheese\nInstructions\nPreheat the oven to 375 F. Mix the flour with the water and bake for 25 minutes.');
+  const zeile = (re) => src.lines.find((l) => re.test(l.text)).n;
+  const kurz = (list) => list.map((i) => [i.about ? 'ca.' : '', i.amount, i.amountMax || '', i.unit, i.name, i.note].filter(Boolean).join(' '));
+  const ingredients = [[/hot/, 1, 0, 'Tasse', 'heißes Wasser', ''], [/onion/, 120, 0, 'ml', 'Zwiebel', 'gehackt, entspricht 0,5 Tassen'], [/flour/, 240, 0, 'g', 'Mehl', '2 cups'], [/shells/, 2, 0, 'Tassen', 'Muschelnudeln', ''], [/mozza/, 2, 3, 'Tasse', 'Mozzarella', 'gerieben']]
+    .map(([re, amount, amountMax, unit, name, note]) => ({ line: zeile(re), amount, amountMax, unit, name, note }));
+  const steps = [{ lines: [zeile(/Preheat/), zeile(/Mix/)], text: 'Den Ofen auf 190 °C vorheizen. Mehl mit Wasser mischen und 25 Minuten backen.' }];
+  assert.deepEqual(kurz(checkRecipe({ ingredients, steps }, src, { lang: 'de', language: 'en' }).ingredients), ['ca. 240 ml heißes Wasser', 'ca. 75 g Zwiebel gehackt', 'ca. 240 g Mehl', '2 Tassen Muschelnudeln', 'ca. 220 330 g Mozzarella gerieben']);
+  assert.deepEqual(kurz(recipeFromSource(src, 'de').ingredients).slice(0, 3), ['ca. 240 ml Hot water', 'ca. 75 g Minced onion', 'ca. 250 g All-purpose flour']);
+  assert.equal(recipeFromSource(src, 'en').ingredients[0].unit, 'cup');
+  assert.deepEqual(kurz(recipeFromSource(readSource('Zutaten:\n1 Tasse Milch\n2 Tassen Mehl\n1 Ei\nZubereitung:\nAlles verrühren und 45 Minuten bei 180 Grad backen.'), 'de').ingredients), ['1 Tasse Milch', '2 Tassen Mehl', '1 Ei']);
+});
+
+test('Kein Tipp, was schon im Schritt oder bei der Zutat steht; Sternchen und „Ei(er)“ verschwinden', () => {
+  const src = readSource('Brötchen über Nacht\nZutaten:\n500 g Mehl*\n1 g frische Hefe (entspricht einer erbsengroßen Menge)\n1 Ei(er)\n800 g Tomaten, geschälte\n\nZubereitung:\nDen Teig verrühren und über Nacht gehen lassen.\nBei 250 °C für etwa 20 Minuten backen mit etwas Dampf.\nTipp: Mit Kürbiskernen bestreuen, bevor sie in den Ofen kommen.');
+  const zeile = (re) => src.lines.find((l) => re.test(l.text)).n;
+  const out = checkRecipe({
+    ingredients: [{ line: zeile(/Mehl/), amount: 500, unit: 'g', name: 'Mehl*' }, { line: zeile(/Hefe/), amount: 1, unit: 'g', name: 'frische Hefe', note: 'entspricht einer erbsengroßen Menge' }, { line: zeile(/Ei\(/), amount: 1, unit: 'Ei(er)', name: 'Ei' }, { line: zeile(/Tomaten/), amount: 800, unit: 'g', name: 'Tomaten, geschälte' }],
+    steps: [{ lines: [zeile(/Teig/)], text: 'Den Teig verrühren und über Nacht gehen lassen.' }, { lines: [zeile(/250/)], text: 'Bei 250 °C etwa 20 Minuten mit etwas Dampf backen.' }],
+    tips: [{ line: zeile(/250/), text: 'Beim Backen etwas Dampf in den Ofen geben.' }, { line: zeile(/Hefe/), text: '1 g frische Hefe entspricht einer erbsengroßen Menge.' }, { line: zeile(/Kürbis/), text: 'Vor dem Backen mit Kürbiskernen bestreuen.' }],
+  }, src, { lang: 'de' });
+  assert.deepEqual(out.tips, ['Vor dem Backen mit Kürbiskernen bestreuen.']);
+  assert.deepEqual(out.ingredients.slice(2).map((i) => [i.amount, i.unit, i.name, i.note]), [[1, '', 'Ei', ''], [800, 'g', 'Tomaten', 'geschälte']]);
+  assert.deepEqual(['Vanilleextrakt *', 'oder Xylit *', 'Mehl* (Type 550)', '2 * 125 g'].map(noStar), ['Vanilleextrakt', 'oder Xylit', 'Mehl (Type 550)', '2 * 125 g']);
+});
+
+test('„210 g Butter oder Margarine“ ist eine Zutat, „Salz und Pfeffer“ sind zwei', () => {
+  const src = readSource('Kipferl\nZutaten:\n280 g Mehl\n210 g weiche Butter oder Margarine\n1 TL Salz und Pfeffer\nZubereitung:\nAlles verkneten und 12 Minuten backen.');
+  const zeile = (re) => src.lines.find((l) => re.test(l.text)).n;
+  const { ingredients } = checkRecipe({
+    ingredients: [{ line: zeile(/280/), amount: 280, unit: 'g', name: 'Mehl' }, { line: zeile(/210/), amount: 210, unit: 'g', name: 'Butter', note: 'weich' }, { line: zeile(/210/), amount: 210, unit: 'g', name: 'Margarien', note: '' }, { line: zeile(/Salz/), amount: 1, unit: 'TL', name: 'Salz' }, { line: zeile(/Salz/), amount: 1, unit: 'TL', name: 'Pfeffer' }],
+    steps: [{ lines: [zeile(/verkneten/)], text: 'Alles verkneten und 12 Minuten backen.' }],
+  }, src, { lang: 'de' });
+  assert.deepEqual(ingredients.map((i) => `${i.amount} ${i.unit} ${i.name} ${i.note}`.trim()), ['280 g Mehl', '210 g Butter weich, oder Margarine', '1 TL Salz', '1 TL Pfeffer']);
 });

@@ -51,13 +51,13 @@ function updateTabbar() {
 }
 
 // Mengen schön: 0,5 → ½, 1,25 → 1¼
-const FRAC = [[0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾']];
+const FRAC = [[0.125, '⅛'], [0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾']];
 function fmtAmount(a) {
   if (!a) return '';
   const whole = Math.floor(a + 1e-9);
   const rest = a - whole;
   if (rest < 0.03) return String(whole);
-  const f = FRAC.find(([v]) => Math.abs(rest - v) < 0.04);
+  const f = FRAC.find(([v]) => Math.abs(rest - v) < (v === 0.125 ? 0.01 : 0.04)); // 0,1 ist noch kein Achtel
   if (f && a < 20) return `${whole || ''}${f[1]}`;
   return (Math.round(a * (a < 10 ? 10 : 1)) / (a < 10 ? 10 : 1)).toLocaleString(I18n.locale());
 }

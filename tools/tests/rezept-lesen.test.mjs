@@ -325,3 +325,47 @@ test('Nährwerte: Die KI nennt nur eine Portion, die Werte je 100 g rechnet die 
   // Ältere Rezepte und die Nährwerte von Rezeptseiten haben beide Angaben schon
   assert.equal(normNutrition({ per100g: { kcal: 180 }, perServing: { kcal: 700, grams: 390 } }).per100g.kcal, 180);
 });
+
+test('Bleibt ein Wort unübersetzt stehen, lässt die App nur diese Stelle noch einmal übersetzen', async () => {
+  const text = 'Борщ\nИнгредиенты:\nГовядина 400 г\nСвёкла 300 г\nСоль 1 ч. л.\n\nПриготовление:\n1. Нарезать говядину и свёклу.\n2. Варить 60 минут.';
+  const antwort = (v, name) => ({
+    isRecipe: true, title: 'Borschtsch', language: 'ru', complete: true, recipes: 1, servings: 4, servingsGuess: true,
+    ingredients: [{ line: v.zeile('Говядина'), name, amount: 400, unit: 'g' }, { line: v.zeile('Свёкла'), name: 'Rote Bete', amount: 300, unit: 'g' }, { line: v.zeile('Соль'), name: 'Salz', amount: 1, unit: 'TL' }],
+    steps: [{ lines: [v.zeile('Нарезать')], text: 'Rindfleisch und Rote Bete schneiden.', minutes: 0 }, { lines: [v.zeile('Варить')], text: '60 Minuten kochen.', minutes: 60 }],
+  });
+  const fragen = [];
+  dienste((v, { body }) => { const t = body.contents[0].parts[0].text; fragen.push(t); return /noch nicht übersetzt/.test(t) ? { texts: ['Rindfleisch'] } : antwort(v, 'Говядина'); });
+  assert.deepEqual((await recipeFromText(text)).recipe.ingredients.map((i) => i.name), ['Rindfleisch', 'Rote Bete', 'Salz']);
+  assert.equal(fragen.length, 2);
+  assert.match(fragen[1], /1\| Говядина/);
+  // Ist alles übersetzt, bleibt es bei einer Anfrage. Antwortet die KI beim zweiten Mal nicht, bleibt das Wort stehen
+  fragen.length = 0; dienste((v, { body }) => { fragen.push(1); return antwort(v, 'Rindfleisch'); });
+  await recipeFromText(text);
+  assert.equal(fragen.length, 1);
+  dienste((v, { body }) => (/noch nicht übersetzt/.test(body.contents[0].parts[0].text) ? leer() : antwort(v, 'Говядина')));
+  assert.equal((await recipeFromText(text)).recipe.ingredients[0].name, 'Говядина');
+});
+
+test('Dasselbe Rezept in zwei Sprachen gilt nicht als zweites Rezept, ein anderes Gericht schon', async () => {
+  const zwei = `${TEXT}\n\nIngredients:\n300 g pasta\n2-3 tbsp tomato paste\n150 g cream\n1 onion\n\nInstructions:\n1. Cook the pasta.\n2. Fry the onion for 3-4 minutes.\n3. Add tomato paste and cream and serve.`;
+  dienste((v) => rezept(v, { recipes: 2 }));
+  assert.equal((await recipeFromText(zwei)).recipe.problem, '');
+  dienste((v) => rezept(v, { recipes: 2 }));
+  assert.match((await recipeFromText(`${TEXT}\n\nObstsalat\nZutaten:\n2 Äpfel\n3 Bananen\n200 g Trauben\n1 EL Honig\n\nZubereitung:\n1. Obst schneiden.\n2. Mit Honig verrühren.`)).recipe.problem, /2 Rezepte/);
+});
+
+test('Nährwerte ohne Bezug: 54 kcal für einen Teller Eintopf gelten je 100 g', async () => {
+  const seite = (calories) => ({ ok: true, url: 'https://beispiel.ru/a', recipe: { name: 'Борщ', yield: '4', ingredients: ['Говядина 400 г', 'Свёкла 300 г', 'Соль 1 ч. л.', 'Вода 2 л'], steps: ['Нарезать говядину и свёклу.', 'Варить 60 минут с солью.'], nutrition: { calories } }, text: '' });
+  const antwort = (v) => ({
+    isRecipe: true, title: 'Borschtsch', language: 'ru', complete: true, recipes: 1, servings: 4,
+    ingredients: [['Говядина', 'Rindfleisch', 400, 'g'], ['Свёкла', 'Rote Bete', 300, 'g'], ['Соль', 'Salz', 1, 'TL'], ['Вода', 'Wasser', 2, 'l']].map(([wort, name, amount, unit]) => ({ line: v.zeile(wort), name, amount, unit })),
+    steps: [{ lines: [v.zeile('Нарезать')], text: 'Rindfleisch und Rote Bete schneiden.' }, { lines: [v.zeile('Варить')], text: '60 Minuten mit Salz kochen.' }],
+    nutrition: { grams: 450, kcal: 270, protein: 18, carbs: 20, fat: 12, fiber: 5, micros: {}, note: '' },
+  });
+  dienste(antwort, { '/page': seite('54 кКал') });
+  const { recipe: a } = await recipeFromLink('https://beispiel.ru/a');
+  assert.deepEqual([a.nutrition.per100g.kcal, a.nutrition.perServing.kcal], [54, 243]);
+  dienste(antwort, { '/page': seite('310 кКал') });
+  const { recipe: b } = await recipeFromLink('https://beispiel.ru/a');
+  assert.equal(b.nutrition.perServing.kcal, 310);
+});
