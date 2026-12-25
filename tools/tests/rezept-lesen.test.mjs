@@ -19,7 +19,7 @@ function dienste(ki, worker = {}) {
     const url = new URL(input);
     if (url.origin === TIKTOK_WORKER) {
       rufe.push(url.pathname);
-      const x = worker[url.pathname];
+      const x = typeof worker[url.pathname] === 'function' ? worker[url.pathname](url.searchParams.get('url')) : worker[url.pathname];
       return Response.json(x || { ok: false, error: 'nicht da', status: 503 }, { status: x?.ok === false || !x ? 502 : 200 });
     }
     const body = JSON.parse(init.body);
@@ -98,6 +98,29 @@ test('Rezeptseite: Nährwerte der Seite, „1 Portion“ für ein ganzes Blech w
   assert.equal(recipe.nutrition.perServing.kcal, 300);
   assert.equal(recipe.nutrition.per100g.kcal, 200);
   assert.match(recipe.nutrition.note, /Rezeptseite/);
+});
+
+test('Pinterest: Der Pin nennt nur Zutaten ohne Einheiten, das Rezept steht auf der verlinkten Seite', async () => {
+  const pin = { ok: true, url: 'https://de.pinterest.com/pin/1/', link: 'https://kochseite.invalid/nudeln?utm_source=pinterest\\u0026utm_medium=pin', text: 'Nudeln\nMerken', images: [], recipe: { name: 'Tomatennudeln', ingredients: ['300 Nudeln', '2 Tomatenmark', '150 Sahne', '1 Zwiebel'], steps: [], images: [] } };
+  const seite = { ok: true, title: 'Tomatennudeln', text: TEXT, images: [], recipe: { name: 'Tomatennudeln', yield: '2 Portionen', ingredients: ['300 g Nudeln', '2-3 EL Tomatenmark', '150 g Sahne', '1 Zwiebel'], steps: ['Nudeln kochen.', 'Zwiebel 3-4 Min. anbraten.', 'Tomatenmark und Sahne dazugeben und servieren.'], images: [] } };
+  const worker = (ziel) => ({ '/page': (u) => (u.includes('pinterest') ? pin : ziel) });
+  const rufe = dienste((v) => rezept(v), worker(seite));
+  const da = await recipeFromLink('https://de.pinterest.com/pin/1/');
+  assert.deepEqual(rufe, ['/page', '/page', 'text']);
+  assert.equal(da.recipe.steps.length, 3);
+  assert.deepEqual([da.recipe.ingredients[0].amount, da.recipe.ingredients[0].unit], [300, 'g']);
+  assert.match(da.viaLink, /^https:\/\/kochseite\.invalid\/nudeln/);
+  // Die Seite lässt sich nicht abrufen: Geminis Seitenleser bekommt die Adresse der Rezeptseite, nicht die des Pins
+  let gefragt = '';
+  const zu = dienste((v, { body }) => { if (body.tools) { gefragt = body.contents[0].parts[0].text; return { isRecipe: false }; } return rezept(v, { complete: false, steps: [] }); }, worker({ ok: false, error: 'x', status: 403 }));
+  const nur = await recipeFromLink('https://de.pinterest.com/pin/1/');
+  assert.deepEqual(zu.slice(0, 3), ['/page', '/page', 'seitenleser']);
+  assert.match(gefragt, /kochseite\.invalid\/nudeln/);
+  assert.equal(nur.recipe.isRecipe, true); // die Zutaten vom Pin
+  assert.equal(nur.recipe.incomplete, true);
+  // Auch ohne KI bleiben die Zutaten
+  dienste(leer, worker({ ok: false, error: 'x', status: 403 }));
+  assert.equal((await recipeFromLink('https://de.pinterest.com/pin/1/')).recipe.ingredients.length, 4);
 });
 
 test('Seite gelöscht oder gesperrt: klare Meldung statt „kein Rezept“', async () => {

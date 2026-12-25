@@ -1,7 +1,7 @@
 // Rezepte über Google Gemini: aus Fotos von Kochbuchseiten, aus Video-Links und aus Text.
 // Der Schlüssel liegt nur auf diesem Gerät.
 import { getLang, locale, t as tr_ } from './i18n.js';
-import { calmCaps, calmName, checkRecipe, fillIn, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
+import { calmCaps, calmName, checkRecipe, fillIn, germanAndEnglish, introOf, isWhole, languageOf, numberedText, numbersIn, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from './quelle.js';
 
 const KEY_STORE = 'culina.geminiKey';
 const MODEL_STORE = 'culina.geminiModel';
@@ -950,7 +950,7 @@ export const pageImages = (page) => [...new Set([...(page?.recipe?.images || [])
 // („Recipe in the link below: https://…“). Liefert den ersten Link auf eine Rezept-Webseite.
 const SOCIAL_HOST = /(?:^|\.)(?:tiktok\.com|youtube\.com|youtu\.be|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com|threads\.net|pinterest\.[a-z.]+|pin\.it|snapchat\.com|amazon\.[a-z.]+|amzn\.to|ltk\.app|liketk\.it|shopmy\.us|spotify\.com|apple\.com|patreon\.com|discord\.gg|t\.me|wa\.me)$/i;
 export function recipeSiteLink(text) {
-  for (const m of String(text || '').matchAll(/https?:\/\/[^\s<>"'）)\]]+/gi)) {
+  for (const m of String(text || '').replace(/\\u0026/g, '&').matchAll(/https?:\/\/[^\s<>"'）)\]]+/gi)) {
     const raw = m[0].replace(/[.,;:!?)}\]]+$/, '');
     let u;
     try { u = new URL(raw); } catch { continue; }
@@ -1137,19 +1137,22 @@ function tikTokRecipeLink(text) {
 }
 
 // Rezeptseite lesen: { recipe, model, pageImages } oder { status }, wenn die Seite sich nicht abrufen lässt.
-// Merkzettel (Pinterest) verlinken das Rezept nur: dann die eigentliche Seite lesen.
+// Merkzettel (Pinterest) verlinken das Rezept nur und nennen höchstens die Zutaten, oft ohne Einheiten: dann die eigentliche
+// Seite lesen. Geht das nicht, kommt der Merkzettel als pin mit.
 async function readPage(url, { signal, timeoutMs = 12000 }) {
   let { page, status } = await loadPage(url, { timeoutMs, signal });
-  const link = page?.link && !page.recipe?.ingredients?.length ? recipeSiteLink(page.link) : '';
+  const link = page?.link && !(page.recipe?.ingredients?.length && page.recipe.steps?.length) ? recipeSiteLink(page.link) : '';
+  let pin = null;
   if (link) {
     const target = await loadPage(link, { timeoutMs, signal });
-    if (target.page) ({ page, status } = target);
+    if (page.recipe?.ingredients?.length) pin = page;
+    if (target.page) ({ page, status } = target); else if (pin) return { status: target.status, pin, viaLink: link, pageImages: pageImages(pin) };
   }
   if (!page) return { status };
   const src = pageSource(page);
   const pictures = pageImages(page);
-  if (numberedText(src).length < 300 && !src.lines.some((l) => l.kind === 'ingr')) return { pageImages: pictures };
-  return { ...(await readSourceText(src, { signal })), pageImages: pictures, ...(link ? { viaLink: link } : {}) };
+  if (numberedText(src).length < 300 && !src.lines.some((l) => l.kind === 'ingr')) return { pin, pageImages: pictures, ...(pin ? { viaLink: link } : {}) };
+  return { ...(await readSourceText(src, { signal })), pin, pageImages: pictures, ...(link ? { viaLink: link } : {}) };
 }
 
 // Wer einen Beitrag teilt, schickt seine Beschreibung oft noch einmal mit: nichts doppelt lesen, der längere Text gewinnt
@@ -1271,16 +1274,20 @@ async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
   if (yt) return readYouTube(yt, meta, extraText, { onStage, signal });
 
   // Webseiten zuerst selbst lesen, dann den mitgeteilten Text, erst danach Geminis Seitenleser
-  const page = await readPage(url, { signal });
+  const { pin, ...page } = await readPage(url, { signal });
   if (page.recipe?.isRecipe) return page;
   if (looksLikeRecipeText(extraText)) {
     const shared = await readSourceText(readSource(extraText), { signal });
     if (shared.recipe.isRecipe) return { ...shared, pageImages: page.pageImages };
   }
-  const host = new URL(url).hostname.replace(/^www\./, '');
-  if (page.status === 404 || page.status === 410) return { recipe: { isRecipe: false, problem: tr_('site_gone', { host }) }, model: '' };
+  const target = pin ? page.viaLink : url;
+  const host = new URL(target).hostname.replace(/^www\./, '');
+  const gone = page.status === 404 || page.status === 410;
+  // Lieber die Zutaten vom Merkzettel als gar kein Rezept
+  const fromPin = async () => { const own = pin && await readSourceText(pageSource(pin), { signal }).catch(() => null); return own?.recipe.isRecipe ? { ...own, pageImages: page.pageImages, viaLink: page.viaLink } : null; };
+  if (gone) return (await fromPin()) || { recipe: { isRecipe: false, problem: tr_('site_gone', { host }) }, model: '' };
   const prompt = [
-    `Öffne diesen Link: ${url}`,
+    `Öffne diesen Link: ${target}`,
     extraText ? `Mitgesendeter Text: ${extraText}` : '',
     'Es ist ein Koch-Video oder eine Rezeptseite (z. B. Instagram, Pinterest, Blog). Lies Beschreibung, Untertitel und Seiteninhalt aus.',
     'Steht auf einer Rezeptseite ein Rezept-Block (Zutatenliste mit Mengen und Zubereitungsschritte, oft unten auf der Seite), übernimm genau dieses Rezept vollständig.',
@@ -1298,11 +1305,20 @@ async function readLink(url, { meta, extraText, loadSlides, onStage, signal }) {
       generationConfig,
     }, sig, model)));
   };
-  const { data, model } = await withFallback(run, signal);
+  let answer;
+  try {
+    answer = await withFallback(run, signal);
+  } catch (ex) {
+    const own = ex.badKey || signal?.aborted ? null : await fromPin();
+    if (!own) throw ex;
+    return own;
+  }
+  const { data, model } = answer;
   const recipe = normRecipe(data);
+  if (!recipe.isRecipe && pin) { const own = await fromPin(); if (own) return own; }
   // Die Seite ließ sich nicht abrufen: sagen, was stattdessen hilft
   if (!recipe.isRecipe && page.status !== undefined) recipe.problem = tr_('site_blocked', { host });
-  return { recipe, model, pageImages: page.pageImages };
+  return { recipe, model, pageImages: page.pageImages, ...(pin ? { viaLink: page.viaLink } : {}) };
 }
 
 // ---------- Titelbild: Bilder ansehen und fertige Bilder prüfen (Ablauf in js/titelbild.js)
@@ -1526,9 +1542,6 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
   }
 }
 
-// Woran man die Sprache erkennt. „Butter“, „Curry“ und „in“ gibt es in beiden
-const GERMAN = /[äöüß]|(?:^|[^\p{L}])(?:zutaten|zubereitung|mehl|zucker|salz|pfeffer|prise|minuten|backofen|ofen|pfanne|topf|teig|mit|und|oder|der|die|das|den|dem|ein|eine|auf|nach|bei|zehen?|eier|milch|zwiebeln?|knoblauch|wasser|sahne|käse|nudeln|reis|kartoffeln?|geben|lassen|kochen|backen|servieren)(?!\p{L})/giu;
-const ENGLISH = /(?:^|[^\p{L}])(?:the|and|with|for|of|or|until|into|ingredients|flour|sugar|salt|pepper|eggs?|milk|onions?|garlic|water|cream|cheese|chicken|beef|rice|potato(?:es)?|oil|bake|oven|minutes|tablespoons?|teaspoons?|tbsps?|tsps?|cups?|chopped|add|stir|mix|cook|heat|serve)(?!\p{L})/giu;
 // Erkennt die tatsächliche Sprache des gespeicherten Rezepttexts (de | en | ru)
 export function recipeLang(r) {
   const explicit = String(r?.textLang || '').toLowerCase().trim();
@@ -1541,7 +1554,7 @@ export function recipeLang(r) {
   ].join(' ');
   // Nur der Name auf Russisch, der Rest auf Deutsch: Das passiert, wenn eine Vorlage das Rezept in beiden Sprachen enthält
   if ((sample.match(/[а-яё]/giu) || []).length > (sample.match(/\p{L}/gu) || []).length / 2) return 'ru';
-  const [de, en] = [GERMAN, ENGLISH].map((re) => (sample.match(re) || []).length);
+  const [de, en] = germanAndEnglish(sample);
   return en > de ? 'en' : 'de';
 }
 
