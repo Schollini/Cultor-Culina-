@@ -1996,12 +1996,12 @@ const stepOf = (list) => ({ lines: list.map((l) => l.n), text: capital(list.map(
 const isBit = (s) => /^\P{L}*\d/u.test(s) && words(s) <= 6 && TIMED.test(s) && !isAction(s) && !NUMBERED.test(s) && !/[.!?] /.test(s);
 
 // Zeiten und Temperaturen im Text: { a, b (bei „15–20“), kind: 'time' | 'temp', at, size, unit }. Zeiten in Minuten.
-const FACT = rx(/(\d+(?:[.,]\d+)?)(?: ?(?:-|–|—|bis(?: zu)?|to|до) ?(\d+(?:[.,]\d+)?))? ?(°? ?[CF](?!\p{L})|°|grad(?: celsius)?(?!\p{L})|градус\p{L}*|derece(?!\p{L})|gradi(?!\p{L})|stunden?|std\.?|h(?!\p{L})|hours?|hrs?|час(?:а|ов)?|годин[аиу]?|saat(?!\p{L})|or[ae](?!\p{L})|heures?|horas?|minuten?|min\.?|minutes?|mins?|dakika|dk|minut[io]s?|минут[аы]?|мин\.?|хвилин[аиу]?|хв\.?|sekunden?|sek\.?|seconds?|secs?|секунд\p{L}*|сек\.?)/giu);
+const FACT = rx(/(\d+(?:[.,]\d+)?)(?: ?(?:-|–|—|bis(?: zu)?|to|до) ?(\d+(?:[.,]\d+)?))? ?(°? ?[CF](?!\p{L})|°|grad(?: celsius)?(?!\p{L})|градус\p{L}*|derece(?!\p{L})|gradi(?!\p{L})|stunden?|std\.?|godzin(?:a|y|ę)?|godz\.?|h(?!\p{L})|hours?|hrs?|час(?:а|ов)?|годин[аиу]?|saat(?!\p{L})|or[ae](?!\p{L})|heures?|horas?|minuten?|min\.?|minutes?|mins?|dakika|dk|minut(?:[io]s?|y|a|ę)?|минут[аы]?|мин\.?|хвилин[аиу]?|хв\.?|sekunden?|sek\.?|saniye|sn(?!\p{L})|seconds?|secs?|секунд\p{L}*|сек\.?)/giu);
 function factsIn(text) {
   return [...String(text || '').matchAll(FACT)].map((m) => {
     const u = m[3].toLowerCase();
-    const hour = /^(?:st|h|час|годин|saat|or[ae])/.test(u);
-    const brief = /^(?:se[ck]|сек)/.test(u);
+    const hour = /^(?:st|h|час|годин|godz|saat|or[ae])/.test(u);
+    const brief = /^(?:se[ck]|sn|saniye|сек)/.test(u);
     const temp = !hour && !brief && !/^(?:min|мин|хв|dakika|dk)/.test(u);
     const value = (x) => (x ? toNumber(x) * (hour ? 60 : brief ? 1 / 60 : 1) : 0);
     return { a: value(m[1]), b: value(m[2]), kind: temp ? 'temp' : 'time', brief, fahrenheit: /f$/.test(u.trim()), at: m.index, size: m[0].length, unit: m[3] };
@@ -2011,7 +2011,7 @@ const celsius = (f) => (f.fahrenheit ? ((f.a - 32) * 5) / 9 : f.a);
 // Meinen beide dieselbe Zeit oder Temperatur? „350 °F“ und „175 °C“ gelten als gleich
 const alike = (x, f) => x.kind === f.kind && (f.kind === 'temp' ? Math.abs(celsius(x) - celsius(f)) <= 10 : near(x.a, f.a) || (f.b > 0 && x.a >= f.a && x.a <= f.b));
 
-const TIME_WORDS = { de: ['Min.', 'Std.', 'Sek.'], en: ['min', 'h', 'sec'], ru: ['мин', 'ч', 'сек'] };
+const TIME_WORDS = { de: ['Min.', 'Std.', 'Sek.'], en: ['min', 'h', 'sec'], ru: ['мин', 'ч', 'сек'], pl: ['min', 'godz.', 'sek.'], tr: ['dk', 'saat', 'sn'] };
 const comma = (n, lang) => { const x = String(Math.round(n * 100) / 100); return lang === 'en' ? x : x.replace('.', ','); };
 function showFact(f, lang) {
   const span = (g, unit) => `${comma(g(f.a), lang)}${f.b ? `–${comma(g(f.b), lang)}` : ''} ${unit}`;
@@ -2040,7 +2040,7 @@ function checkTimes(steps, lines, lang, sameLang) {
       if (inText.some((x) => x.b && near(x.b, f.b))) return;
       const wrong = inText.find((x) => !x.b && (near(x.a, f.a) || near(x.a, f.b) || (x.a > f.a && x.a < f.b)));
       if (!wrong || wanted.some((x) => x !== f && !x.b && near(x.a, wrong.a))) return;
-      const hour = /^(?:st|h|час)/i.test(wrong.unit) ? 60 : wrong.brief ? 1 / 60 : 1;
+      const hour = /^(?:st|h|час|godz|saat)/i.test(wrong.unit) ? 60 : wrong.brief ? 1 / 60 : 1;
       const right = f.kind === 'time' && hour === 1 && f.a >= 90 ? showFact(f, lang) : `${comma(f.a / hour, lang)}–${comma(f.b / hour, lang)} ${wrong.unit.trim()}`;
       s.text = s.text.slice(0, wrong.at) + right + s.text.slice(wrong.at + wrong.size);
     });
@@ -2147,7 +2147,7 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
   const parts = stretches(lines);
   ingredients.forEach(({ i, line }) => {
     if (!line?.group || !i.group) return;
-    const name = TO_SERVE.test(line.group) && !sameLang ? { en: 'To serve', ru: 'Для подачи' }[lang] || 'Zum Servieren' : i.group;
+    const name = TO_SERVE.test(line.group) && !sameLang ? { en: 'To serve', ru: 'Для подачи', pl: 'Do podania', tr: 'Servis için' }[lang] || 'Zum Servieren' : i.group;
     [parts[line.n - 1], line.group].forEach((key) => { if (!group.has(key)) group.set(key, name); });
   });
   if (blind) ingredients = told;
@@ -2163,7 +2163,7 @@ export function checkRecipe(data, src, { lang = 'de', language = lang, sameLang 
       const first = i.amount && l ? ingredients.slice(0, k).find((x) => x.line === i.line && x.amount === i.amount && x.unit === i.unit) : null;
       const [, choice] = (first && onlyOne(l) && !/(?:^|[^\p{L}])(?:und|and|и|та|sowie|plus)(?!\p{L})|[&+]/iu.test(l.text) && l.text.match(/(?:^|[^\p{L}])((?:oder|or|или|або) \p{L}[^,;()]{1,40})/iu)) || [];
       if (!choice) return true;
-      const other = sameLang ? choice.trim() : `${{ en: 'or', ru: 'или' }[lang] || 'oder'} ${i.name}`;
+      const other = sameLang ? choice.trim() : `${{ en: 'or', ru: 'или', pl: 'lub', tr: 'veya' }[lang] || 'oder'} ${i.name}`;
       if (!(overlap(other, `${first.name} ${first.note}`) > 0.6)) first.note = [first.note, other].filter(Boolean).join(', ');
       return false;
     });
@@ -2703,6 +2703,7 @@ let foodNames = null;
 // „Reispapier mit Hähnchen und Mozzarella“. '' = keine der Zutaten sagt, was für ein Gericht es ist
 export function nameByFood(ingredients, lang = 'de', steps = []) {
   foodNames ||= FOOD_NAMES.map(([role, source, ...names]) => ({ role, re: rx(`(?:^|[^\\p{L}])(?:${source})`, 'iu'), names }));
+  if (lang === 'pl' || lang === 'tr') return ''; // dafür gibt es hier keine Namen
   const at = { en: 1, ru: 2 }[lang] || 0;
   const found = new Map();
   ingredients.forEach((i) => {
@@ -2885,7 +2886,7 @@ export function recipeFromSource(src, lang = 'de') {
   });
   nameRuns(ingredients.filter((i) => !i.inStep), steps);
   ingredients.forEach((i) => { delete i.inStep; });
-  steps.forEach((s) => { s.text = s.text.replace(/(^|[\s(])~ ?(?=\d)/g, `$1${{ en: 'about ', ru: 'около ' }[lang] || 'ca. '}`).replace(/(\d)(?=(?:min|std|sek|g|kg|ml|cm|мин|г|мл|см)(?!\p{L}))/giu, '$1 '); });
+  steps.forEach((s) => { s.text = s.text.replace(/(^|[\s(])~ ?(?=\d)/g, `$1${{ en: 'about ', ru: 'около ', pl: 'ok. ', tr: 'yaklaşık ' }[lang] || 'ca. '}`).replace(/(\d)(?=(?:min|std|sek|g|kg|ml|cm|мин|г|мл|см)(?!\p{L}))/giu, '$1 '); });
   // „Картофель - 700, Мясо - 630“: So große Zahlen ohne Einheit sind Gramm
   if (ingredients.filter((i) => !i.unit && i.amount >= 100).length >= 3 && !ingredients.some((i) => /^k?g$/.test(unitOf(i.unit).id))) {
     ingredients.forEach((i) => { if (!i.unit && i.amount >= 10) i.unit = unitLabel('g', lang); });

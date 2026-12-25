@@ -17,7 +17,7 @@ import * as Kochen from './kochen.js';
 import { parseIngredient, unitText } from './mengen.js';
 import { qrcode } from './vendor/qrcode.mjs';
 
-export const APP_VERSION = '0.23.7';
+export const APP_VERSION = '0.24.0';
 
 const app = document.getElementById('app');
 const photoInput = document.getElementById('photo-input');
@@ -175,10 +175,19 @@ async function syncLibraryToLanguage(targetLang, { silentIfEmpty = false } = {})
   render();
 
   let failed = 0;
-  const pause = () => new Promise((res) => setTimeout(res, 350));
+  const step = (n) => {
+    langSync.done += n;
+    updateSyncBanner();
+    render();
+  };
+  const keep = async (rec, tr) => {
+    const live = byId(rec.id);
+    if (!live) return;
+    Object.assign(live, tr);
+    await DB.putRecipe(live);
+  };
 
-  for (const b of pendingBooks) {
-    if (activeSyncToken !== token) return;
+  const bookJob = (b) => async () => {
     try {
       const tr = await AI.translateBookMeta(b, targetLang);
       if (activeSyncToken !== token) return;
@@ -189,32 +198,40 @@ async function syncLibraryToLanguage(targetLang, { silentIfEmpty = false } = {})
     } catch {
       failed += 1;
     }
-    if (activeSyncToken !== token) return;
-    langSync.done += 1;
-    updateSyncBanner();
-    render();
-    if (langSync.done < total) await pause();
-  }
+    if (activeSyncToken === token) step(1);
+  };
 
-  for (const rec of pendingRecipes) {
-    if (activeSyncToken !== token) return;
+  const batchJob = (batch) => async () => {
+    let done;
     try {
-      const { recipe: tr } = await AI.translateRecipe(rec, targetLang);
-      if (activeSyncToken !== token) return;
-      const live = byId(rec.id);
-      if (live) {
-        Object.assign(live, tr);
-        await DB.putRecipe(live);
-      }
+      done = await AI.translateRecipes(batch, targetLang);
     } catch {
-      failed += 1;
+      failed += batch.length;
+      if (activeSyncToken === token) step(batch.length);
+      return;
     }
-    if (activeSyncToken !== token) return;
-    langSync.done += 1;
-    updateSyncBanner();
-    render();
-    if (langSync.done < total) await pause();
-  }
+    for (let i = 0; i < batch.length; i += 1) {
+      if (activeSyncToken !== token) return;
+      try {
+        // Passt die gemeinsame Antwort bei einem Rezept nicht, wird es einzeln übersetzt
+        const tr = done[i] || (await AI.translateRecipe(batch[i], targetLang)).recipe;
+        if (activeSyncToken !== token) return;
+        await keep(batch[i], tr);
+      } catch {
+        failed += 1;
+      }
+      if (activeSyncToken === token) step(1);
+    }
+  };
+
+  // Das gerade offene Rezept zuerst, dann die neuesten. Drei Anfragen laufen gleichzeitig
+  const open = route().page === 'r' ? route().arg : '';
+  pendingRecipes.sort((a, b) => (b.id === open) - (a.id === open));
+  const jobs = [...AI.translationBatches(pendingRecipes).map(batchJob), ...pendingBooks.map(bookJob)];
+  const worker = async () => {
+    while (jobs.length && activeSyncToken === token) await jobs.shift()();
+  };
+  await Promise.all([worker(), worker(), worker()]);
 
   if (activeSyncToken !== token) return;
   langSync = null;
@@ -1528,7 +1545,7 @@ function viewRecipe(id) {
   const appLang = I18n.getLang();
   const isAutoTranslating = langSync && langSync.targetLang === appLang;
   const translateBanner = rLang !== appLang ? `<div class="translate-bar">
-      <span>${isAutoTranslating ? '<span class="spinner sm" aria-hidden="true"></span>' : icon.globe}${esc(isAutoTranslating ? t('translate_busy') : t('translate_banner', { from: t(`lang_name_${rLang}`) }))}</span>
+      <span>${isAutoTranslating ? '<span class="spinner sm" aria-hidden="true"></span>' : icon.globe}${esc(isAutoTranslating ? t('translate_busy') : t('translate_banner', { from: t(`lang_${appLang === 'pl' ? 'from' : 'name'}_${rLang}`) }))}</span>
       ${isAutoTranslating ? '' : `<button class="btn outline sm" type="button" data-act="translate-recipe">${icon.sparkle}${esc(t('translate_btn', { to: t(`lang_name_${appLang}`) }))}</button>`}
     </div>` : '';
   return `

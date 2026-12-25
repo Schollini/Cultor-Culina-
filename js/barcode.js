@@ -27,7 +27,7 @@ const FIRST_DIGIT_PARITY = [
 ];
 
 const USER_AGENT_HEADERS = {};
-const OFF_FIELDS = 'code,product_name,product_name_de,product_name_en,product_name_ru,brands,serving_size,serving_quantity,quantity,product_quantity,product_quantity_unit,categories_tags,image_front_small_url,nutriments';
+const OFF_FIELDS = 'code,product_name,product_name_de,product_name_en,product_name_ru,product_name_pl,product_name_tr,brands,serving_size,serving_quantity,quantity,product_quantity,product_quantity_unit,categories_tags,image_front_small_url,nutriments';
 
 // ---------- Prüfsumme & Normalisierung (EAN-13, EAN-8, UPC-A)
 function ean13ChecksumOk(code) {
@@ -536,7 +536,7 @@ export async function fetchProduct(rawCode, lang = 'de') {
 export async function searchProducts(query, lang = 'de') {
   const q = String(query ?? '').trim();
   if (q.length < 2) return [];
-  const host = lang === 'en' ? 'world' : lang === 'ru' ? 'ru' : 'de';
+  const host = lang === 'en' ? 'world' : ['ru', 'pl', 'tr'].includes(lang) ? lang : 'de';
   const url = `https://${host}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=6&fields=${OFF_FIELDS}`;
   const data = await fetchJsonWithTimeout(url, 10000);
   const list = Array.isArray(data?.products) ? data.products : [];

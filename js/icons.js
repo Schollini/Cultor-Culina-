@@ -57,5 +57,11 @@ export function flagSvg(id) {
   if (id === 'ru') {
     return '<svg class="flag-ico" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="5.67" fill="#FFFFFF"/><rect y="5.67" width="24" height="5.67" fill="#0039A6"/><rect y="11.33" width="24" height="5.67" fill="#D52B1E"/></svg>';
   }
+  if (id === 'pl') {
+    return '<svg class="flag-ico" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="8.5" fill="#FFFFFF"/><rect y="8.5" width="24" height="8.5" fill="#DC143C"/></svg>';
+  }
+  if (id === 'tr') {
+    return '<svg class="flag-ico" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="17" fill="#E30A17"/><circle cx="9" cy="8.5" r="4.2" fill="#FFF"/><circle cx="10.1" cy="8.5" r="3.35" fill="#E30A17"/><path d="M16.9 6.3l.5 1.6h1.7l-1.4 1 .55 1.6-1.35-1-1.35 1 .55-1.6-1.4-1h1.7z" fill="#FFF"/></svg>';
+  }
   return '';
 }

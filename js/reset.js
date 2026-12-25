@@ -10,7 +10,7 @@ const t = (k, v) => esc(tr(k, v));
 const q = new URLSearchParams(location.search);
 const code = q.get('mode') === 'resetPassword' ? q.get('oobCode') : '';
 // Firebase hängt die Sprache an, in der die E-Mail bestellt wurde
-if (/^(de|en|ru)$/.test(q.get('lang')) && q.get('lang') !== getLang()) setLang(q.get('lang'));
+if (/^(de|en|ru|pl|tr)$/.test(q.get('lang')) && q.get('lang') !== getLang()) setLang(q.get('lang'));
 document.documentElement.lang = getLang();
 history.replaceState(null, '', location.pathname); // der Code soll nicht im Verlauf stehen bleiben
 

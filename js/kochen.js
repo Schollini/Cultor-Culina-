@@ -2,10 +2,10 @@
 
 // Liest eine Zeit in Minuten aus einem Schritt: „45 Minuten“, „20 Min.“, „1,5 Std“, „10-15 Minuten“, „1 Stunde 30 Minuten“.
 // Bei einem Bereich zählt der größere Wert. Keine Zeit gefunden: 0.
-const UNIT = '(?:stunden?|std\\.?|h|hours?|hrs?|час(?:а|ов)?|ч|minuten?|min\\.?|minutes?|mins?|минут[аы]?|мин)';
+const UNIT = '(?:stunden?|std\\.?|godzin[aęy]?|godz\\.?|saat|minut[ay]?|dakika|dk|h|hours?|hrs?|час(?:а|ов)?|ч|minuten?|min\\.?|minutes?|mins?|минут[аы]?|мин)';
 const NUM = '(\\d+(?:[.,]\\d+)?)';
-const RANGE = new RegExp(`${NUM}(?:\\s*(?:-|–|—|bis|to|до)\\s*${NUM})?\\s*(${UNIT})(?![a-zäöüа-я])`, 'giu');
-const isHour = (u) => /^(stunden?|std\.?|h|hours?|hrs?|час|часа|часов|ч)$/i.test(u);
+const RANGE = new RegExp(`${NUM}(?:\\s*(?:-|–|—|bis|to|до)\\s*${NUM})?\\s*(${UNIT})(?![a-zäöüąćęłńóśźżçğışа-я])`, 'giu');
+const isHour = (u) => /^(stunden?|std\.?|godzin[aęy]?|godz\.?|saat|h|hours?|hrs?|час|часа|часов|ч)$/i.test(u);
 
 export function parseMinutes(text) {
   const s = String(text || '');
@@ -22,7 +22,7 @@ export function parseMinutes(text) {
 }
 
 // Schritte, bei denen eine Zeit sinnvoll ist: garen, backen, ruhen, ziehen lassen ...
-const WAIT = /(backen|gebacken|überbacken|braten|anbraten|garen|gar ziehen|kochen|köcheln|schmoren|dünsten|dämpfen|grillen|rösten|frittieren|ziehen lassen|ruhen|gehen lassen|marinieren|einweichen|quellen|kühlen|abkühlen|durchziehen|bake|roast|simmer|boil|fry|grill|steam|braise|rest\b|marinate|chill|soak|steep|proof|запека|выпека|жар|вари|туши|настаива|замачива|охлажда)/i;
+const WAIT = /(backen|gebacken|überbacken|braten|anbraten|garen|gar ziehen|kochen|köcheln|schmoren|dünsten|dämpfen|grillen|rösten|frittieren|ziehen lassen|ruhen|gehen lassen|marinieren|einweichen|quellen|kühlen|abkühlen|durchziehen|bake|roast|simmer|boil|fry|grill|steam|braise|rest\b|marinate|chill|soak|steep|proof|piecz|piec\b|smaż|gotuj|gotowa|duś|odstaw|chłodź|marynuj|pişir|kızart|kaynat|beklet|dinlendir|haşla|fırın|soğut|запека|выпека|жар|вари|туши|настаива|замачива|охлажда)/i;
 
 // Minuten eines Schritts: steht im Text eine Zeit („45 Minuten“), gilt sie. Sonst zählt die gespeicherte Zeit der KI
 // nur bei Garen, Backen, Ruhen und ähnlichem. So bekommt „Bei 200 °C backen“ (Zeit stand in der Quelle) einen Timer,

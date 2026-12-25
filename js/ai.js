@@ -417,6 +417,8 @@ const LANG_RULE = {
   de: 'Schreib alle Texte (Titel, Beschreibung, Zutaten, Einheiten, Zusätze, Gruppen, Schritte, Tipps, Stichworte, nutrition.note, problem) auf Deutsch; ist die Vorlage in einer anderen Sprache, übersetze jedes Wort natürlich ins Deutsche und rechne amerikanische Maße (cups, oz, lb, °F) in Gramm, Milliliter und °C um. Lass difficulty immer bei einem der Enum-Werte leicht/mittel/anspruchsvoll.',
   en: 'Write all text fields (title, description, ingredients, units, notes, groups, steps, tips, tags, nutrition.note, problem) in natural English; if the source is in another language, translate every word cleanly into English and convert US cups/oz/lb/°F into metric grams (g), ml, and °C. Keep difficulty as one of the schema enum values leicht/mittel/anspruchsvoll.',
   ru: 'Пиши все текстовые поля (title, description, ingredients, unit, note, group, steps, tips, tags, nutrition.note, problem) на естественном русском языке; если оригинал на другом языке, переведи каждое слово на русский и переведи американские меры (cups, oz, lb, °F) в граммы (г), миллилитры (мл) и °C. Поле difficulty оставь одним из значений схемы leicht/mittel/anspruchsvoll.',
+  pl: 'Pisz wszystkie pola tekstowe (title, description, ingredients, unit, note, group, steps, tips, tags, nutrition.note, problem) naturalnym językiem polskim; jeśli źródło jest w innym języku, przetłumacz każde słowo na polski i przelicz miary amerykańskie (cups, oz, lb, °F) na gramy (g), mililitry (ml) i °C. Pole difficulty zostaw jako jedną z wartości schematu leicht/mittel/anspruchsvoll.',
+  tr: 'Tüm metin alanlarını (title, description, ingredients, unit, note, group, steps, tips, tags, nutrition.note, problem) doğal Türkçe yaz; kaynak başka bir dildeyse her kelimeyi Türkçeye çevir ve Amerikan ölçülerini (cups, oz, lb, °F) gram (g), mililitre (ml) ve °C birimlerine dönüştür. difficulty alanını şemadaki leicht/mittel/anspruchsvoll değerlerinden biri olarak bırak.',
 };
 
 export function rulesForLang(lang = getLang()) {
@@ -1805,7 +1807,7 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
     ingrLines ? `Zutaten:\n${ingrLines}` : 'Zutatenliste leer – schätze typische Werte für dieses Gericht.',
     'Gib die Werte einer Portion an und ihr ungefähres Gewicht (grams in g), dazu micros (sugar, satFat, salt in g; vitC, iron, calcium, magnesium in mg; vitD in µg) als grobe Richtwerte.',
     'Berücksichtige typische Garverluste / Wasseraufnahme (z. B. gekochte Nudeln oder Reis). Wenn Mengen fehlen, nutze übliche Mengen und vermerke das kurz in note.',
-    `Schreib note in folgender Sprache: ${getLang() === 'ru' ? 'Russisch (Русский)' : getLang() === 'en' ? 'English' : 'Deutsch'}.`,
+    `Schreib note in folgender Sprache: ${{ en: 'English', ru: 'Russisch (Русский)', pl: 'Polnisch (polski)', tr: 'Türkisch (Türkçe)' }[getLang()] || 'Deutsch'}.`,
   ].filter(Boolean).join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1825,10 +1827,18 @@ export async function estimateNutrition(recipe, { timeoutMs = 60000 } = {}) {
   }
 }
 
-// Erkennt die tatsächliche Sprache des gespeicherten Rezepttexts (de | en | ru)
+// Polnisch und Türkisch erkennt man an ihren eigenen Buchstaben, wenn viele Wörter sie haben
+function polishOrTurkish(text) {
+  const all = text.match(/\p{L}{2,}/gu) || [];
+  const share = (re) => all.filter((w) => re.test(w)).length / (all.length || 1);
+  if (share(/[łąęśźżńŁŚŹŻ]/) > 0.12) return 'pl';
+  return share(/[ışğİŞĞ]/) > 0.12 ? 'tr' : '';
+}
+
+// Erkennt die tatsächliche Sprache des gespeicherten Rezepttexts (de | en | ru | pl | tr)
 export function recipeLang(r) {
   const explicit = String(r?.textLang || '').toLowerCase().trim();
-  if (explicit === 'de' || explicit === 'en' || explicit === 'ru') return explicit;
+  if (TARGET_LANG_NAME[explicit]) return explicit;
   const sample = [
     r?.title || '',
     r?.description || '',
@@ -1837,16 +1847,20 @@ export function recipeLang(r) {
   ].join(' ');
   // Nur der Name auf Russisch, der Rest auf Deutsch: Das passiert, wenn eine Vorlage das Rezept in beiden Sprachen enthält
   if ((sample.match(/[а-яё]/giu) || []).length > (sample.match(/\p{L}/gu) || []).length / 2) return 'ru';
+  const other = polishOrTurkish(sample);
+  if (other) return other;
   const [de, en] = germanAndEnglish(sample);
   return en > de ? 'en' : 'de';
 }
 
-// Erkennt die Sprache eines selbst benannten Kochbuchs (de | en | ru)
+// Erkennt die Sprache eines selbst benannten Kochbuchs (de | en | ru | pl | tr)
 export function bookLang(book) {
   const explicit = String(book?.textLang || '').toLowerCase().trim();
-  if (explicit === 'de' || explicit === 'en' || explicit === 'ru') return explicit;
+  if (TARGET_LANG_NAME[explicit]) return explicit;
   const sample = `${book?.title || ''} ${book?.subtitle || ''}`.trim();
   if (/[А-Яа-яЁё]/.test(sample)) return 'ru';
+  if (/[łąęśźżń]|\b(przepisy|kuchnia|moje|ulubione)\b/i.test(sample)) return 'pl';
+  if (/[ışğİŞĞ]|\b(tarifler(im)?|mutfağı|yemekler(i|im)?)\b/i.test(sample)) return 'tr';
   if (/[äöüßÄÖÜ]|\b(kochbuch|rezepte?|küche|erstes?|meine?s?|lieblings\w*|sonntag\w*|familie\w*|oma\w*|mama\w*|backen|kochen|gerichte?|frühstück|abendessen|kuchen|plätzchen|nudeln|kartoffel\w*|und|für|mit|von|aus|zum|zur)\b/i.test(sample)) return 'de';
   if (/\b(cookbook|recipes?|kitchen|first|my|favorites?|favourites?|sunday|family|baking|cooking|dishes?|breakfast|dinner|desserts?|cookies?|pasta|chicken|with|and|for)\b/i.test(sample)) return 'en';
   return 'de';
@@ -1917,6 +1931,8 @@ const TARGET_LANG_NAME = {
   de: 'Deutsch (natürliches, idiomatisches Küchendeutsch)',
   en: 'English (natural culinary English)',
   ru: 'Русский (естественный кулинарный русский язык)',
+  pl: 'Polski (naturalny, kulinarny język polski)',
+  tr: 'Türkçe (doğal mutfak Türkçesi)',
 };
 
 // Wendet eine bereits zwischengespeicherte Übersetzung sofort ohne KI-Anfrage an
@@ -1986,6 +2002,104 @@ const TRANSLATE_SCHEMA = {
   required: ['title', 'description', 'ingredients', 'steps', 'tags', 'nutritionNote', 'problem'],
 };
 
+// Übersetzen ist einfache Arbeit: Die schnellen Modelle kommen zuerst dran. Sie sind um ein Vielfaches schneller, und das
+// kleine Tageskontingent der großen Modelle bleibt für das Einlesen neuer Rezepte
+const textModels = () => [...new Set(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', getModel(), ...SPARE_MODELS])];
+const TRANSLATE_RULES = [
+  '- Übersetze Einheiten passend (z. B. EL/TL ↔ tbsp/tsp ↔ ст. л./ч. л. ↔ łyżka/łyżeczka ↔ yemek kaşığı/çay kaşığı, Stück ↔ pcs ↔ шт. ↔ szt. ↔ adet, Prise ↔ pinch ↔ щепотка ↔ szczypta ↔ tutam; g/kg/ml/l in Russisch г/кг/мл/л).',
+  '- Lass leere Felder leer.',
+  '- Angaben in geschweiften Klammern wie {1 TL|1,5 TL|2 TL} behalten diese Form (gleich viele Werte, durch | getrennt); übersetze darin nur die Einheiten.',
+];
+
+// Kurze Schreibweise für mehrere Rezepte auf einmal: Die Antwort ist kaum halb so lang, also auch schneller da
+const STRINGS_LIST = { type: 'array', items: { type: 'string' } };
+const BATCH_SCHEMA = {
+  type: 'object',
+  properties: {
+    r: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          k: { type: 'number' }, t: { type: 'string' }, d: { type: 'string' },
+          i: { type: 'array', items: STRINGS_LIST }, s: STRINGS_LIST,
+          y: { type: 'string' }, p: STRINGS_LIST, g: STRINGS_LIST, n: { type: 'string' }, x: { type: 'string' },
+        },
+        required: ['k', 't', 'd', 'i', 's', 'g'],
+      },
+    },
+  },
+  required: ['r'],
+};
+const packRecipe = (snap, k) => ({
+  k, t: snap.title, d: snap.description, i: snap.ingredients.map((x) => [x.unit, x.name, x.note, x.group]), s: snap.steps,
+  ...(snap.yield ? { y: snap.yield } : {}), ...(snap.tips ? { p: snap.tips } : {}), g: snap.tags,
+  ...(snap.nutritionNote ? { n: snap.nutritionNote } : {}), ...(snap.problem ? { x: snap.problem } : {}),
+});
+// null, wenn die Antwort nicht genau zum Rezept passt (eine Zutat oder ein Schritt fehlt)
+function unpackRecipe(a, sent) {
+  if (!a?.t || a.i?.length !== sent.ingredients.length || a.s?.length !== sent.steps.length) return null;
+  if (sent.tips && a.p?.length !== sent.tips.length) return null;
+  if (a.i.some((x, k) => sent.ingredients[k].name && !x?.[1])) return null;
+  return {
+    title: a.t, description: a.d || '', ingredients: a.i.map(([unit, name, note, group]) => ({ unit, name, note, group })), steps: a.s,
+    yield: a.y, tips: a.p, tags: a.g, nutritionNote: a.n || '', problem: a.x || '',
+  };
+}
+
+// Teilt Rezepte in Portionen für je eine Anfrage: höchstens vier, lange Rezepte weniger
+export function translationBatches(list, { most = 4, size = 7000 } = {}) {
+  const out = [];
+  let now = [];
+  let used = 0;
+  list.forEach((r) => {
+    const n = JSON.stringify(packRecipe(recipeTextSnapshot(r), 0)).length;
+    if (now.length && (now.length >= most || used + n > size)) { out.push(now); now = []; used = 0; }
+    now.push(r);
+    used += n;
+  });
+  if (now.length) out.push(now);
+  return out;
+}
+
+// Mehrere Rezepte mit einer Anfrage. Liefert je Rezept die Übersetzung oder null (dann einzeln versuchen)
+export async function translateRecipes(list, targetLang = getLang(), { timeoutMs = 90000 } = {}) {
+  const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
+  const sent = list.map(recipeTextSnapshot);
+  const prompt = [
+    `Übersetze die folgenden Kochrezepte vollständig und natürlich in: ${TARGET_LANG_NAME[target]}.`,
+    'Aufbau je Rezept: k Nummer (unverändert), t Titel, d Beschreibung, i Zutaten als [Einheit, Name, Zusatz, Gruppe], s Schritte, y Form oder Stückzahl, p Tipps, g Stichworte, n Hinweis zu den Nährwerten, x Problem.',
+    'Wichtig:',
+    '- Gib alle Rezepte zurück, mit EXAKT gleicher Reihenfolge und Anzahl der Einträge in i, s und p.',
+    ...TRANSLATE_RULES,
+    `- ${COMPACT}`,
+    '',
+    JSON.stringify({ r: sent.map(packRecipe) }),
+  ].join('\n');
+  const limit = timeLimit(timeoutMs);
+  const run = async (model, sig) => {
+    const generationConfig = { responseMimeType: 'application/json', responseJsonSchema: BATCH_SCHEMA, temperature: 0.15 };
+    const tc = thinkingConfigFor(model, 'MINIMAL');
+    if (tc) generationConfig.thinkingConfig = tc;
+    return parseJson(textOf(await call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model)));
+  };
+  try {
+    const { data } = await withFallback(run, limit.signal, { only: textModels(), hedgeMs: HEDGE_PHOTO_MS });
+    return list.map((recipe, k) => {
+      const tr = unpackRecipe(data?.r?.find((x) => x?.k === k), sent[k]);
+      if (!tr) return null;
+      const origLang = recipeLang(recipe);
+      const i18n = { ...(recipe.i18n || {}) };
+      if (!i18n[origLang]) i18n[origLang] = recipeTextSnapshot(recipe);
+      const translated = mergeRecipeSnapshot(recipe, tr, target, i18n);
+      translated.i18n = { ...i18n, [target]: recipeTextSnapshot(translated) };
+      return translated;
+    });
+  } finally {
+    limit.done();
+  }
+}
+
 // Übersetzt ein bestehendes oder geteiltes Rezept sauber in die Zielsprache (mit Cache pro Sprache)
 export async function translateRecipe(recipe, targetLang = getLang(), { timeoutMs = 90000 } = {}) {
   const target = TARGET_LANG_NAME[targetLang] ? targetLang : 'de';
@@ -2001,9 +2115,7 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
     `Übersetze das folgende Kochrezept vollständig und natürlich in: ${TARGET_LANG_NAME[target]}.`,
     'Wichtig:',
     '- Behalte die EXAKTE Reihenfolge und Anzahl der Einträge in ingredients, steps und tips bei.',
-    '- Übersetze Einheiten passend (z. B. EL/TL ↔ tbsp/tsp ↔ ст. л./ч. л., Stück ↔ pcs ↔ шт., Prise ↔ pinch ↔ щепотка; g/kg/ml/l in Russisch г/кг/мл/л).',
-    '- Lass leere Felder leer.',
-    '- Angaben in geschweiften Klammern wie {1 TL|1,5 TL|2 TL} behalten diese Form (gleich viele Werte, durch | getrennt); übersetze darin nur die Einheiten.',
+    ...TRANSLATE_RULES,
     `- ${COMPACT}`,
     '',
     JSON.stringify(payload),
@@ -2018,7 +2130,7 @@ export async function translateRecipe(recipe, targetLang = getLang(), { timeoutM
     return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal);
+    const { data, model } = await withFallback(run, controller.signal, { only: textModels() });
     const tr = parseJson(textOf(data));
     const translated = mergeRecipeSnapshot(recipe, tr, target, i18n);
     translated.i18n = { ...i18n, [target]: recipeTextSnapshot(translated) };
@@ -2062,7 +2174,7 @@ export async function translateBookMeta(book, targetLang = getLang(), { timeoutM
     return call({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }, sig, model);
   };
   try {
-    const { data } = await withFallback(run, controller.signal);
+    const { data } = await withFallback(run, controller.signal, { only: textModels() });
     const tr = parseJson(textOf(data));
     const title = String(tr?.title || '').trim() || book?.title || '';
     const subtitle = String(tr?.subtitle || '').trim();

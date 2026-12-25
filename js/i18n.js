@@ -1,4 +1,6 @@
-// Mehrsprachigkeit für Cultor Culina: Deutsch (de), Englisch (en), Russisch (ru).
+// Mehrsprachigkeit für Cultor Culina: Deutsch (de), Englisch (en), Russisch (ru), Polnisch (pl), Türkisch (tr).
+import PL from './i18n-pl.js';
+import TR from './i18n-tr.js';
 
 const LANG_STORE = 'culina.lang';
 
@@ -6,6 +8,8 @@ export const LANGS = [
   { id: 'de', native: 'Deutsch', locale: 'de-DE' },
   { id: 'en', native: 'English', locale: 'en-US' },
   { id: 'ru', native: 'Русский', locale: 'ru-RU' },
+  { id: 'pl', native: 'Polski', locale: 'pl-PL' },
+  { id: 'tr', native: 'Türkçe', locale: 'tr-TR' },
 ];
 
 export function getLang() {
@@ -274,6 +278,8 @@ const STRINGS = {
     lang_name_de: 'Deutsch',
     lang_name_en: 'Englisch',
     lang_name_ru: 'Russisch',
+    lang_name_pl: 'Polnisch',
+    lang_name_tr: 'Türkisch',
 
     filter_cat: 'Kategorie',
     filter_cuisine: 'Land',
@@ -1095,6 +1101,8 @@ const STRINGS = {
     lang_name_de: 'German',
     lang_name_en: 'English',
     lang_name_ru: 'Russian',
+    lang_name_pl: 'Polish',
+    lang_name_tr: 'Turkish',
 
     filter_cat: 'Category',
     filter_cuisine: 'Cuisine',
@@ -1916,6 +1924,8 @@ const STRINGS = {
     lang_name_de: 'немецкий',
     lang_name_en: 'английский',
     lang_name_ru: 'русский',
+    lang_name_pl: 'Польский',
+    lang_name_tr: 'Турецкий',
 
     filter_cat: 'Категория',
     filter_cuisine: 'Кухня',
@@ -2633,6 +2643,11 @@ const DIFF_LABELS = {
   ru: { leicht: 'Легко', mittel: 'Средне', anspruchsvoll: 'Сложно' },
 };
 
+for (const [id, x] of [['pl', PL], ['tr', TR]]) {
+  STRINGS[id] = x.strings; PLURALS[id] = x.plurals; CAT_LABELS[id] = x.cat; CUI_LABELS[id] = x.cui;
+  SORT_LABELS[id] = x.sort; THEME_LABELS[id] = x.theme; DIFF_LABELS[id] = x.diff;
+}
+
 export function t(key, vars = {}) {
   const lang = getLang();
   const raw = STRINGS[lang]?.[key] ?? STRINGS.de[key] ?? key;
@@ -2647,6 +2662,12 @@ export function plural(n, key) {
     const a = Math.abs(n) % 100;
     const b = a % 10;
     const word = a >= 11 && a <= 19 ? forms[2] : b === 1 ? forms[0] : b >= 2 && b <= 4 ? forms[1] : forms[2];
+    return `${n} ${word}`;
+  }
+  if (lang === 'pl') {
+    const a = Math.abs(n) % 100;
+    const b = a % 10;
+    const word = n === 1 ? forms[0] : !Number.isInteger(n) || (b >= 2 && b <= 4 && !(a >= 12 && a <= 14)) ? forms[1] : forms[2];
     return `${n} ${word}`;
   }
   return `${n} ${n === 1 ? forms[0] : forms[1]}`;

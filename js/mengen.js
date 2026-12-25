@@ -98,17 +98,17 @@ const UNITS = [
   ['pint', 'pints?|pt'], ['quart', 'quarts?|qts?'], ['gallon', 'gallons?|gal'],
   ['floz', 'fl\\.? ?oz'], ['oz', 'oz|ounces?|unzen?'], ['lb', 'lbs?|pounds?'], ['pfund', 'pfund|pfd'],
   ['pinch', 'prisen?|pinch(?:es)?|щепот\\p{L}*|щеп|щіпк\\p{L}*|дрібк\\p{L}*|tutam|pizzic[oh]i?|pincées?|pizcas?|szczypt[ay]'],
-  ['piece', 'nos', 'pcs'], ['piece', 'stücke?|stc?k|st|pcs?|pieces?|шт|штук[аи]?|кус(?:ок|к[аиу]|ков|оч\\p{L}+)|adet|sztuk[ai]?'],
+  ['piece', 'nos', 'pcs'], ['piece', 'stücke?|stc?k|st|pcs?|pieces?|шт|штук[аи]?|кус(?:ок|к[аиу]|ков|оч\\p{L}+)|adet|sztuk[ai]?|szt'],
   ['clove', 'zehen?|cloves?|зуб[чц]\\p{L}*|зубк\\p{L}+|зуб|diş|spicch(?:io|i)|gousses?|dientes?|ząb(?:ek|ki|ków)'],
   ['tip', 'msp|messerspitzen?'], ['bunch', 'bdt?', 'Bund'], ['bunch', 'bunde?|haufen|sträuße|strauß|bunch(?:es)?|bushels?|пуч\\p{L}*|demet|mazzett[oi]|bouquets?|manojos?|pęcz\\p{L}+'],
-  ['handful', 'handvoll|hand voll|hände voll|hv|handfuls?|горст\\p{L}+|avuç|manciat[ae]|poignées?|puñados?|garść'],
+  ['handful', 'handvoll|hand voll|hände voll|hv|handfuls?|горст\\p{L}+|avuç|manciat[ae]|poignées?|puñados?|garść|garści[e]?'],
   ['dash', 'schuss|spritzer|kleckse?|hauch|stich|dash(?:es)?|splash(?:es)?|drizzles?|squeezes?'], ['drop', 'tropfen|drops?|капл\\p{L}+'],
-  ['can', 'dosen?|döschen|cans?|tins?|банк\\p{L}*|баноч\\p{L}+|банок|lattin[ae]'], ['jar', 'gläser|glas|gläschen|gl|jars?|kavanoz'], ['tub', 'bechers?|tubs?|containers?|cartons?'],
-  ['bag', 'tüten?|tütchen|beutel|btl|bags?'], ['bottle', 'flaschen?|fläschchen|fl|bottles?|бутыл\\p{L}+'],
+  ['can', 'dosen?|döschen|cans?|tins?|банк\\p{L}*|баноч\\p{L}+|банок|lattin[ae]|puszk[ai]|puszek|kutu'], ['jar', 'gläser|glas|gläschen|gl|jars?|kavanoz|słoik(?:i|ów)?'], ['tub', 'bechers?|tubs?|containers?|cartons?'],
+  ['bag', 'tüten?|tütchen|beutel|btl|bags?|toreb(?:ka|ki|ek)|poşet'], ['bottle', 'flaschen?|fläschchen|fl|bottles?|бутыл\\p{L}+|butelk[ai]|butelek|şişe'],
   ['pack', 'p[aä]ckchen|päck(?:le|li|erl)|p(?:c|)kg|pckg|pck|pk|pkts?|packung(?:en)?|pakete?|packs?|packages?|packets?|envelopes?|box(?:es)?|пак|пач\\p{L}*|пакет\\p{L}*|уп|упаков\\p{L}+|bustin[ae]|sachets?|sobres?|opakowani[ea]'],
   ['slice', 'scheiben?|slices?|wedges?|пласт\\p{L}*|ломти\\p{L}+|дол(?:ек|ьк\\p{L}+)|dilim|tranches?|rebanadas?|plast(?:er|ry|rów)'], ['sprig', 'zweige?|sprigs?|веточ\\p{L}+|гілоч\\p{L}+|вет(?:ок|к[аи])?|rametti?|gałązk\\p{L}+'],
-  ['stalk', 'stangen?|stg|stängel|stiele?|stalks?|stems?|ribs?|cost[ae]|стеб(?:ель|л\\p{L}+)'], ['stick', 'sticks?|stiks?|палоч\\p{L}+'], ['pod', 'kapseln?|pods?|струч\\p{L}+'], ['leaf', 'blätter|blatt|leaves|leaf|лист(?:а|ов|ьев|ика|иков)?|yaprak|fogl(?:i[aeo]?)'],
-  ['ball', 'kugeln?|balls?'], ['corn', 'горошин\\p{L}*'], ['cube', 'würfel|cubes?|кубик\\p{L}*'], ['head', 'köpfe|kopf|heads?|кочан\\p{L}*|вил(?:ок|к[аи])'], ['bulb', 'knollen?|bulbs?|голов(?:ок|к[аиу])|гол'], ['ladle', 'kellen?|schöpf(?:er|kellen?|löffel)|ladles?|половник\\p{L}*'],
+  ['stalk', 'stangen?|stg|stängel|stiele?|stalks?|stems?|ribs?|cost[ae]|стеб(?:ель|л\\p{L}+)'], ['stick', 'sticks?|stiks?|палоч\\p{L}+'], ['pod', 'kapseln?|pods?|струч\\p{L}+'], ['leaf', 'blätter|blatt|leaves|leaf|лист(?:а|ов|ьев|ика|иков)?|yaprak|fogl(?:i[aeo]?)|liść|liście|liści'],
+  ['ball', 'kugeln?|balls?'], ['corn', 'горошин\\p{L}*'], ['cube', 'würfel|cubes?|kostk[ai]|kostek|küp|кубик\\p{L}*'], ['head', 'köpfe|kopf|heads?|кочан\\p{L}*|вил(?:ок|к[аи])|główk[ai]|główek'], ['bulb', 'knollen?|bulbs?|голов(?:ок|к[аиу])|гол'], ['ladle', 'kellen?|schöpf(?:er|kellen?|löffel)|ladles?|половник\\p{L}*'],
   ['other', 'blöcke|block|blocks|rollen?|riegel|tafeln?|portionen?|filets?|fillets?|streifen|strips?|ringe?n?|rings?|schalen?|schälchen|körbchen|netze?|ecken?|laibe?|röschen|fäden|paar|schnapsgl[aä]s(?:er)?|stamperl|bars?|loa(?:f|ves)|ears?|racks?|knobs?|thumbs?(?:-sized pieces?)?|inch(?:es)?(?: (?:piece|knob|chunk)s?)?|sheets?|logs?|shots?|scoops?|punnets?|bowls?|florets?|strands?|spoo?nfuls?|(?:sprüh|pump)st(?:oß|öße?)|sprays|пшик\\p{L}*|плитк\\p{L}*|зв[её]здоч\\p{L}+|кружк\\p{L}*|кружек|чашк\\p{L}*|чашек|кол(?:ец|ьц\\p{L}+|еч\\p{L}+)|кіл(?:ець|ьц\\p{L}+|еч\\p{L}+)|cm|zentimeter|дес(?:ерт\\p{L}*)?\\.? ?(?:лож\\p{L}*|л)|лож(?:к[аиу]|ек|ечк[аиу]|ечек)'],
 ];
 // Wörter, die auch ohne Zahl eine Menge sind („Prise Salz“ = 1 Prise)
@@ -201,6 +201,8 @@ const LABELS = {
   de: { g: 'g', kg: 'kg', mg: 'mg', ml: 'ml', cl: 'cl', dl: 'dl', l: 'l', tbsp: 'EL', tsp: 'TL' },
   en: { g: 'g', kg: 'kg', mg: 'mg', ml: 'ml', cl: 'cl', dl: 'dl', l: 'l', tbsp: 'tbsp', tsp: 'tsp' },
   ru: { g: 'г', kg: 'кг', mg: 'мг', ml: 'мл', cl: 'cl', dl: 'dl', l: 'л', tbsp: 'ст. л.', tsp: 'ч. л.' },
+  pl: { g: 'g', kg: 'kg', mg: 'mg', ml: 'ml', cl: 'cl', dl: 'dl', l: 'l', tbsp: 'łyżka', tsp: 'łyżeczka' },
+  tr: { g: 'g', kg: 'kg', mg: 'mg', ml: 'ml', cl: 'cl', dl: 'dl', l: 'l', tbsp: 'yemek kaşığı', tsp: 'çay kaşığı' },
 };
 export const unitLabel = (id, lang) => (LABELS[lang] || LABELS.de)[id] || '';
 // Die übrigen Einheiten, wenn eine fremdsprachige Vorlage übersetzt wird
@@ -208,6 +210,8 @@ const NAMES = {
   de: { cup: 'Tasse', pinch: 'Prise', piece: 'Stück', clove: 'Zehe', tip: 'Msp.', bunch: 'Bund', handful: 'Handvoll', dash: 'Spritzer', drop: 'Tropfen', can: 'Dose', jar: 'Glas', tub: 'Becher', bag: 'Beutel', bottle: 'Flasche', pack: 'Packung', slice: 'Scheibe', sprig: 'Zweig', stalk: 'Stange', leaf: 'Blatt', ball: 'Kugel', cube: 'Würfel', head: 'Kopf', bulb: 'Knolle', ladle: 'Kelle' },
   en: { cup: 'cup', pinch: 'pinch', piece: 'piece', clove: 'clove', bunch: 'bunch', handful: 'handful', dash: 'dash', drop: 'drop', can: 'can', jar: 'jar', tub: 'tub', bag: 'bag', bottle: 'bottle', pack: 'pack', slice: 'slice', sprig: 'sprig', stalk: 'stalk', leaf: 'leaf', ball: 'ball', cube: 'cube', head: 'head', bulb: 'bulb', ladle: 'ladle', pfund: 'pound' },
   ru: { cup: 'стакан', pinch: 'щепотка', piece: 'шт.', clove: 'зубчик', bunch: 'пучок', handful: 'горсть', drop: 'капля', can: 'банка', jar: 'банка', bag: 'пакет', bottle: 'бутылка', pack: 'упаковка', slice: 'ломтик', sprig: 'веточка', stalk: 'стебель', leaf: 'лист', cube: 'кубик', head: 'кочан' },
+  pl: { cup: 'szklanka', pinch: 'szczypta', piece: 'szt.', clove: 'ząbek', tip: 'szczypta', bunch: 'pęczek', handful: 'garść', dash: 'odrobina', drop: 'kropla', can: 'puszka', jar: 'słoik', tub: 'kubek', bag: 'torebka', bottle: 'butelka', pack: 'opakowanie', slice: 'plaster', sprig: 'gałązka', stalk: 'łodyga', leaf: 'liść', ball: 'kulka', cube: 'kostka', head: 'główka', bulb: 'główka', ladle: 'chochla' },
+  tr: { cup: 'su bardağı', pinch: 'tutam', piece: 'adet', clove: 'diş', tip: 'tutam', bunch: 'demet', handful: 'avuç', dash: 'damla', drop: 'damla', can: 'kutu', jar: 'kavanoz', tub: 'kase', bag: 'poşet', bottle: 'şişe', pack: 'paket', slice: 'dilim', sprig: 'dal', stalk: 'sap', leaf: 'yaprak', ball: 'top', cube: 'küp', head: 'baş', bulb: 'baş', ladle: 'kepçe' },
 };
 // „2 Zehen“, „½ Dose“, „5 зубчиков“: Die Einheit richtet sich nach der Menge, auch nach dem Umrechnen auf andere Portionen
 const FORMS = [
@@ -215,7 +219,11 @@ const FORMS = [
   ...'clove:s cup:s can:s slice:s sprig:s piece:s pack:s jar:s bottle:s stick:s head:s stalk:s handful:s bunch:es pinch:es'.split(' '),
 ].map((x) => x.split(':')).map(([one, end]) => [one, /^\p{Lu}/u.test(end) ? end : one + end]);
 const FORMS_RU = 'зубчик:зубчика:зубчиков стакан:стакана:стаканов щепотка:щепотки:щепоток банка:банки:банок пучок:пучка:пучков пакет:пакета:пакетов веточка:веточки:веточек ломтик:ломтика:ломтиков горсть:горсти:горстей лист:листа:листов'.split(' ').map((x) => x.split(':'));
+// Polnisch: eine łyżka, zwei łyżki, fünf łyżek, anderthalb łyżki
+const FORMS_PL = 'łyżka:łyżki:łyżek łyżeczka:łyżeczki:łyżeczek szklanka:szklanki:szklanek szczypta:szczypty:szczypt ząbek:ząbki:ząbków pęczek:pęczki:pęczków garść:garście:garści puszka:puszki:puszek słoik:słoiki:słoików kubek:kubki:kubków torebka:torebki:torebek butelka:butelki:butelek opakowanie:opakowania:opakowań plaster:plastry:plastrów gałązka:gałązki:gałązek liść:liście:liści kulka:kulki:kulek kostka:kostki:kostek główka:główki:główek'.split(' ').map((x) => x.split(':'));
 export function unitText(unit, n) {
+  const pl = FORMS_PL.find((x) => x.includes(unit));
+  if (pl && n > 0) return pl[n === 1 ? 0 : !Number.isInteger(n) || (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14)) ? 1 : 2];
   const forms = [...FORMS, ...FORMS_RU].find((x) => x.includes(unit));
   if (!forms || !(n > 0)) return unit || '';
   if (forms.length === 2) return forms[n > 1 ? 1 : 0];
