@@ -1,7 +1,7 @@
 // Vorlage in Zeilen teilen und prüfen, was die KI daraus gemacht hat: nichts verloren, nichts verändert, nichts erfunden
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
+import { calmName, introOf, checkRecipe, durationMinutes, isWhole, languageOf, numberedText, onlyBaking, pageSource, readSource, recipeFromSource, servingsIn, tinIn, titleIn } from '../../js/quelle.js';
 
 const arten = (src) => src.lines.map((l) => `${l.kind}${l.group ? `[${l.group}]` : ''}: ${l.text}`);
 const nr = (src, wort) => src.lines.find((l) => l.text.includes(wort)).n;
@@ -586,4 +586,103 @@ test('Ganze Seite: Menüs von Läden zählen nicht, Zutaten ohne Menge schon', (
   assert.deepEqual([zeige(reis), reis.steps.length], [['1 kg Lammfleisch', '1 kg Reis', '500 g Karotten', '2 Zwiebeln', 'Salz'], 3]);
   const borschtsch = seite('## Інгредієнти\n2 л води\n500 г м’яса\n3 картоплини\nлавровий лист\nзелень кропу\n## Приготування\nМ’ясо варити 1 годину.\nДодати картоплю і варити 20 хвилин.\nПодавати із зеленню.', 'ru');
   assert.deepEqual([zeige(borschtsch).slice(3), borschtsch.steps.length], [['Лавровий лист', 'Зелень кропу'], 3]);
+});
+
+test('Namen in GROSSBUCHSTABEN werden ruhig geschrieben, Abkürzungen bleiben groß', () => {
+  const ruhig = { 'KNUSPRIGE BBQ KARTOFFELN': 'Knusprige BBQ Kartoffeln', 'LOW CARB Pizza': 'Low Carb Pizza', 'TK SPINAT': 'TK Spinat', ÖL: 'Öl', СЫР: 'Сыр', 'Салат ОЛИВЬЕ': 'Салат оливье', 'Торт «МЕДОВИК»': 'Торт «Медовик»', 'Butter OR ghee': 'Butter or ghee' };
+  Object.entries(ruhig).forEach(([laut, leise]) => assert.equal(calmName(laut), leise));
+  ['BBQ Sauce', 'NY Cheesecake', 'XXL Burger', 'MSG', 'TK-Erbsen', 'Eier (Größe M)', 'ПП завтрак'].forEach((name) => assert.equal(calmName(name), name));
+});
+
+test('„in feine Streifen geschnitten“ wird auch ohne Komma zum Zusatz', () => {
+  const r = ohneKi('Zutaten:\n1 Hähnchenbrust (180-200 g) in kleine Stücke geschnitten\n1 Zwiebel fein gehackt\n2 Karotten geschält und gewürfelt\n200 g Schinken in Würfeln\n100 g geriebener Käse\nSalz& Pfeffer\n\nZubereitung:\nAlles mischen und 10 Minuten kochen.');
+  assert.deepEqual(r.ingredients.map((i) => [i.name, i.note]), [['Hähnchenbrust', '180-200 g, in kleine Stücke geschnitten'], ['Zwiebel', 'fein gehackt'], ['Karotten', 'geschält und gewürfelt'], ['Schinken', 'in Würfeln'], ['Geriebener Käse', ''], ['Salz & Pfeffer', '']]);
+  const en = ohneKi('Ingredients:\n2 cloves garlic minced\n1/4 cup sun dried tomatoes drained and chopped\n200 g pasta\n\nInstructions:\nCook the pasta for 10 minutes.\nAdd the garlic and tomatoes.', 'en');
+  assert.deepEqual(en.ingredients.map((i) => [i.name, i.note]), [['Garlic', 'minced'], ['Sun dried tomatoes', 'drained and chopped'], ['Pasta', '']]);
+});
+
+test('Große Zahlen ohne Einheit sind Gramm, die Tilde heißt „ungefähr“', () => {
+  const r = ohneKi('Запеканка с картошкой\nИнгредиенты\nКартофель - 700\nМясо - 630\nЛук - 170\nМайонез ~ 100\nЯйца - 2\nСоль по вкусу', 'ru');
+  assert.deepEqual([zeige(r), r.ingredients[3].about], [['700 г Картофель', '630 г Мясо', '170 г Лук', '100 г Майонез', '2 Яйца', 'Соль'], true]);
+  assert.deepEqual(zeige(ohneKi('Zutaten:\n200 g Mehl\n100 ml Milch\n200 Cocktailtomaten\n\nMischen und 10 Minuten backen.')), ['200 g Mehl', '100 ml Milch', '200 Cocktailtomaten']);
+});
+
+test('„Sooo, ihr braucht:“ ist die Zutatenliste, „Guten Appetit!“ nimmt den letzten Schritt nicht mit', () => {
+  const r = ohneKi('Süßkartoffeln aus dem Airfryer\n\nSooo, ihr braucht:\nSüßkartoffeln\nÖl\nSalz\n\nKartoffeln waschen und einstechen. Ölen und salzen.\n35 bis 45 Minuten bei 180° garen.\nKartoffeln aufschneiden und füllen. Guten Appetit!');
+  assert.deepEqual([zeige(r), saetze(r)], [['Süßkartoffeln', 'Öl', 'Salz'], ['Kartoffeln waschen und einstechen. Ölen und salzen.', '35 bis 45 Minuten bei 180° garen.', 'Kartoffeln aufschneiden und füllen.']]);
+  assert.deepEqual(saetze(ohneKi('Zutaten:\n4 Eier\n1 EL Öl\n\n3️⃣Die Eier verrühren.\n4️⃣5️Die Frittata 10 Minuten braten und servieren.')), ['Die Eier verrühren.', 'Die Frittata 10 Minuten braten und servieren.']);
+});
+
+test('Nährwerte ohne Überschrift sind keine Zutaten, „Fett 50 g“ in der Zutatenliste schon', () => {
+  const r = ohneKi('Chicken and rice\n2 lbs ground chicken\n1/2 cup soy sauce\n3 tsp ginger\n1. Brown the chicken on medium heat.\n2. Add the sauce and simmer for 15 minutes.\nMakes 4 meals\n1 meal 450 calories\nFat 4g\nCarbs 37g\nProtein 53g', 'en');
+  assert.deepEqual([r.ingredients.map((i) => i.name), r.steps.length], [['Ground chicken', 'Soy sauce', 'Ginger'], 2]);
+  assert.deepEqual(zeige(ohneKi('Zutaten:\nZucker 100 g\nFett 50 g\nSalz 5 g\nMehl 300 g\n\nAlles verkneten und 30 Minuten backen.')), ['100 g Zucker', '50 g Fett', '5 g Salz', '300 g Mehl']);
+});
+
+test('„Note: …“ mitten im Rezept: Die nächste Gruppe gehört wieder zu den Zutaten', () => {
+  const r = ohneKi('Ingredients\nFor the Chicken:\n• 600g chicken breast\n• 1 tsp cumin\n- Cook on medium heat for 3 mins each side\nFor the Sauce:\n• 80g avocado\n• 120g Greek yogurt\nNote: You will only use a small amount (20g) per serving\nFor the Rice:\n• 200g basmati rice\n• 50g tomato paste\nFor the Sides:\n• 120g sweetcorn', 'en');
+  assert.deepEqual([mitGruppe(r).slice(4), r.tips], [['For the Rice: 200 g Basmati rice', 'For the Rice: 50 g Tomato paste', 'For the Sides: 120 g Sweetcorn'], ['You will only use a small amount (20g) per serving']]);
+});
+
+test('Ohne „Zutaten:“ ist die Aufzählung über „Anleitung:“ die Zutatenliste', () => {
+  const r = ohneKi('So macht man veganes Rührei! Ganz einfach. Rezept:\n- 200 g Naturtofu\n(Alternativ: 150 g Naturtofu und 150 g Seidentofu. Dann könnt ihr den Joghurt weglassen.)\n- etwas Kurkuma oder mildes Currypulver\n- Zwiebelpulver (optional)\nAnleitung:\nTofu zerdrücken und in der Pfanne mit etwas Öl anbraten.\nKurkuma unterrühren und servieren.');
+  assert.deepEqual([r.ingredients.map((i) => [i.name, i.note]), r.steps.length, r.tips], [[['Naturtofu', ''], ['Kurkuma oder mildes Currypulver', 'etwas'], ['Zwiebelpulver', 'optional']], 2, ['Alternativ: 150 g Naturtofu und 150 g Seidentofu. Dann könnt ihr den Joghurt weglassen.']]);
+});
+
+test('Lange Aufzählung in einer Zeile, auch mit einem langen Zusatz in Klammern', () => {
+  const r = ohneKi('Ingredients:\n- 600g chicken breast\n- 1 Tsp Onion Powder, 1 Tsp Thyme, 2 Tsp Paprika , 1.5 Tsp Chilli Powder (add more or less chilli powder to suit your own liking)\n\nCook for 10 minutes.\nServe with rice.', 'en');
+  assert.deepEqual([zeige(r), r.ingredients[4].note], [['600 g Chicken breast', '1 tsp Onion Powder', '1 tsp Thyme', '2 tsp Paprika', '1.5 tsp Chilli Powder'], 'add more or less chilli powder to suit your own liking']);
+});
+
+test('Der Zweck steht im Zusatz: „Butter zum Einfetten“, nicht aber bei „Gewürz für Hähnchen“', () => {
+  const r = ohneKi('Zutaten:\n500 g Mehl zzgl. etwas mehr zum Bearbeiten\n2 EL Butter zum Einfetten\nEtwas Butter, Salz und Pfeffer zum Schichten\n1 EL Gewürzmischung für Hähnchen\nSalz, Pfeffer aus der Mühle\n\nAlles mischen und 10 Minuten backen.');
+  assert.deepEqual(r.ingredients.map((i) => [i.name, i.note]), [['Mehl', 'zzgl. etwas mehr zum Bearbeiten'], ['Butter', 'zum Einfetten'], ['Butter', 'etwas, zum Schichten'], ['Salz', 'zum Schichten'], ['Pfeffer', 'zum Schichten'], ['Gewürzmischung für Hähnchen', ''], ['Salz', ''], ['Pfeffer', 'aus der Mühle']]);
+});
+
+test('Kapitelmarken, Selbstvorstellung, Punkte und der Name des nächsten Rezepts gehören nicht ins Rezept', () => {
+  assert.equal(ohneKi('Pizzaschnecken selber machen!\n0:19 Hefeteig\n0:48 Füllung\n1:04 Schnecken formen\n2:10 Backen'), null);
+  const r = ohneKi('1.) Blumenkohl-Snack\nZutaten:\n1 Blumenkohl\n200 g Käse\n2 Eier\n\nBlumenkohl reiben und mit Käse und Eiern mischen.\nBei 180 °C für 20 Minuten backen.\n\n2.) Käse-Schinken-Stangen\nZutaten:\n1 Rolle Blätterteig\n100 g Schinken\n\nTeig belegen und backen.');
+  assert.deepEqual([zeige(r), r.steps.length], [['1 Blumenkohl', '200 g Käse', '2 Eier'], 2]);
+  const p = ohneKi('Zutaten:\n1 kg Kartoffeln\n200 ml Sahne\n\nKartoffeln schneiden und mit der Sahne 50 Minuten backen.\n\nFür alle Nutzer:\n100 g Gratin entsprechen\n2,1 Miracle-Punkten\nMein lieber Vater, Küchenmeister und Gastronom, führte über 35 Jahre zusammen mit meiner Mutter einen Gasthof, in dem ich als Kind viel gelernt habe.');
+  assert.deepEqual([zeige(p), p.steps.length], [['1 kg Kartoffeln', '200 ml Sahne'], 1]);
+});
+
+test('Nur Namen unter „Zutaten“ ergeben ein unvollständiges Rezept, kein „nichts gefunden“', () => {
+  const r = ohneKi('Мясо по-французски\nИнгредиенты:\nМясо\nКартофель\nЛук\nГрибы\nПомидоры\nСыр\nМайонез', 'ru');
+  assert.deepEqual([r.ingredients.length, r.steps.length], [7, 0]);
+});
+
+test('Name und Menge stehen in getrennten Einträgen der Seite', () => {
+  const r = block(['Zwiebel', '1 Stück, mittelgroß', 'Knoblauch', '2 Zehe, gepresst', 'Lorbeer', '2 Blatt/Blätter', 'Rotkohl', '1/2 Kopf, mittel'], ['Zwiebel und Knoblauch anbraten.', 'Rotkohl zugeben und 60 Minuten schmoren.']);
+  assert.deepEqual(r.ingredients.map((i) => [i.amount, i.unit, i.name, i.note]), [[1, 'Stück', 'Zwiebel', 'mittelgroß'], [2, 'Zehe', 'Knoblauch', 'gepresst'], [2, 'Blatt', 'Lorbeer', ''], [0.5, 'Kopf', 'Rotkohl', 'mittel']]);
+});
+
+test('Name des Gerichts aus Sätzen: „So macht man …“, „Heute kochen wir …“, „Save this … recipe“', () => {
+  const titel = (kopf, fuss = '') => titleIn(readSource(`${kopf}\nZutaten:\n500 g Mehl\n2 Eier\n100 ml Milch\n\nAlles verrühren und 20 Minuten backen.\n${fuss}`));
+  assert.equal(titel('👩‍🍳So macht man Veganes Rührei! 🍳 Ganz einfach ✅'), 'Veganes Rührei');
+  assert.equal(titel('Heute kochen wir ein klassisches Gulasch'), 'Klassisches Gulasch');
+  assert.equal(titel('⇩ Full Recipe 🍗 ⇩', 'Save this Chicken Katsu Meal Prep recipe to make for later!'), 'Chicken Katsu Meal Prep');
+  assert.equal(titel('Auf Wunsch meiner Kleinsten gab’s heute Linseneintopf'), 'Linseneintopf');
+  assert.equal(titel('1.) Blumenkohl-Snack'), 'Blumenkohl-Snack');
+});
+
+test('Portionen: „Rezept (ca. 20 Stück)“ und „Für 8 Brötchen benötigst du:“, aber nicht „für 1 Gratin“', () => {
+  const zahl = (kopf) => servingsIn(readSource(`${kopf}\n500 g Mehl\n2 Eier\n100 ml Milch\n\nAlles verrühren und 20 Minuten backen.`));
+  assert.deepEqual([zahl('Rezept (ca. 20 Stück):'), zahl('Für 8 Brötchen benötigst du:'), zahl('Rezept für 1 Gratin')], [[20], [8], []]);
+});
+
+test('Türkische Vorlagen: „ö“ und „ü“ machen daraus keinen deutschen Text', () => {
+  const src = readSource('Malzemeler:\n6 patlıcan\n2 soğan\n300 gram kıyma\n3 domates\n1 kaşık salça\n\nYapılışı:\nPatlıcanları pijamalı şekilde soyun.\nBu esnada kıymayı az yağda soğanla birlikte kavurun.\nÜzerine ince kıyılmış maydanoz serpin ve 20 dakika pişirin.');
+  const namen = (list) => list.map((name) => ({ name }));
+  assert.equal(languageOf(src, { language: 'tr', ingredients: namen(['Auberginen', 'Zwiebeln', 'Hackfleisch']) }, 'de'), 'tr');
+  assert.equal(languageOf(src, { language: 'de', ingredients: namen(['Auberginen', 'Zwiebeln', 'Hackfleisch']) }, 'de'), '');
+  // Eine reine Zutatenliste auf Englisch erkennt man an den Wörtern, auch wenn die KI die Sprache ihrer Antwort nennt
+  const list = readSource('Ingredients:\n2 cups flour\n1 tsp salt\n3 eggs\n200 ml milk\n1 tbsp sugar');
+  assert.equal(languageOf(list, { language: 'de', ingredients: namen(['Mehl', 'Salz', 'Eier', 'Milch', 'Zucker']) }, 'de'), 'en');
+});
+
+test('Rezept-Block: „Wie macht man Gulasch?“ über dem ersten Schritt macht ihn nicht zum Hinweis', () => {
+  const steps = ['Zwiebeln in Öl anbraten.', 'Fleisch zugeben und 90 Minuten schmoren.', 'Zu lange Stücke werden trocken, darum klein schneiden.'];
+  const r = block(['1 kg Rindfleisch', '4 Zwiebeln', '2 EL Öl'], steps, `## Zutaten\n1 kg Rindfleisch\n4 Zwiebeln\n2 EL Öl\n## Wie macht man Gulasch?\n${steps[0]}\n${steps[1]}\nWarum wird Gulasch trocken?\n${steps[2]}`);
+  assert.deepEqual([saetze(r), r.tips], [steps.slice(0, 2), [steps[2]]]);
 });

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeStorage, kiAntwort, vorlage } from './helfer.mjs';
-import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromText, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
+import { applyRecipeTranslation, fetchTikTokMeta, recipeFromLink, recipeFromText, recipeLang, setKey, TIKTOK_WORKER, translateRecipe } from '../../js/ai.js';
 
 const TEXT = 'Zutaten:\n300 g Nudeln\n2-3 EL Tomatenmark\n150 g Sahne\n1 Zwiebel\n\nZubereitung:\n1. Nudeln kochen.\n2. Zwiebel 3-4 Min. anbraten.\n3. Tomatenmark und Sahne dazugeben und servieren.';
 const rezept = (v, mehr = {}) => ({
@@ -19,7 +19,7 @@ function dienste(ki, worker = {}) {
     const url = new URL(input);
     if (url.origin === TIKTOK_WORKER) {
       rufe.push(url.pathname);
-      const x = worker[url.pathname];
+      const x = typeof worker[url.pathname] === 'function' ? worker[url.pathname](url.searchParams.get('url')) : worker[url.pathname];
       return Response.json(x || { ok: false, error: 'nicht da', status: 503 }, { status: x?.ok === false || !x ? 502 : 200 });
     }
     const body = JSON.parse(init.body);
@@ -100,6 +100,29 @@ test('Rezeptseite: Nährwerte der Seite, „1 Portion“ für ein ganzes Blech w
   assert.match(recipe.nutrition.note, /Rezeptseite/);
 });
 
+test('Pinterest: Der Pin nennt nur Zutaten ohne Einheiten, das Rezept steht auf der verlinkten Seite', async () => {
+  const pin = { ok: true, url: 'https://de.pinterest.com/pin/1/', link: 'https://kochseite.invalid/nudeln?utm_source=pinterest\\u0026utm_medium=pin', text: 'Nudeln\nMerken', images: [], recipe: { name: 'Tomatennudeln', ingredients: ['300 Nudeln', '2 Tomatenmark', '150 Sahne', '1 Zwiebel'], steps: [], images: [] } };
+  const seite = { ok: true, title: 'Tomatennudeln', text: TEXT, images: [], recipe: { name: 'Tomatennudeln', yield: '2 Portionen', ingredients: ['300 g Nudeln', '2-3 EL Tomatenmark', '150 g Sahne', '1 Zwiebel'], steps: ['Nudeln kochen.', 'Zwiebel 3-4 Min. anbraten.', 'Tomatenmark und Sahne dazugeben und servieren.'], images: [] } };
+  const worker = (ziel) => ({ '/page': (u) => (u.includes('pinterest') ? pin : ziel) });
+  const rufe = dienste((v) => rezept(v), worker(seite));
+  const da = await recipeFromLink('https://de.pinterest.com/pin/1/');
+  assert.deepEqual(rufe, ['/page', '/page', 'text']);
+  assert.equal(da.recipe.steps.length, 3);
+  assert.deepEqual([da.recipe.ingredients[0].amount, da.recipe.ingredients[0].unit], [300, 'g']);
+  assert.match(da.viaLink, /^https:\/\/kochseite\.invalid\/nudeln/);
+  // Die Seite lässt sich nicht abrufen: Geminis Seitenleser bekommt die Adresse der Rezeptseite, nicht die des Pins
+  let gefragt = '';
+  const zu = dienste((v, { body }) => { if (body.tools) { gefragt = body.contents[0].parts[0].text; return { isRecipe: false }; } return rezept(v, { complete: false, steps: [] }); }, worker({ ok: false, error: 'x', status: 403 }));
+  const nur = await recipeFromLink('https://de.pinterest.com/pin/1/');
+  assert.deepEqual(zu.slice(0, 3), ['/page', '/page', 'seitenleser']);
+  assert.match(gefragt, /kochseite\.invalid\/nudeln/);
+  assert.equal(nur.recipe.isRecipe, true); // die Zutaten vom Pin
+  assert.equal(nur.recipe.incomplete, true);
+  // Auch ohne KI bleiben die Zutaten
+  dienste(leer, worker({ ok: false, error: 'x', status: 403 }));
+  assert.equal((await recipeFromLink('https://de.pinterest.com/pin/1/')).recipe.ingredients.length, 4);
+});
+
 test('Seite gelöscht oder gesperrt: klare Meldung statt „kein Rezept“', async () => {
   const weg = dienste(() => ({ isRecipe: false }), { '/page': { ok: false, error: 'x', status: 404 } });
   assert.match((await recipeFromLink('https://www.kochseite.invalid/alt')).recipe.problem, /kochseite\.invalid nicht mehr/);
@@ -152,4 +175,18 @@ test('Übersetzen behält Bereiche und „ca.“, übersetzt Tipps und Form; alt
   assert.deepEqual([back.tips, back.yield, back.ingredients[0].amountMax], [['Nudelwasser zugeben.'], '1 Blech', 3]);
   const alt = applyRecipeTranslation({ title: 'Kuchen', textLang: 'de', ingredients: [{ amount: 1, unit: '', name: 'Ei' }], steps: [] }, 'de').recipe;
   assert.ok(!('tips' in alt.i18n.de) && !('yield' in alt.i18n.de));
+});
+
+test('Sprache eines Rezepts: „Butter“ macht aus einem englischen Rezept kein deutsches', () => {
+  const r = (title, namen, schritt) => ({ title, ingredients: namen.map((name) => ({ name, unit: 'EL' })), steps: [{ text: schritt }] });
+  assert.equal(recipeLang(r('Creamy Chicken Pasta', ['Butter', 'Flour', 'Garlic salt'], 'Melt butter in a pan. Add flour and cook for a few minutes.')), 'en');
+  assert.equal(recipeLang(r('Butter Chicken Rice Bowl', ['Butter', 'Mehl', 'Knoblauch'], 'Die Butter in der Pfanne schmelzen und das Mehl einrühren.')), 'de');
+  assert.equal(recipeLang(r('Блины', ['Молоко', 'Мука'], 'Смешать и выпекать.')), 'ru');
+  assert.equal(recipeLang(r('Пирог с мясом', ['Mehl', 'Hackfleisch', 'Zwiebel'], 'Den Teig kneten und eine Stunde gehen lassen.')), 'de'); // nur der Name ist russisch
+});
+
+test('GROSSBUCHSTABEN der KI werden ruhig geschrieben, Abkürzungen bleiben', async () => {
+  dienste((v) => rezept(v, { title: 'CREMIGE Tomatennudeln BBQ', ingredients: [{ line: v.zeile('Nudeln'), name: 'NUDELN', amount: 300, unit: 'g', group: 'FÜR DIE PASTA' }, { line: v.zeile('Zwiebel'), name: 'TK-Zwiebel', amount: 1, unit: '' }] }));
+  const { recipe } = await recipeFromText(TEXT);
+  assert.deepEqual([recipe.title, recipe.ingredients[0].name, recipe.ingredients.find((i) => /zwiebel/i.test(i.name)).name], ['Cremige Tomatennudeln BBQ', 'Nudeln', 'TK-Zwiebel']);
 });

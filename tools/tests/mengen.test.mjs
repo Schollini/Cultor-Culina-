@@ -211,7 +211,7 @@ test('Zwei Angaben, eine Zutat: „1 kg 200 g“, „200 ml + 2 EL“, „… od
 
 test('Packung oder Stück ohne Zahl: „Dose Mais“, „Eier 3“, „половинка“', () => pruefe([
   ['Dose Mais', 1, 0, 'Dose', 'Mais', ''],
-  ['Банка кукурузы', 1, 0, 'Банка', 'кукурузы', ''],
+  ['Банка кукурузы', 1, 0, 'банка', 'кукурузы', ''],
   ['Кукуруза - баночка', 1, 0, 'баночка', 'Кукуруза', ''],
   ['Лук — половинка', 0.5, 0, '', 'Лук', ''],
   ['Zwiebel - eine halbe', 0.5, 0, '', 'Zwiebel', ''],
@@ -321,3 +321,34 @@ test('Eine ganze Zeile in Klammern: „(optional 2 EL Rum)“', () => pruefe([
 test('Mehltypen beginnen keine neue Zutat', () => {
   assert.deepEqual(splitAmounts('450g W 550 Mehl 10 g Salz'), ['', '450g W 550 Mehl', '10 g Salz']);
 });
+
+test('Dieselbe Zutat noch einmal anders gemessen: „400 g or 1 large block of tofu“', () => pruefe([
+  ['400g or 1 large block of firm tofu, baked or fried', 400, 0, 'g', 'firm tofu', 'or 1 large block, baked or fried'],
+  ['120 g oder 1 Tasse Erbsen', 120, 0, 'g', 'Erbsen', 'oder 1 Tasse'],
+  ['400 g oder 2 Hähnchenbrustfilets', 400, 0, 'g', 'Hähnchenbrustfilets', 'oder 2'],
+  ['200 g - 300 g Mehl', 200, 300, 'g', 'Mehl', ''],
+  ['500 g bis 1 kg Kartoffeln', 500, 1000, 'g', 'Kartoffeln', ''],
+  ['1 1/3 cup whipping cream (unsweetened) 300g', 300, 0, 'g', 'whipping cream', 'unsweetened'],
+]));
+
+test('Zusätze ohne Komma und mehrere Klammern: „salt or to taste“', () => pruefe([
+  ['1.5 tsp salt or to taste', 1.5, 0, 'tsp', 'salt', 'or to taste'],
+  ['2 EL Honig oder mehr', 2, 0, 'EL', 'Honig', 'oder mehr'],
+  ['2 TL Gemüsebrühe (Instantpulver) (in 700 ml Wasser)', 2, 0, 'TL', 'Gemüsebrühe', 'Instantpulver, in 700 ml Wasser'],
+  ['1 cup unsweetened coconut, oat, or soy milk', 1, 0, 'cup', 'unsweetened coconut, oat, or soy milk', ''],
+  ['200 ml Hafer-, Soja- oder Mandelmilch', 200, 0, 'ml', 'Hafer-, Soja- oder Mandelmilch', ''],
+  ['1 onion, red or yellow', 1, 0, '', 'onion', 'red or yellow'],
+  ['Мука рисовая – в тесто и для формирования', 0, 0, '', 'Мука рисовая', 'в тесто и для формирования'],
+]));
+
+test('Seltene Einheiten und Smileys am Ende', () => pruefe([
+  ['1 Pk Vanillepulver', 1, 0, 'Pk.', 'Vanillepulver', ''],
+  ['0,5 Bd. Dill', 0.5, 0, 'Bund', 'Dill', ''],
+  ['Куриное яйцо 3 Шт.', 3, 0, 'шт.', 'Куриное яйцо', ''],
+  ['1 б.шампиньонов', 1, 0, 'банка', 'шампиньонов', ''],
+  ['1 п ванильного сахара', 1, 0, 'пак.', 'ванильного сахара', ''],
+  ['Черный перец – 10 горошин', 10, 0, 'горошин', 'Черный перец', ''],
+  ['400 g Pasta nach Wahl:)', 400, 0, 'g', 'Pasta nach Wahl', ''],
+  ['30 g Mehl ‼', 30, 0, 'g', 'Mehl', ''],
+  ['Teig (für 1 Blech)', 0, 0, '', 'Teig', 'für 1 Blech'],
+]));
